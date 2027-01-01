@@ -1,35 +1,30 @@
-import { useEffect, useId, useSyncExternalStore, type CSSProperties, type ComponentProps } from "react";
-import { RoomInteractionSession } from "../../lib/room-interactions";
+import { useEffect, useId, useSyncExternalStore, type CSSProperties } from "react";
+import { setChatOverlay, useChatOverlay } from "../../lib/chat-overlay";
+import type { RoomInteractionSession } from "../../lib/room-interactions";
 import { CHAT_OVERLAY_LIMITS } from "../../lib/room-preferences";
 import { useCopy } from "../../ui/copy";
-import { Btn, RangeSlider, SwitchItem } from "./primitives";
+import { Btn, DisclosureSummary, RangeSlider, SwitchItem } from "./primitives";
 import { participantColor } from "./participant-color";
 import "./room-chat-overlay.css";
 import { useSurfaceDocument } from "../../ui/panel-window";
 
-type ToggleProps = { session: RoomInteractionSession | null } & Pick<ComponentProps<typeof Btn>, "size" | "quiet">;
-
-export function RoomChatToggle({ session, ...appearance }: ToggleProps) {
-  return session ? <ConnectedToggle key={session.key} session={session} {...appearance} /> : null;
-}
-
-function ConnectedToggle({ session, ...appearance }: ToggleProps & { session: RoomInteractionSession }) {
-  const overlayEnabled = useSyncExternalStore(session.subscribe, () => session.getSnapshot().overlayEnabled);
-  return <span className="lr-chat-overlay-toggle"><Btn icon="danmaku" {...appearance}
-    title={overlayEnabled ? "interaction.overlay.hide" : "interaction.overlay.show"}
+export function RoomChatToggle() {
+  const { enabled } = useChatOverlay();
+  return <span className="lr-chat-overlay-toggle"><Btn icon="danmaku" quiet
+    title={enabled ? "interaction.overlay.hide" : "interaction.overlay.show"}
     textTooltip
-    hintText={overlayEnabled ? undefined : "interaction.overlay.showHint"}
-    pressed={overlayEnabled} tone={overlayEnabled ? "on" : undefined}
-    onClick={() => session.setOverlayEnabled(!overlayEnabled)} /></span>;
+    hintText={enabled ? undefined : "interaction.overlay.showHint"}
+    pressed={enabled} tone={enabled ? "on" : undefined}
+    onClick={() => setChatOverlay({ enabled: !enabled })} /></span>;
 }
 
-export function RoomChatOverlaySettings({ session }: { session: RoomInteractionSession }) {
-  const overlayAppearance = useSyncExternalStore(session.subscribe, () => session.getSnapshot().overlayAppearance);
+export function RoomChatOverlaySettings() {
+  const overlay = useChatOverlay();
   const { t } = useCopy();
   const id = useId();
   return <div className="lr-chat-overlay-settings">
     {(["scale", "opacity", "speed"] as const).map(property => {
-      const percent = Math.round(overlayAppearance[property] * 100);
+      const percent = Math.round(overlay[property] * 100);
       const label = t(`interaction.overlay.${property}`);
       return <div className="lr-chat-setting" key={property}>
         <label htmlFor={`${id}-${property}`}>
@@ -39,16 +34,24 @@ export function RoomChatOverlaySettings({ session }: { session: RoomInteractionS
         <RangeSlider id={`${id}-${property}`} min={CHAT_OVERLAY_LIMITS[property][0] * 100}
           max={CHAT_OVERLAY_LIMITS[property][1] * 100} step={10} value={percent}
           aria-label={label} aria-valuetext={`${percent}%`}
-          onChange={event => session.setOverlayAppearance({ [property]: Number(event.target.value) / 100 })} />
+          onChange={event => setChatOverlay({ [property]: Number(event.target.value) / 100 })} />
       </div>;
     })}
-    <div className="lr-chat-color-setting">
-
-      <SwitchItem checked={overlayAppearance.colorBySender} onChange={colorBySender => session.setOverlayAppearance({ colorBySender })}
+    <div>
+      <SwitchItem checked={overlay.colorBySender} onChange={colorBySender => setChatOverlay({ colorBySender })}
         label={t("interaction.overlay.colorBySender")} />
     </div>
     <p>{t("interaction.settingsHint")}</p>
   </div>;
+}
+
+/** In a player's settings the appearance stays folded: the player's bar already shows and hides the messages. */
+export function RoomChatOverlayDetails() {
+  const { t } = useCopy();
+  return <details className="lr-chat-overlay-details">
+    <DisclosureSummary>{t("playback.overlay")}</DisclosureSummary>
+    <RoomChatOverlaySettings />
+  </details>;
 }
 
 export function RoomChatOverlay({ session, visible }: { session: RoomInteractionSession | null; visible: boolean }) {
@@ -57,13 +60,14 @@ export function RoomChatOverlay({ session, visible }: { session: RoomInteraction
 
 function ConnectedOverlay({ session, visible }: { session: RoomInteractionSession; visible: boolean }) {
   const overlayMessages = useSyncExternalStore(session.subscribe, () => session.getSnapshot().overlayMessages);
-  const overlayAppearance = useSyncExternalStore(session.subscribe, () => session.getSnapshot().overlayAppearance);
+  const overlay = useChatOverlay();
+  const shown = visible && overlay.enabled;
   const ownerDocument = useSurfaceDocument();
   useEffect(() => {
     if (!ownerDocument) return;
     let release: (() => void) | undefined;
     const sync = () => {
-      if (visible && !ownerDocument.hidden) release ??= session.showOverlay();
+      if (shown && !ownerDocument.hidden) release ??= session.showOverlay();
       else { release?.(); release = undefined; }
     };
     sync();
@@ -72,10 +76,10 @@ function ConnectedOverlay({ session, visible }: { session: RoomInteractionSessio
       ownerDocument.removeEventListener("visibilitychange", sync);
       release?.();
     };
-  }, [session, visible, ownerDocument]);
-  return visible ? <div className="lr-chat-overlay" aria-hidden="true"
-    style={{ "--chat-scale": overlayAppearance.scale, opacity: overlayAppearance.opacity } as CSSProperties}>
-    {overlayMessages.map(message => <ChatFlight key={message.id} message={message} now={session.now} colorBySender={overlayAppearance.colorBySender} />)}
+  }, [session, shown, ownerDocument]);
+  return shown ? <div className="lr-chat-overlay" aria-hidden="true"
+    style={{ "--chat-scale": overlay.scale, opacity: overlay.opacity } as CSSProperties}>
+    {overlayMessages.map(message => <ChatFlight key={message.id} message={message} now={session.now} colorBySender={overlay.colorBySender} />)}
   </div> : null;
 }
 

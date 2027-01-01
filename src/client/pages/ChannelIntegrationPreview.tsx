@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { AppHeader } from "../components/living/Header";
+import { PreviewHeader } from "./PreviewHeader";
 import { PawnSvg } from "../components/living/Pawn";
 import { StageTv } from "../components/living/Stage";
 import { Glyph } from "../ui/icons";
@@ -33,8 +33,8 @@ export function ChannelIntegrationPreview() {
       : state === "stopped" ? copy("OBS 已停止，等待重新推流", "OBS stopped; waiting for another stream")
         : state === "revoked" ? copy("输入许可已撤销", "Input permit revoked") : copy("尚未开启 OBS 输入", "OBS input is off");
   return <div className="lr-app c3-integration-preview">
-    <AppHeader appControl={null} diagnostics={false} />
-    <main className="lr-room c3-integration-main">
+    <PreviewHeader />
+    <main className="c3-integration-main">
       <header><p className="c3-integration-design-note" role="note">{copy("工具接入预览；连接值仅作示例", "Integration preview; connection values are examples")}</p>
         <h1>{copy("把你的工具接进来", "Bring your tools along")}</h1>
         <p>{copy("让独立客户端参与聊天，或使用本机 OBS 分享画面。", "Connect an independent text client, or share pictures from local OBS.")}</p>
@@ -43,7 +43,7 @@ export function ChannelIntegrationPreview() {
         <section className="c3-integration-card">
           <div className="c3-integration-scope"><Glyph name="chat" size={20} /><span>{copy("独立客户端", "Independent client")}</span></div>
           <h2>{copy("文字自动化", "Text automation")}</h2>
-          <div className="c3-integration-person"><PawnSvg color="var(--pawn-2)" /><div><strong>{copy("给房间添个小帮手", "A little help for your room")}</strong>
+          <div className="c3-integration-person"><PawnSvg color="#559bb7" /><div><strong>{copy("给房间添个小帮手", "A little help for your room")}</strong>
             <small>{copy("使用自己的普通用户身份", "Uses its own ordinary user identity")}</small></div></div>
           <p>{copy("在你自己的进程中读取已获准房间的消息与历史，发送通知和回复。", "Read messages and history in rooms your client can access, and send notifications and replies from your own process.")}</p>
           <ChannelAction icon="chat" label={copy("查看接入示例", "View client example")} onClick={() => setPanel("bot")} />

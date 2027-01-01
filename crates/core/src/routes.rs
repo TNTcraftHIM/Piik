@@ -1,7 +1,8 @@
 use serde::{Deserialize, Serialize};
-use std::cmp::Reverse;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use uuid::Uuid;
+
+mod confirmed;
 
 /// The site operator's startup forwarding policy for one class of payload.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Deserialize, Serialize)]
@@ -204,6 +205,14 @@ impl DeliveryFrontier {
         }
     }
 
+    pub(crate) fn parents_for(&self, to: Uuid, terminal: bool) -> impl Iterator<Item = Uuid> + '_ {
+        self.after.binary_search(&to).into_iter().flat_map(move |column| {
+            self.before.keys().enumerate().filter_map(move |(row, &from)| {
+                (self.crossing(row, column) == Some(terminal)).then_some(from)
+            })
+        })
+    }
+
     pub(crate) fn crossings(&self) -> impl Iterator<Item = (Uuid, Uuid, bool)> + '_ {
         self.before.keys().enumerate().flat_map(move |(i, &from)| {
             self.after
@@ -252,6 +261,7 @@ impl PairDemand {
 pub(crate) struct ActivityScope<'a> {
     helpers: Option<&'a BTreeMap<Uuid, Uuid>>,
     receivers: Option<&'a BTreeSet<Uuid>>,
+    strict_video: Option<&'a BTreeMap<Uuid, crate::identity::Endpoint>>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -263,13 +273,31 @@ pub(crate) enum OutputClass {
 
 impl<'a> ActivityScope<'a> {
     pub fn new(helpers: &'a BTreeMap<Uuid, Uuid>, receivers: &'a BTreeSet<Uuid>) -> Self {
-        Self { helpers: Some(helpers), receivers: Some(receivers) }
+        Self { receivers: Some(receivers), ..Self::links(helpers) }
+    }
+
+    pub fn links(helpers: &'a BTreeMap<Uuid, Uuid>) -> Self {
+        Self { helpers: Some(helpers).filter(|links| !links.is_empty()), ..Self::default() }
+    }
+
+    pub fn has_links(self) -> bool {
+        self.helpers.is_some()
+    }
+
+    pub fn with_video(mut self, settings: Option<crate::wire::VideoSettings>,
+        endpoints: &'a BTreeMap<Uuid, crate::identity::Endpoint>) -> Self {
+        self.strict_video = settings.and_then(|s| s.strict_codec).map(|_| endpoints);
+        self
     }
 
     pub fn output(self, source: Uuid, sender: Uuid, receiver: Uuid, input: Option<Uuid>) -> OutputClass {
-        if sender == source && self.linked(source, receiver)
-            || self.final_delivery(sender, receiver)
-        {
+        let consumes = self.receivers.is_some_and(|receivers| receivers.contains(&receiver));
+        self.output_to(source, sender, receiver, input, consumes)
+    }
+
+    /// A single flow's owner can supply its subscription directly.
+    pub fn output_to(self, source: Uuid, sender: Uuid, receiver: Uuid, input: Option<Uuid>, consumes: bool) -> OutputClass {
+        if (sender == source || consumes) && self.linked(sender, receiver) {
             return OutputClass::Internal;
         }
         self.external_output(source, sender, input)
@@ -341,6 +369,15 @@ impl ActivityPath {
     }
 
     pub fn permits(self, source: Uuid, sender: Uuid, receiver: Uuid, scope: ActivityScope<'_>) -> bool {
+        // Only intermediate copies require a forwarding promise. A page can still
+        // watch its own App's presentation, even when it cannot forward to others.
+        if let Some(endpoints) = scope.strict_video {
+            let presentation = scope.receivers.is_some_and(|viewers| viewers.contains(&receiver))
+                && scope.helpers.is_some_and(|helpers| helpers.get(&receiver) == Some(&sender));
+            if sender != source && !presentation && !endpoints.get(&sender).is_some_and(|e| e.can_forward_strict_video) {
+                return false;
+            }
+        }
         match self {
             Self::PeerFirst => true,
             Self::ViaService(service) =>
@@ -367,6 +404,29 @@ pub(crate) struct RelayLimits<'a> {
     pub overrides: BTreeMap<Uuid, usize>,
 }
 impl<'a> RelayLimits<'a> {
+    pub(crate) fn room(
+        endpoints: &'a BTreeMap<Uuid, crate::identity::Endpoint>, default: Option<u32>,
+        fallback: Option<Uuid>, overrides: impl Iterator<Item = (Uuid, Option<u32>)>,
+    ) -> Self {
+        RelayLimits {
+            activity_path: Default::default(),
+            activity_scope: Default::default(),
+            endpoints: Some(endpoints),
+            fallback,
+            shared: Default::default(),
+            source_direct_limit: None,
+            default: default.map(|n| n as usize),
+            overrides: overrides.filter_map(|(session, capacity)| {
+                if endpoints.get(&session).is_some_and(|endpoint| endpoint.linked_forwarding_limit.is_some()) {
+                    return None;
+                }
+                capacity.map(|capacity| (session, capacity as usize))
+            }).chain(endpoints.iter().filter_map(|(&session, endpoint)| {
+                endpoint.linked_forwarding_limit.and_then(|group| group.limit).map(|limit| (session, limit as usize))
+            })).collect(),
+        }
+    }
+
     pub fn for_kind(&self, mode: TransitMode) -> Self {
         Self {
             activity_path: mode.path(self.fallback),
@@ -387,6 +447,19 @@ impl<'a> RelayLimits<'a> {
             default: self.default,
             overrides: self.overrides,
         }
+    }
+
+    pub(crate) fn for_publication<'b>(
+        self,
+        helpers: &'b BTreeMap<Uuid, Uuid>,
+        receivers: &'b BTreeSet<Uuid>,
+        info: &crate::wire::PublicationInfo,
+        endpoints: &'b BTreeMap<Uuid, crate::identity::Endpoint>,
+    ) -> RelayLimits<'b> where 'a: 'b {
+        let mut limits = self.for_activity(helpers, receivers);
+        limits.activity_scope = limits.activity_scope.with_video(info.video_settings, endpoints);
+        limits.source_direct_limit = info.screen.as_ref().and_then(|s| s.direct_limit).map(|n| n as usize);
+        limits
     }
 
     pub fn participant(&self, session: Uuid) -> Uuid {
@@ -432,6 +505,55 @@ pub enum Readiness {
     Decoded,
 }
 
+// A capacity refusal concerns the physical sender, which can be upstream
+// of the helper the viewer would have used. Preserve that copy's input.
+#[derive(Clone, Copy)]
+pub(crate) struct CapacityRefusal {
+    pub sender: Uuid,
+    receiver: Uuid,
+    input: Option<Uuid>,
+    limit: RefusedLimit,
+}
+
+#[derive(Clone, Copy)]
+enum RefusedLimit {
+    Unseen,
+    Internal,
+    Auto,
+    Manual(usize),
+}
+
+impl CapacityRefusal {
+    pub fn new(sender: Uuid, receiver: Uuid, input: Option<Uuid>) -> Self {
+        Self { sender, receiver, input, limit: RefusedLimit::Unseen }
+    }
+
+    // Sample on the first reconciliation after the refusal. Both entering
+    // and leaving Auto change admission: Auto must measure the copy again.
+    pub fn retry(&mut self, source: Uuid, limits: &RelayLimits) -> bool {
+        use RefusedLimit::*;
+        let class = limits.output(source, self.sender, self.receiver, self.input);
+        // Linking can make this exact copy local. Both Auto and local
+        // have no numeric cap, but only the former needs a bandwidth check.
+        let next = match class {
+            OutputClass::Internal => Internal,
+            _ => limits.output_limit(class, self.sender).map_or(Auto, Manual),
+        };
+        match (std::mem::replace(&mut self.limit, next), next) {
+            (Manual(old), Manual(new)) => new > old,
+            (Auto, Manual(new)) => new > 0,
+            (Manual(_), Auto) | (Auto | Manual(_), Internal) => true,
+            _ => false,
+        }
+    }
+}
+
+#[derive(Clone)]
+struct RejectedPath {
+    edge: (Uuid, Uuid),
+    capacity: Option<CapacityRefusal>,
+}
+
 /// One source owns one acyclic tree. Shared physical transport ownership lives
 /// above these plans: a source retiring must not close another source's pair.
 #[derive(Clone)]
@@ -440,7 +562,7 @@ pub struct Plan {
     pub parents: BTreeMap<Uuid, Uuid>,
     ready: BTreeMap<Uuid, Readiness>,
     // A refused parent retains the physical edge whose media attempt failed.
-    failed_parents: BTreeMap<Uuid, BTreeMap<Uuid, (Uuid, Uuid)>>,
+    failed_parents: BTreeMap<Uuid, BTreeMap<Uuid, RejectedPath>>,
 }
 
 pub(crate) struct ScreenDemand<'a> {
@@ -472,7 +594,7 @@ pub(crate) fn activity_parents(
         neighbors,
         relays,
     };
-    plan.select_activity_paths(selected, &graph, &BTreeMap::new(), limits, |_, _, _| true)
+    plan.select_activity_paths(selected, &graph, &BTreeMap::new(), limits, |_| true, |_, _, _| true)
 }
 
 /// One byte activity's distribution tree: the root its branches were selected
@@ -581,6 +703,36 @@ impl ByteTree {
     }
 }
 
+// Local to a full-tree walk. Keep single branch queries allocation-light.
+struct Children(Vec<(Uuid, Uuid)>);
+
+impl Children {
+    fn is_leaf(&self, id: Uuid) -> bool {
+        self.0.binary_search_by_key(&id, |&(parent, _)| parent).is_err()
+    }
+
+    fn of(&self, parent: Uuid) -> impl Iterator<Item = Uuid> + '_ {
+        let first = self.0.partition_point(|&(p, _)| p < parent);
+        self.0[first..].iter().take_while(move |&&(p, _)| p == parent).map(|&(_, child)| child)
+    }
+
+    fn subtree(&self, root: Uuid) -> Vec<Uuid> {
+        self.subtree_where(root, |_| true)
+    }
+
+    fn subtree_where(&self, root: Uuid, include: impl Fn(Uuid) -> bool) -> Vec<Uuid> {
+        let mut nodes = Vec::with_capacity(self.0.len() + 1);
+        nodes.push(root);
+        let mut index = 0;
+        while index < nodes.len() {
+            let parent = nodes[index];
+            nodes.extend(self.of(parent).filter(|&child| include(child)));
+            index += 1;
+        }
+        nodes
+    }
+}
+
 impl Plan {
     pub(crate) fn activity_parents(
         &self,
@@ -606,7 +758,13 @@ impl Plan {
         };
         let mut plan = Plan::new(self.source);
         plan.failed_parents.clone_from(&self.failed_parents);
-        plan.select_activity_paths(&self.parents, &graph, helpers, limits, |receiver, child, parent| {
+        let children = std::cell::LazyCell::new(|| self.children());
+        plan.select_activity_paths(&self.parents, &graph, helpers, limits, |receiver| self.ready.contains_key(&receiver), |receiver, child, parent| {
+            // A reader that starts watching can turn its existing relay input
+            // into a presentation leaf. Replan the now-invalid branch together.
+            if self.presentation_leaf(parent, child, helpers, limits) && !children.is_leaf(child) {
+                return false;
+            }
             neighbors.get(&parent).is_some_and(|peers| peers.contains(&child))
                 || (self.ready.contains_key(&receiver) && self.ready.contains_key(&child))
         })
@@ -618,13 +776,18 @@ impl Plan {
         graph: &ScreenDemand<'_>,
         helpers: &BTreeMap<Uuid, Uuid>,
         limits: &RelayLimits,
+        can_share_prefix: impl Fn(Uuid) -> bool,
         keep_input: impl Fn(Uuid, Uuid, Uuid) -> bool,
     ) -> BTreeMap<Uuid, Uuid> {
         // Keep complete incumbent paths first. A receiver that left can still be transit.
         for &receiver in graph.order {
             let mut child = receiver;
             let mut branch = Vec::new();
-            while child != self.source {
+            let share = !self.parents.is_empty() && can_share_prefix(receiver);
+            // A retained prefix already passed every grant. Only a receiver
+            // without proof can still require stricter transport evidence.
+            let rooted = |id| id == self.source || share && self.parents.contains_key(&id);
+            while !rooted(child) {
                 let Some(&parent) = selected.get(&child) else {
                     break;
                 };
@@ -643,7 +806,7 @@ impl Plan {
                 branch.push((child, parent));
                 child = parent;
             }
-            if child == self.source {
+            if rooted(child) {
                 self.parents.extend(branch);
             }
         }
@@ -676,20 +839,6 @@ impl Plan {
         }
     }
 
-    fn rooted_ready(&self, mut endpoint: Uuid) -> bool {
-        let mut path = BTreeSet::new();
-        while endpoint != self.source {
-            if !path.insert(endpoint) || !self.ready.contains_key(&endpoint) {
-                return false;
-            }
-            let Some(parent) = self.parents.get(&endpoint) else {
-                return false;
-            };
-            endpoint = *parent;
-        }
-        true
-    }
-
     pub(crate) fn confirmed_path(
         &self,
         mut child: Uuid,
@@ -716,174 +865,6 @@ impl Plan {
                 && std::iter::successors(Some(child), |node| self.parents.get(node).copied())
                     .any(|node| node == fallback)
         })
-    }
-
-    /// Append branches on confirmed room pairs. The incumbent and its media
-    /// proofs are read-only inputs to all candidates.
-    fn extend_confirmed(
-        &mut self,
-        screen: &ScreenDemand<'_>,
-        helpers: &BTreeMap<Uuid, Uuid>,
-        limits: &RelayLimits,
-    ) {
-        let waiting: Vec<_> = screen
-            .order
-            .iter()
-            .copied()
-            .filter(|peer| {
-                !self.parents.contains_key(peer)
-                    && screen.neighbors.contains_key(peer)
-                    && *peer != self.source
-            })
-            .collect();
-        if waiting.is_empty() {
-            return;
-        }
-        let fill = |plan: &mut Plan, order: &[Uuid]| {
-            for &viewer in order {
-                plan.append_path(viewer, screen, helpers, limits);
-            }
-        };
-        let rank = |plan: &Plan| {
-            let served: Vec<_> = waiting
-                .iter()
-                .map(|v| plan.parents.contains_key(v))
-                .collect();
-            let hops: usize = waiting
-                .iter()
-                .filter(|v| plan.parents.contains_key(v))
-                .map(|v| {
-                    std::iter::successors(Some(*v), |p| plan.parents.get(p).copied()).count() - 1
-                })
-                .sum();
-            (
-                served.iter().filter(|covered| **covered).count(),
-                served,
-                Reverse(plan.parents.len()),
-                Reverse(hops),
-            )
-        };
-        let mut best = self.clone();
-        fill(&mut best, &waiting);
-        // Direct inputs attain full coverage with one new edge and one hop per viewer.
-        if waiting
-            .iter()
-            .all(|viewer| best.parents.get(viewer) == Some(&self.source))
-        {
-            self.parents = best.parents;
-            return;
-        }
-        // Each shared relay candidate gets first use of a
-        // scarce slot. Compare complete trees after filling other demand.
-        let mut best_score = rank(&best);
-        for relay in screen.relays {
-            if *relay == self.source
-                || self.parents.contains_key(relay)
-                || self.is_display(*relay, helpers, limits)
-            {
-                continue;
-            }
-            let Some(peers) = screen.neighbors.get(relay) else {
-                continue;
-            };
-            let mut candidate = self.clone();
-            if !candidate.append_path(*relay, screen, helpers, limits)
-                || candidate.is_display(*relay, helpers, limits)
-            {
-                continue;
-            }
-            let mut served = usize::from(waiting.contains(relay));
-            for &viewer in &waiting {
-                if peers.contains(&viewer)
-                    && !candidate.parents.contains_key(&viewer)
-                    && candidate.allowed_branch(*relay, viewer, limits)
-                {
-                    candidate.parents.insert(viewer, *relay);
-                    served += 1;
-                }
-            }
-            if served < 2 {
-                continue;
-            }
-            fill(&mut candidate, &waiting);
-            let score = rank(&candidate);
-            if score > best_score {
-                best_score = score;
-                best = candidate;
-            }
-        }
-        // A leaf can end a capacity-limited path. Try narrower interior vertices first.
-        if best_score.0 < waiting.len() {
-            let mut order = waiting.clone();
-            order.sort_by_key(|viewer| {
-                let degree = screen.neighbors[viewer].len();
-                (degree <= 1, degree)
-            });
-            let mut candidate = self.clone();
-            fill(&mut candidate, &order);
-            if rank(&candidate) > best_score {
-                best = candidate;
-            }
-        }
-        self.parents = best.parents;
-    }
-
-    fn append_path(
-        &mut self,
-        target: Uuid,
-        screen: &ScreenDemand<'_>,
-        helpers: &BTreeMap<Uuid, Uuid>,
-        limits: &RelayLimits,
-    ) -> bool {
-        if self.parents.contains_key(&target) {
-            return true;
-        }
-        let mut queue = VecDeque::from([self.source]);
-        let mut visited = BTreeSet::from([self.source]);
-        let excluded_fallback = limits.fallback.filter(|id| !screen.relays.contains(id));
-        // Shortest added branches can start at any installed, usable prefix.
-        for peer in self.subtree(self.source).into_iter().skip(1) {
-            if !self.path_uses_fallback(peer, excluded_fallback)
-                && (self.rooted_ready(peer) || self.confirmed_path(peer, &self.parents, screen.neighbors))
-            {
-                queue.push_back(peer);
-                visited.insert(peer);
-            }
-        }
-        // Among equally short extensions, prefer a shallow prefix with fewer outputs.
-        queue.make_contiguous().sort_by_cached_key(|peer| (
-            std::iter::successors(Some(*peer), |node| self.parents.get(node).copied()).count(),
-            self.output_count(*peer, None, limits),
-        ));
-        let mut previous = BTreeMap::new();
-        while let Some(parent) = queue.pop_front() {
-            if (parent != self.source && !screen.relays.contains(&parent))
-                || self.is_display(parent, helpers, limits)
-                || previous.get(&parent).is_some_and(|&input| self.presentation_leaf(input, parent, helpers, limits))
-            {
-                continue;
-            }
-            for &child in screen.neighbors.get(&parent).into_iter().flatten() {
-                if self.parents.contains_key(&child)
-                    || self.branch_refused(parent, child)
-                    || !self.admit_output_from(parent, child, previous.get(&parent).or_else(|| self.parents.get(&parent)).copied(), limits)
-                    || !visited.insert(child)
-                {
-                    continue;
-                }
-                previous.insert(child, parent);
-                if child == target {
-                    let mut next = child;
-                    while let Some(&upstream) = previous.get(&next) {
-                        self.parents.insert(next, upstream);
-                        next = upstream;
-                    }
-                    return true;
-                }
-                queue.push_back(child);
-            }
-        }
-        false
     }
 
     pub(crate) fn delivery_frontiers(
@@ -982,10 +963,20 @@ impl Plan {
         }
         let mut bridges = vec![0u8; (before.len() * after.len()).div_ceil(8)];
         let mut terminal_bridges = BTreeSet::new();
-        for (i, &from) in before.keys().enumerate() {
+        for (i, (&from, &input)) in before.iter().enumerate() {
+            // One sender and input have one external output class. Only an installed
+            // child can change the count by excluding its own reservation.
+            let used = std::cell::OnceCell::new();
+            let admits = |to| self.admit_with_count(from, to, Some(input), limits, |class| {
+                if self.parents.contains_key(&to) {
+                    self.count_outputs(class, from, Some(to), limits)
+                } else {
+                    *used.get_or_init(|| self.count_outputs(class, from, None, limits))
+                }
+            });
             for (j, &to) in after.iter().enumerate() {
                 if allowed(from, to)
-                    && self.admit_output_from(from, to, before.get(&from).copied(), limits)
+                    && admits(to)
                     && !neighbors
                         .get(&from)
                         .is_some_and(|peers| peers.contains(&to))
@@ -1046,9 +1037,13 @@ impl Plan {
     /// Whether some pair on `from`'s path up to the source is reported down:
     /// `down` holds directed `(child, parent)` observations, the child reporting.
     pub(crate) fn path_down(&self, from: Uuid, down: &BTreeSet<(Uuid, Uuid)>) -> bool {
+        self.path_has(from, |child, parent| down.contains(&(child, parent)))
+    }
+
+    pub(crate) fn path_has(&self, from: Uuid, matches: impl Fn(Uuid, Uuid) -> bool) -> bool {
         let mut child = from;
         while let Some(&parent) = self.parents.get(&child) {
-            if down.contains(&(child, parent)) {
+            if matches(child, parent) {
                 return true;
             }
             child = parent;
@@ -1064,18 +1059,27 @@ impl Plan {
         limits: &RelayLimits,
         allowed: impl Fn(Uuid) -> bool,
     ) -> Option<Uuid> {
-        if !connected.contains(&self.source) || !connected.contains(&child) {
+        if child == self.source || !connected.contains(&self.source) || !connected.contains(&child) {
             return None;
         }
+        // A descendant would close a cycle. A missing proof disqualifies the
+        // whole branch. Prune both as we walk outwards in sibling order.
+        let parents = self.children().subtree_where(self.source, |id| id != child && self.ready.contains_key(&id));
+        self.best_parent(child, connected, helpers, limits, parents.into_iter().filter(|p| allowed(*p)))
+    }
+
+    fn best_parent(
+        &self,
+        child: Uuid,
+        connected: &BTreeSet<Uuid>,
+        helpers: &BTreeMap<Uuid, Uuid>,
+        limits: &RelayLimits,
+        parents: impl Iterator<Item = Uuid>,
+    ) -> Option<Uuid> {
         let current = self.parents.get(&child);
-        let descendants = self.subtree(child);
-        self.subtree(self.source)
-            .into_iter()
-            .filter(|parent| self.rooted_ready(*parent) && allowed(*parent))
+        parents
             .filter(|parent| {
-                *parent != child
-                    && !descendants.contains(parent)
-                    && !self.is_display(*parent, helpers, limits)
+                !self.is_display(*parent, helpers, limits)
                     && connected.contains(parent)
                     && !self
                         .failed_parents
@@ -1117,6 +1121,14 @@ impl Plan {
     }
 
     fn admit_output_from(&self, parent: Uuid, child: Uuid, input: Option<Uuid>, limits: &RelayLimits) -> bool {
+        self.admit_with_count(parent, child, input, limits, |class| {
+            self.count_outputs(class, parent, Some(child), limits)
+        })
+    }
+
+    fn admit_with_count(&self, parent: Uuid, child: Uuid, input: Option<Uuid>, limits: &RelayLimits,
+        count: impl FnOnce(OutputClass) -> usize,
+    ) -> bool {
         if !limits.permits(self.source, parent, child) {
             return false;
         }
@@ -1124,7 +1136,7 @@ impl Plan {
         let Some(limit) = limits.output_limit(class, parent) else { return true; };
         let shared = class == OutputClass::Contribution
             && limits.shared.get(&parent).is_some_and(|peers| peers.contains(&child));
-        limit > 0 && (shared || self.count_outputs(class, parent, Some(child), limits) < limit)
+        limit > 0 && (shared || count(class) < limit)
     }
 
     fn output_count(&self, parent: Uuid, excluding: Option<Uuid>, limits: &RelayLimits) -> usize {
@@ -1203,7 +1215,7 @@ impl Plan {
     }
 
     pub fn reject_parent(&mut self, child: Uuid, parent: Uuid) {
-        self.reject_path(child, parent, (parent, child));
+        self.reject_path(child, parent, (parent, child), None);
     }
 
     pub(crate) fn exclude_pairs(&mut self, unavailable: &BTreeSet<(Uuid, Uuid)>) {
@@ -1213,23 +1225,59 @@ impl Plan {
         }
     }
 
-    pub fn reject_path(&mut self, child: Uuid, parent: Uuid, failed: (Uuid, Uuid)) {
-        self.failed_parents.entry(child).or_default().insert(parent, failed);
+    pub fn reject_path(&mut self, child: Uuid, parent: Uuid, edge: (Uuid, Uuid), capacity: Option<CapacityRefusal>) {
+        self.failed_parents.entry(child).or_default().insert(parent, RejectedPath { edge, capacity });
+    }
+
+    pub(crate) fn retry_capacity(&mut self, retry: impl Fn(&mut CapacityRefusal) -> bool) {
+        self.failed_parents.retain(|_, parents| {
+            parents.retain(|_, path| !path.capacity.as_mut().is_some_and(&retry));
+            !parents.is_empty()
+        });
     }
 
     pub fn retain_refusals(&mut self, neighbors: &BTreeMap<Uuid, BTreeSet<Uuid>>) {
         self.failed_parents.retain(|_, parents| {
-            parents.retain(|_, (sender, receiver)| {
-                neighbors.get(sender).is_some_and(|peers| peers.contains(receiver))
+            parents.retain(|_, path| {
+                let (sender, receiver) = path.edge;
+                neighbors.get(&sender).is_some_and(|peers| peers.contains(&receiver))
             });
             !parents.is_empty()
         });
     }
+
+    pub(crate) fn retry_edge(&mut self, viewer: Uuid, sender: Uuid) {
+        if let Some(parents) = self.failed_parents.get_mut(&viewer) {
+            parents.remove(&sender);
+            if parents.is_empty() {
+                self.failed_parents.remove(&viewer);
+            }
+        }
+    }
+
     pub fn retry_parent(&mut self, parent: Uuid) {
         self.failed_parents.retain(|_, parents| {
-            parents.remove(&parent);
+            parents.retain(|&candidate, path| path.capacity.map_or(candidate, |r| r.sender) != parent);
             !parents.is_empty()
         });
+    }
+
+    // Credit the one origin slot this branch will release before checking
+    // the new output. No other viewer may depend on either leg.
+    pub(crate) fn replace_cold_relay(&mut self, relay: Uuid, viewer: Uuid, limits: &RelayLimits) -> bool {
+        if self.parents.get(&viewer) != Some(&relay) || self.parents.get(&relay) != Some(&self.source)
+            || self.readiness(relay).is_some() || self.readiness(viewer).is_some()
+            || self.parents.iter().any(|(&child, &parent)| parent == viewer || parent == relay && child != viewer)
+        {
+            return false;
+        }
+        self.parents.remove(&relay);
+        if !self.allowed_branch(self.source, viewer, limits) {
+            self.parents.insert(relay, self.source);
+            return false;
+        }
+        self.parents.insert(viewer, self.source);
+        true
     }
 
     pub fn within_capacity(&self, limits: &RelayLimits) -> bool {
@@ -1281,6 +1329,37 @@ impl Plan {
         });
     }
 
+    pub(crate) fn branches(&self) -> Branches<'_> {
+        Branches { plan: self, children: Default::default(), ready: Default::default() }
+    }
+}
+
+// One read-only walk of one plan. Keep the ready BFS separate from branch priority.
+pub(crate) struct Branches<'a> {
+    plan: &'a Plan,
+    children: std::cell::OnceCell<Children>,
+    ready: std::cell::OnceCell<Vec<Uuid>>,
+}
+
+impl Branches<'_> {
+    fn children(&self) -> &Children {
+        self.children.get_or_init(|| self.plan.children())
+    }
+
+    pub(crate) fn subtree(&self, root: Uuid) -> Vec<Uuid> {
+        self.children().subtree(root)
+    }
+
+    /// Placed receivers in the order an optional move is offered: shallow
+    /// first, and branch roots before leaves, since moving a branch benefits
+    /// its descendants without spending another output.
+    pub fn branches_first(&self) -> Vec<Uuid> {
+        let children = self.children();
+        let mut placed = children.subtree(self.plan.source);
+        placed.sort_by_cached_key(|child| children.is_leaf(*child));
+        placed
+    }
+
     /// The best admitted parent that would place `child`'s proven branch
     /// strictly nearer the source than its present parent does.
     pub fn nearer_parent(
@@ -1291,18 +1370,42 @@ impl Plan {
         limits: &RelayLimits,
         allowed: impl Fn(Uuid) -> bool,
     ) -> Option<Uuid> {
+        let plan = self.plan;
         let hops = |node: Uuid| {
-            std::iter::successors(Some(node), |node| self.parents.get(node).copied()).count()
+            std::iter::successors(Some(node), |node| plan.parents.get(node).copied()).count()
         };
-        let present = hops(*self.parents.get(&child)?);
-        if !self.ready.contains_key(&child) || self.is_display(child, helpers, limits) {
+        let present = hops(*plan.parents.get(&child)?);
+        if present == 1 || !plan.ready.contains_key(&child) || plan.is_display(child, helpers, limits)
+            || child == plan.source || !connected.contains(&plan.source) || !connected.contains(&child)
+        {
             return None;
         }
-        self.candidate_parent_where(child, connected, helpers, limits, |parent| {
-            hops(parent) < present && allowed(parent)
-                && (!self.path_uses_fallback(parent, limits.fallback)
-                    || self.path_uses_fallback(child, limits.fallback))
-        })
+        // A strictly shallower prefix cannot include the moving child or its descendants.
+        let ready = self.ready.get_or_init(|| {
+            self.children().subtree_where(plan.source, |id| plan.ready.contains_key(&id))
+        });
+        let end = ready.partition_point(|&id| hops(id) < present);
+        plan.best_parent(child, connected, helpers, limits, ready[..end].iter().copied().filter(|&parent| {
+            allowed(parent) && (!plan.path_uses_fallback(parent, limits.fallback)
+                || plan.path_uses_fallback(child, limits.fallback))
+        }))
+    }
+}
+
+impl Plan {
+    fn children(&self) -> Children {
+        Self::index_children(&self.parents)
+    }
+
+    pub(crate) fn ordered_receivers(source: Uuid, parents: &BTreeMap<Uuid, Uuid>) -> impl Iterator<Item = Uuid> {
+        Self::index_children(parents).subtree(source).into_iter().skip(1)
+    }
+
+    fn index_children(parents: &BTreeMap<Uuid, Uuid>) -> Children {
+        // Preserve the UUID order of siblings in the child-to-parent map.
+        let mut edges: Vec<_> = parents.iter().map(|(&child, &parent)| (parent, child)).collect();
+        edges.sort_unstable();
+        Children(edges)
     }
 
     pub fn subtree(&self, root: Uuid) -> Vec<Uuid> {
@@ -1318,15 +1421,6 @@ impl Plan {
             index += 1;
         }
         nodes
-    }
-
-    /// Placed receivers in the order an optional move is offered: shallow
-    /// first, and branch roots before leaves, since moving a branch benefits
-    /// its descendants without spending another output.
-    pub fn branches_first(&self) -> Vec<Uuid> {
-        let mut placed = self.subtree(self.source);
-        placed.sort_by_key(|child| !self.parents.values().any(|parent| parent == child));
-        placed
     }
 
     pub fn readiness(&self, child: Uuid) -> Option<Readiness> {
@@ -1352,6 +1446,24 @@ impl Plan {
         })
     }
 
+    // Only the expired frontier edges refused delivery. Their descendants were waiting for input.
+    pub(crate) fn fail_preparations(&mut self, mut expired: Vec<Uuid>) -> Vec<Uuid> {
+        let children = self.children();
+        for &receiver in &expired {
+            self.reject_parent(receiver, self.parents[&receiver]);
+        }
+        let mut index = 0;
+        while index < expired.len() {
+            let receiver = expired[index];
+            if self.parents.remove(&receiver).is_some() {
+                self.ready.remove(&receiver);
+                expired.extend(children.of(receiver));
+            }
+            index += 1;
+        }
+        expired
+    }
+
     pub fn failed(&mut self, first: Uuid, second: Uuid) {
         let child = if self.parents.get(&first) == Some(&second) {
             Some(first)
@@ -1370,7 +1482,7 @@ impl Plan {
         // Physical admission belongs to TransportBook. Retire this instance's
         // media refusal and proof; a confirmed replacement may carry new media.
         self.failed_parents.retain(|_, parents| {
-            parents.retain(|_, edge| *edge != (first, second) && *edge != (second, first));
+            parents.retain(|_, path| path.edge != (first, second) && path.edge != (second, first));
             !parents.is_empty()
         });
         for (child, parent) in [(first, second), (second, first)] {
@@ -1397,6 +1509,22 @@ impl Plan {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_missing_incumbent_edge_uses_its_own_slot_without_freeing_it_for_a_new_viewer() {
+        for (incumbent, waiting) in [(2, 3), (3, 2)] {
+            let mut plan = Plan::new(id(1));
+            plan.parents.insert(id(incumbent), id(1));
+            let mut out = Vec::new();
+            plan.delivery_frontiers(
+                &set(&[waiting]), &confirmed_neighbors(&[(2, 3)]), &set(&[2, 3]),
+                &BTreeMap::new(), &RelayLimits { source_direct_limit: Some(1), ..Default::default() },
+                &mut out,
+            );
+            assert_eq!(out.len(), 1);
+            assert_eq!(out[0].crossings().collect::<Vec<_>>(), [(id(1), id(incumbent), false)]);
+        }
+    }
 
     #[test]
     fn room_frontiers_can_propose_a_missing_middle_or_first_hop() {
@@ -1433,6 +1561,36 @@ mod tests {
         );
         assert_eq!(parents.get(&id(4)), Some(&id(3)));
         assert_eq!(parents.get(&id(3)), Some(&id(5)));
+    }
+
+    #[test]
+    fn retained_proof_on_a_shared_prefix_cannot_admit_an_unready_sibling() {
+        let mut plan = Plan::new(id(1));
+        plan.adopt_branch([(id(2), id(1), Readiness::Forwardable), (id(3), id(2), Readiness::Decoded)]);
+        plan.parents.insert(id(4), id(2));
+        let neighbors = confirmed_neighbors(&[(2, 3), (2, 4)]);
+        let retained = |plan: &Plan| plan.activity_parents(&set(&[3, 4]), &neighbors, &neighbors,
+            &set(&[2]), &RelayLimits::default(), &BTreeMap::new(), &[id(3), id(4)]);
+        // 3 can keep 1 -> 2 on proof alone. 4 still needs confirmation back to 1.
+        assert_eq!(retained(&plan), [(id(2), id(1)), (id(3), id(2))].into());
+        plan.mark_ready(id(4), id(2), Readiness::Decoded);
+        assert_eq!(retained(&plan), plan.parents);
+    }
+
+    #[test]
+    fn retained_byte_carriage_is_internal_only_while_the_linked_peer_receives() {
+        let selected = [(id(2), id(1)), (id(3), id(2)), (id(4), id(3))].into();
+        let helpers = [(id(3), id(2))].into();
+        let retained = |receivers: &BTreeSet<Uuid>| {
+            let limits = RelayLimits { overrides: [(id(2), 0)].into(), ..Default::default() }
+                .for_activity(&helpers, receivers);
+            activity_parents(id(1), receivers, &selected, &BTreeMap::new(), &set(&[2, 3]),
+                &limits, &BTreeSet::new())
+        };
+        // Bytes have no screen display map. 2 -> 3 is still a local delivery to 3.
+        assert_eq!(retained(&set(&[3, 4])), selected);
+        assert!(retained(&set(&[4])).is_empty());
+        assert!(retained(&BTreeSet::new()).is_empty());
     }
 
     #[test]
@@ -1712,6 +1870,76 @@ mod tests {
     }
 
     #[test]
+    fn nearer_search_keeps_breadth_first_ties_and_per_viewer_refusals() {
+        let mut plan = Plan::new(id(0));
+        plan.adopt_branch([(1, 0), (2, 0), (3, 0), (8, 1), (7, 2), (4, 3), (5, 4), (6, 5), (9, 5)]
+            .map(|(child, parent)| (id(child), id(parent), Readiness::Decoded)));
+        let connected = (0..=9).map(id).collect();
+        let helpers = BTreeMap::new();
+        let limits = RelayLimits::default();
+        let allowed = |parent| parent == id(7) || parent == id(8);
+        plan.reject_parent(id(9), id(8));
+        {
+            let branches = plan.branches();
+            // The path through 1 precedes 2 even though 8 sorts after 7.
+            assert_eq!(branches.nearer_parent(id(6), &connected, &helpers, &limits, allowed), Some(id(8)));
+            assert_eq!(branches.nearer_parent(id(9), &connected, &helpers, &limits, allowed), Some(id(7)));
+        }
+        assert_eq!(plan.branches().nearer_parent(id(6), &connected, &helpers, &limits, |p| p == id(0)), Some(id(0)));
+        let mut missing = connected.clone();
+        missing.remove(&id(0));
+        assert_eq!(plan.branches().nearer_parent(id(6), &missing, &helpers, &limits, allowed), None);
+        plan.forget_ready(id(1));
+        assert_eq!(plan.branches().nearer_parent(id(6), &connected, &helpers, &limits, allowed), Some(id(7)));
+    }
+
+    #[test]
+    fn full_tree_traversal_keeps_branch_order_and_skips_detached_receivers() {
+        let mut plan = Plan::new(id(0));
+        plan.parents = [(3, 0), (1, 0), (2, 0), (4, 3), (5, 2), (6, 5), (8, 7)]
+            .map(|(child, parent)| (id(child), id(parent))).into();
+        let children = plan.children();
+        for root in 0..=8 {
+            assert_eq!(children.subtree(id(root)), plan.subtree(id(root)));
+        }
+        // Branches before leaves, breadth first within each group.
+        assert_eq!(plan.branches().branches_first(), [0, 2, 3, 5, 1, 4, 6].map(id));
+    }
+
+    #[test]
+    fn confirmed_chain_uses_an_interior_viewer_before_the_only_leaf() {
+        let graph = confirmed_neighbors(&[(0, 1), (0, 2), (1, 2), (1, 3), (1, 4), (2, 4)]);
+        let viewers = set(&[1, 2, 3, 4]);
+        let order = [1, 2, 3, 4].map(id);
+        let helpers = BTreeMap::new();
+        let limits = RelayLimits {
+            default: Some(1),
+            source_direct_limit: Some(1),
+            ..Default::default()
+        }.for_activity(&helpers, &viewers);
+        let choose = |plan: &Plan, limits: &RelayLimits| {
+            plan.activity_parents(&viewers, &graph, &graph, &viewers, limits, &helpers, &order)
+        };
+        let mut plan = Plan::new(id(0));
+        let complete: BTreeMap<_, _> = [(id(2), id(0)), (id(4), id(2)), (id(1), id(4)), (id(3), id(1))].into();
+        assert_eq!(choose(&plan, &limits), complete);
+
+        let mut busy = limits.clone();
+        busy.shared.insert(id(4), set(&[5]));
+        assert_eq!(choose(&plan, &busy).len(), 3);
+        plan.reject_parent(id(1), id(4));
+        assert_eq!(choose(&plan, &limits).len(), 3);
+        plan.retry_parent(id(4));
+
+        // A decoded prefix stays in place even when a different cold start covers more viewers.
+        plan.parents = [(id(2), id(0)), (id(1), id(2)), (id(3), id(1))].into();
+        for (child, parent) in [(2, 0), (1, 2), (3, 1)] {
+            assert!(plan.mark_ready(id(child), id(parent), Readiness::Decoded));
+        }
+        assert_eq!(choose(&plan, &limits), plan.parents);
+    }
+
+    #[test]
     fn confirmed_routes_on_five_nodes_match_simple_path_bounds() {
         // With one output per endpoint, any rooted delivery tree is a simple path.
         fn longest_path(graph: &BTreeMap<Uuid, BTreeSet<Uuid>>, path: &mut Vec<Uuid>) -> usize {
@@ -1741,7 +1969,6 @@ mod tests {
             .flat_map(|(i, &a)| nodes[i + 1..].iter().map(move |&b| (a, b)))
             .collect();
         let graph_count = 1 << edges.len();
-        let mut optimal_count = 0;
         for mask in 0..graph_count {
             let mut graph: BTreeMap<_, _> = nodes.map(|id| (id, BTreeSet::new())).into();
             for (bit, &(a, b)) in edges.iter().enumerate() {
@@ -1788,13 +2015,85 @@ mod tests {
                 "unserved neighbor of the free tail in graph {mask}"
             );
             let optimum = longest_path(&graph, &mut vec![source]);
-            assert!(plan.parents.len() <= optimum, "graph {mask}");
-            if plan.parents.len() == optimum {
-                optimal_count += 1;
+            assert_eq!(plan.parents.len(), optimum, "graph {mask}");
+        }
+    }
+
+    #[test]
+    fn installed_senders_break_load_ties_in_tree_order_and_spend_each_slot_once() {
+        let graph = confirmed_neighbors(&[
+            (0, 1), (0, 2), (1, 4), (2, 3),
+            (3, 5), (4, 5), (3, 6), (4, 6), (3, 7), (1, 8),
+        ]);
+        let order = [5, 6, 7, 8].map(id);
+        let relays = set(&[1, 2, 3, 4]);
+        let demand = ScreenDemand { order: &order, neighbors: &graph, relays: &relays };
+        let limits = RelayLimits { default: Some(2), overrides: [(id(3), 1), (id(4), 1)].into(), ..Default::default() };
+        let mut plan = Plan::new(id(0));
+        plan.parents = [(id(1), id(0)), (id(2), id(0)), (id(4), id(1)), (id(3), id(2))].into();
+        plan.extend_confirmed(&demand, &BTreeMap::new(), &limits);
+
+        // 0 -> 1 -> 4 precedes 0 -> 2 -> 3 despite the smaller UUID of 3.
+        assert_eq!(plan.parents[&id(5)], id(4));
+        assert_eq!(plan.parents[&id(6)], id(3));
+        // Both outputs are spent. Missing 7 must still leave 8 reachable.
+        assert!(!plan.parents.contains_key(&id(7)));
+        assert_eq!(plan.parents[&id(8)], id(1));
+        assert!(plan.within_capacity(&limits));
+    }
+
+    #[test]
+    fn one_output_cold_walk_covers_more_without_trading_away_a_viewer() {
+        let limits = RelayLimits { default: Some(1), source_direct_limit: Some(1), ..Default::default() };
+        for (edges, expected) in [
+            (vec![(0, 1), (0, 4), (1, 2), (1, 3), (1, 5), (2, 3), (2, 4)], vec![0, 4, 2, 3, 1, 5]),
+            (vec![(0, 1), (0, 5), (1, 2), (1, 4), (1, 6), (2, 3), (2, 5), (3, 4)], vec![0, 5, 2, 3, 4, 1, 6]),
+            // 0-5-1-3-4 would serve one more by abandoning 2.
+            (vec![(0, 1), (0, 5), (1, 2), (1, 3), (1, 5), (3, 4)], vec![0, 5, 1, 2]),
+        ] {
+            let graph = confirmed_neighbors(&edges);
+            let order: Vec<_> = graph.keys().copied().filter(|&v| v != id(0)).collect();
+            let relays = order.iter().copied().collect();
+            let demand = ScreenDemand { order: &order, neighbors: &graph, relays: &relays };
+            let mut plan = Plan::new(id(0));
+            plan.extend_confirmed(&demand, &BTreeMap::new(), &limits);
+            let path: BTreeMap<_, _> = expected.windows(2).map(|edge| (id(edge[1]), id(edge[0]))).collect();
+            assert_eq!(plan.parents, path);
+            assert!(plan.within_capacity(&limits));
+
+            for decoded in [false, true] {
+                let mut live = Plan::new(id(0));
+                live.parents.insert(id(1), id(0));
+                if decoded {
+                    assert!(live.mark_ready(id(1), id(0), Readiness::Decoded));
+                }
+                live.extend_confirmed(&demand, &BTreeMap::new(), &limits);
+                assert_eq!(live.parents[&id(1)], id(0));
+                assert!(live.readiness(id(1)) == decoded.then_some(Readiness::Decoded));
+                assert!(live.within_capacity(&limits));
             }
         }
-        println!("optimal viewer coverage on {optimal_count}/{graph_count} five-node graphs");
     }
+
+    #[test]
+    fn a_cold_order_can_save_the_only_bridge_without_replacing_a_live_prefix() {
+        let graph = confirmed_neighbors(&[(0, 1), (0, 3), (1, 2), (1, 3), (1, 4), (2, 3)]);
+        let viewers = set(&[1, 2, 3, 4]);
+        let order = [1, 2, 3, 4].map(id);
+        let demand = ScreenDemand { order: &order, neighbors: &graph, relays: &viewers };
+        let limits = RelayLimits { default: Some(1), ..Default::default() };
+        let mut cold = Plan::new(id(0));
+        cold.extend_confirmed(&demand, &BTreeMap::new(), &limits);
+        assert_eq!(cold.parents, [(id(3), id(0)), (id(2), id(3)), (id(1), id(2)), (id(4), id(1))].into());
+
+        let mut live = Plan::new(id(0));
+        live.parents.insert(id(1), id(0));
+        assert!(live.mark_ready(id(1), id(0), Readiness::Decoded));
+        live.extend_confirmed(&demand, &BTreeMap::new(), &limits);
+        assert_eq!(live.parents[&id(1)], id(0));
+        assert_eq!(live.parents.len(), 3);
+    }
+
     #[test]
     fn waiting_screen_reuses_confirmed_chain_without_disturbing_other_viewers() {
         let mut plan = Plan::new(id(1));
@@ -1966,6 +2265,34 @@ mod tests {
     }
 
     #[test]
+    fn a_missed_viewer_does_not_skip_the_next_admitted_service_path() {
+        let [source, app, first, next, last, service] = [0, 1, 2, 3, 4, 9].map(id);
+        let viewers = set(&[2, 3, 4]);
+        let helpers = [(source, app)].into();
+        let graph = confirmed_neighbors(&[
+            (0, 1), (0, 2), (0, 3), (0, 4), (0, 9), (1, 9), (9, 2), (9, 3), (9, 4),
+        ]);
+        let limits = RelayLimits {
+            fallback: Some(service),
+            source_direct_limit: Some(1),
+            overrides: [(app, 0), (service, 1)].into(),
+            ..Default::default()
+        }.for_kind(TransitMode::Required).for_activity(&helpers, &viewers);
+        let mut plan = Plan::new(source);
+        // All direct viewer links exist but require the service. Its direct ingress
+        // failed, and it refused the first viewer. The App carries the source.
+        plan.reject_parent(service, source);
+        plan.reject_parent(first, service);
+        for (a, b) in [(next, last), (last, next)] {
+            let parents = plan.activity_parents(&viewers, &graph, &graph, &set(&[1, 9]),
+                &limits, &helpers, &[first, a, b]);
+            // The first placement spends the only service slot. Reusing the old
+            // search for b would incorrectly admit a second child.
+            assert_eq!(parents, [(app, source), (service, app), (a, service)].into());
+        }
+    }
+
+    #[test]
     fn one_source_output_can_supply_three_receivers_through_the_service() {
         let (source, service) = (id(1), id(9));
         let neighbors = confirmed_neighbors(&[(1, 9), (9, 2), (9, 3), (9, 4)]);
@@ -2057,6 +2384,7 @@ mod tests {
             "the display leaf cannot become a WAN parent"
         );
         assert!(plan
+            .branches()
             .nearer_parent(id(2), &connected, &helpers, &Default::default(), |_| true)
             .is_none());
         assert!(plan
@@ -2104,6 +2432,67 @@ mod tests {
         let limits = RelayLimits { overrides: [(id(2), 2)].into(), ..limits };
         let parents = choose(&BTreeMap::new(), &limits);
         assert_eq!((children(&parents, 2), children(&parents, 3)), (2, 4));
+    }
+
+    #[test]
+    fn search_requires_one_complete_kind_of_prefix_evidence() {
+        let mut plan = Plan::new(id(1));
+        plan.adopt_branch([(id(2), id(1), Readiness::Forwardable)]);
+        plan.parents.insert(id(3), id(2));
+        let mut neighbors = confirmed_neighbors(&[(2, 3), (3, 4)]);
+        let relays = set(&[3]);
+        let search = |plan: &Plan, neighbors: &_, fallback| {
+            let graph = ScreenDemand { order: &[id(4)], neighbors, relays: &relays };
+            let limits = RelayLimits { fallback, ..Default::default() };
+            plan.search_paths(id(4), &graph, &BTreeMap::new(), &limits).get(&id(4)).copied()
+        };
+        // A proof on 1 -> 2 and a confirmed pair on 2 -> 3 do not compose.
+        assert_eq!(search(&plan, &neighbors, None), None);
+        plan.mark_ready(id(3), id(2), Readiness::Decoded);
+        assert_eq!(search(&plan, &neighbors, None), Some(id(3)));
+        assert_eq!(search(&plan, &neighbors, Some(id(2))), None);
+        assert_eq!(search(&plan, &neighbors, Some(id(1))), Some(id(3)));
+        plan.forget_ready(id(2));
+        neighbors = confirmed_neighbors(&[(1, 2), (2, 3), (3, 4)]);
+        assert_eq!(search(&plan, &neighbors, None), Some(id(3)));
+    }
+
+    #[test]
+    fn search_preserves_branch_order_after_deduplicating_shared_and_internal_outputs() {
+        let mut plan = Plan::new(id(1));
+        plan.parents = [(2, 1), (3, 1), (8, 2), (7, 3), (9, 8), (10, 8), (11, 7)]
+            .map(|(child, parent)| (id(child), id(parent))).into();
+        let neighbors = confirmed_neighbors(&[(1, 2), (1, 3), (2, 8), (3, 7), (7, 12), (8, 12)]);
+        let helpers = [(id(10), id(8))].into();
+        let receivers = set(&[9, 10, 11, 12]);
+        let mut limits = RelayLimits::default().for_activity(&helpers, &receivers);
+        let graph = ScreenDemand { order: &[id(12)], neighbors: &neighbors, relays: &set(&[7, 8]) };
+        let search = |limits: &RelayLimits| plan.search_paths(id(12), &graph, &helpers, limits)[&id(12)];
+        // Both retain one external output even though those edges are no longer confirmed.
+        // 8 precedes 7 through branch 2. Its local delivery to 10 costs no slot.
+        limits.shared.insert(id(8), set(&[9]));
+        assert_eq!(search(&limits), id(8));
+        limits.shared.insert(id(8), set(&[9, 13]));
+        assert_eq!(search(&limits), id(7));
+    }
+
+    #[test]
+    fn a_short_display_path_does_not_hide_a_forwarding_path() {
+        let [source, helper, page, viewer, relay] = [1, 2, 3, 4, 5].map(id);
+        let neighbors = confirmed_neighbors(&[(1, 2), (2, 3), (3, 4), (1, 5), (5, 3)]);
+        let helpers = [(page, helper)].into();
+        let viewers = [page, viewer].into();
+        let limits = RelayLimits::default().for_activity(&helpers, &viewers);
+        let graph = ScreenDemand { order: &[viewer, page], neighbors: &neighbors, relays: &[helper, page, relay].into() };
+        let plan = Plan::new(source);
+        assert_eq!(plan.search_paths(page, &graph, &helpers, &limits)[&page], helper);
+        let path = plan.search_paths(viewer, &graph, &helpers, &limits);
+        assert_eq!((path[&viewer], path[&page]), (page, relay));
+
+        let only_display = confirmed_neighbors(&[(1, 2), (2, 3), (3, 4)]);
+        let mut cold = Plan::new(source);
+        cold.extend_confirmed(&ScreenDemand { neighbors: &only_display, ..graph }, &helpers, &limits);
+        assert_eq!(cold.parents, [(helper, source), (page, helper)].into());
     }
 
     fn confirmed_neighbors(pairs: &[(u128, u128)]) -> BTreeMap<Uuid, BTreeSet<Uuid>> {
@@ -2249,6 +2638,7 @@ mod tests {
         assert_eq!(plan.parents[&id(4)], id(1));
         assert_eq!(plan.parents[&id(3)], id(2));
         assert!(plan
+            .branches()
             .nearer_parent(id(3), &available, &BTreeMap::new(), &Default::default(), |_| true)
             .is_none());
         assert!(!plan.needs_repair(&requested, &available));

@@ -57,13 +57,16 @@ export function parseRoomLink(value: string, current: Pick<Location, "origin" | 
   const { room, invite, params } = roomAddress(url.hash);
   if (!room) {
     // URL also interprets short integers as IPv4 addresses. Require a recognisable host.
-    const host = address.replace(/^https?:\/\//i, "").replace(/\/$/, "").replace(/:\d+$/, "");
+    const host = address.replace(/^https?:\/\//i, "").replace(/\/(?:index\.html)?$/, "").replace(/:\d+$/, "");
     if (/[#?@\\\s]/.test(address) || host.includes("/") ||
       !(host.includes(".") || host.startsWith("[") || url.hostname === "localhost")) return "invalid";
   } else if (!invite && (params.has("invite") || params.has("i"))) return "invalid";
   const hash = room ? roomHash(room, invite ?? undefined) : "";
+  // The channel serves its home at both paths. Keep the supplied path when switching sites.
+  const samePath = url.pathname === current.pathname ||
+    (!room && [url.pathname, current.pathname].every(path => path === "/" || path === "/index.html"));
   // Resolve an omitted scheme against this HTTP channel before defaulting to HTTPS elsewhere.
-  if (url.pathname === current.pathname && (url.origin === current.origin ||
+  if (samePath && (url.origin === current.origin ||
     (current.origin.startsWith("http://") && !address.includes("://") && siteEntryURL("http://" + address)?.origin === current.origin))) {
     return { hash };
   }

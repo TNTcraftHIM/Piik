@@ -1,26 +1,22 @@
 import { act, createElement, type ComponentProps } from "react";
 import { expect, it, vi } from "vitest";
-import { ChannelVoiceDock } from "../src/client/channel/components/ChannelVoiceDock";
-import { VoiceOverlay } from "../src/client/channel/components/voice-overlay";
+import { ChannelVoicePeople } from "../src/client/channel/components/ChannelVoicePeople";
 import { channelConnectionPreview } from "../src/client/pages/ChannelConnectionsPreview";
 import { mountReactDOM } from "./fixtures/react-dom";
 
 const levels = vi.hoisted(() => new Map<string, number>());
 vi.mock("../src/client/room-voice/use-voice-levels", () => ({ useVoiceLevels: () => levels }));
-vi.mock("../src/client/channel/components/ChannelVoiceRooms", () => ({ ChannelVoiceRooms: () => null }));
 
 it("keeps self and quiet participants in place while speaking changes within the focused voice room", async () => {
   const { state, sessionId, roomId } = channelConnectionPreview("voice");
-  const { root, dispatch } = mountReactDOM();
-  const target = document.createElement("div");
+  const { root, container: target, dispatch } = mountReactDOM();
   const setVoiceMuted = vi.fn();
   const props = { channel: { state, sessionId, self: state.users.find(user => user.id === "self-user"), setVoiceMuted,
-    voicePlaybackByUser: new Map([["friend-user", { volume: 0.65, muted: true }]]), interactionsByRoom: new Map(), profiles: new Map() },
-    directRoomId: roomId, shortcuts: {} } as unknown as ComponentProps<typeof ChannelVoiceDock>;
-  const render = (mode: "pinned" | "editing" = "pinned") => act(() => root.render(createElement(VoiceOverlay.Provider,
-    { value: { mode, target } }, createElement(ChannelVoiceDock, props))));
+    voicePlaybackByUser: new Map([["friend-user", { volume: 0.65, muted: true }]]), profiles: new Map() },
+    directRoomId: roomId } as unknown as ComponentProps<typeof ChannelVoicePeople>;
+  const render = (mode: "pinned" | "editing" = "pinned") => act(() => root.render(createElement(ChannelVoicePeople, { ...props, editing: mode === "editing" })));
   const rows = () => Array.from(target.getElementsByTagName("div")).filter(row => row.parentNode &&
-    (row.parentNode as Element).getAttribute("class") === "c3-speaking-overlay-people");
+    (row.parentNode as Element).getAttribute("class") === "c3-speaking-people");
   try {
     state.users.push({ ...state.users[0], id: "other", name: "Other" });
     state.sessions.push({ ...state.sessions[0], id: "other-session", userId: "other" });

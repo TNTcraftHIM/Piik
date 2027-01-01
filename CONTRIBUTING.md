@@ -52,8 +52,9 @@ This is the default for an ordinary scoped implementation or bug fix.
 
 1. Start a new phase from clean, current canonical `main`; continue scoped work in that phase's existing worktree. Preserve unrelated user work.
    Before a checkout or an edit in a temporary source copy, verify the intended
-   directory and its Git root, and stop if that fails: after a failed directory
-   change the next command runs in the caller's checkout.
+   directory and its Git root. Stop if the check fails. Apply patches to a
+   source archive from its own verified directory with `git apply --no-index`.
+   An alternate Git index alone does not redirect working-tree writes.
 2. Run the focused tests or checks that exercise the changed behavior, inspect the pending diff, stage requested files, and report the result and evidence.
 
 A small change does not by itself call for a status edit, `npm run check`, an
@@ -91,7 +92,10 @@ changes. [Deployment](./docs/deployment.md#release-boundary) owns what a routine
 release changes and the recovery to define before touching anything else.
 
 Clean up a worktree or branch after its work is merged, its tree is clean and
-no open reference points to it. When policy rejects a cleanup, leave its
+no open reference points to it. For a squash merge, compare the PR head
+with the local tip and check the merged changes for later local work.
+An ancestry check alone cannot establish that a squash contains the work.
+When policy rejects a cleanup, leave its
 targets in place and do not retry it as a move: the move takes them from their
 path just as the refused deletion would.
 
@@ -257,6 +261,8 @@ The pre-commit hook runs the POSIX repository hygiene entry (`scripts/check-proj
 and CI runs the same entry. Both `scripts/check-project-state.sh` and the
 PowerShell wrapper (`scripts/check-project-state.ps1`) delegate to the shared
 Node implementation in `scripts/check-project-state.mjs`, which reads the
-tracked path manifest in `scripts/required-project-paths.txt`. Changes to
-checker behavior belong in `scripts/check-project-state.mjs` and must verify
+tracked path manifest in `scripts/required-project-paths.txt`. Markdown checks
+read the working files. If a document is partially staged, verify its staged
+contents before relying on the local result. Changes to checker behavior
+belong in `scripts/check-project-state.mjs` and must verify
 both wrappers when their invocation interface changes.

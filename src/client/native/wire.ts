@@ -53,7 +53,9 @@ const mpdCatalogTracksSchema = z.array(z.union([
     kind: z.string().refine(kind => !Object.hasOwn(nativePageMpdTrackSchema.shape.kind.enum, kind)),
   }).transform(() => null),
 ])).transform(tracks => tracks.filter(track => track !== null)).refine(tracks => tracks.length > 0);
-export const nativePageMpdCatalogSchema = z.object({ sourceId: z.uuid(), tracks: mpdCatalogTracksSchema });
+export const nativePageMpdCatalogSchema = z.object({
+  sourceId: z.uuid(), tracks: mpdCatalogTracksSchema, retainedOnStop: z.boolean().optional(),
+});
 export type NativePageMpdCatalog = z.infer<typeof nativePageMpdCatalogSchema>;
 export const nativePageMpdSelectionSchema = z.object({ sourceId: z.uuid(), videoId: z.uuid(), audioId: z.uuid().optional(), automatic: z.literal(true).optional() })
   .strict().refine(value => value.videoId !== value.audioId);
@@ -175,6 +177,8 @@ const remoteControlRequestSchema = z.object({
   id: opaqueIdentifierSchema,
   peerId: opaqueIdentifierSchema,
   state: z.enum(["pending", "active", "suspended"]),
+  // Why control waits: the controller's media route is being replaced. An older App never sends one.
+  reason: z.literal("route").optional().catch(undefined),
 });
 
 export type RemoteControlRequest = z.infer<typeof remoteControlRequestSchema>;

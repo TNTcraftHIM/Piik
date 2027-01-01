@@ -1,19 +1,22 @@
 import { transitPolicy } from "../../../tests/fixtures/room-host-input";
 import moderatedHistory from "../../core/tests/fixtures/moderated-history.json";
 import { FileStore } from "../../../src/client/channel/file-store";
+import { checkPlaybackWindowControls } from "./playback-window";
 import { checkQualityKeyboardDraft } from "./quality-keyboard";
 import { checkTransferStorage } from "./transfer-storage";
-import { RoomHost } from "../pkg/piik_browser.js";
+import { history_page_size, RoomHost } from "../pkg/piik_browser.js";
 import { BrowserRoomHost, attachment_limits, createRoomPolicy, initializeRuntime, decode_control, encode_control, verify_conversation, type SentResult } from "../src/room-host";
-import type { ConversationReply, ConversationPacket } from "../../../src/client/channel/protocol";
+import type { ChannelFilePlan, ConversationReply, ConversationPacket } from "../../../src/client/channel/protocol";
 import { identityIconSchema } from "../../../src/client/channel/protocol";
 import { IDENTITY_IMAGE_URL_BYTES } from "../../../src/shared/core-limits";
-import { imageBytes, prepareInlineImage } from "../../../src/client/channel/image-preview";
+import { prepareInlineImage } from "../../../src/client/channel/image-preview";
 import { encodeIdentityImage, openIdentityImage } from "../../../src/client/channel/identity-image";
 import type { BackupHistoryRow, PeerDelivery } from "../src/hosting-contract";
 import { QUALITY_PROFILES, screenVideoSettings } from "../../../src/client/media/quality";
 
-declare global { interface Window { runBrowserRoomCheck(): Promise<object> } }
+declare global { interface Window { runBrowserRoomCheck(): Promise<object>; checkLauncherLayout(): Promise<object> } }
+// Load the full page styles only after the room and playback checks.
+window.checkLauncherLayout = async () => (await import("./launcher-layout")).checkLauncherLayout();
 function check(value: unknown, message: string): asserts value { if (!value) throw new Error(message); }
 async function storedPolicies(database: string): Promise<string[]> {
   const db = await new Promise<IDBDatabase>((resolve, reject) => {
@@ -37,7 +40,7 @@ interface Output {
     lastMessageSeq: number;
     publications: unknown[];
     voice: unknown[];
-    views: Record<string, { can?: string[] }>;
+    views: Record<string, { can?: string[]; files: ChannelFilePlan[] }>;
   };
   reply: { result: { type: string; code?: string; key?: string; invitation?: { state: string; key?: string } } } | null;
 }
@@ -45,6 +48,7 @@ window.runBrowserRoomCheck = async () => {
   const database = `piik-browser-room-check-${crypto.randomUUID()}`;
   await initializeRuntime();
   checkQualityKeyboardDraft();
+  await checkPlaybackWindowControls();
   const owner = { userId: crypto.randomUUID() };
   const session = crypto.randomUUID(), connection = crypto.randomUUID();
   const peerSession = crypto.randomUUID(), peerMember = { ...owner, userId: crypto.randomUUID() };
@@ -244,6 +248,146 @@ window.runBrowserRoomCheck = async () => {
         request.onerror = () => reject(request.error);
       });
       try {
+        // A page boundary is a stored sequence, not a row count. Other rooms already have history.
+        const paging = await BrowserRoomHost.open(name, await createRoomPolicy({
+          id: crypto.randomUUID(), name: "Snapshot pages", icon: "couch", creatorId: owner.userId, access: "public", hidden: false,
+        }));
+        try {
+          const size = history_page_size();
+          const expected: { seq: number; retryKey: string }[] = [];
+          for (const count of [0, size, size + 1]) {
+            if (count) await new Promise<void>((resolve, reject) => {
+              const tx = fixtureDb.transaction("messages", "readwrite");
+              tx.oncomplete = () => resolve();
+              tx.onabort = () => reject(tx.error);
+              while (expected.length < count) {
+                const seq = expected.length * 2 + 1;
+                const row = { seq, retryKey: "removed-" + seq };
+                tx.objectStore("messages").add({ roomId: paging.roomId, ...row });
+                expected.push(row);
+              }
+            });
+            const snapshot = await paging.snapshot();
+            try {
+              const rows: BackupHistoryRow[] = [];
+              for await (const row of snapshot.rows) rows.push(row);
+              check(rows.length === count && rows.every((row, i) => row.seq === expected[i].seq
+                && !("id" in row) && row.retryKey === expected[i].retryKey), "snapshot preserves sparse tombstones across page boundaries");
+            } finally { await snapshot.close(); }
+          }
+          const prior = await paging.snapshot();
+          try {
+            const reader = prior.rows[Symbol.asyncIterator]();
+            for (let i = 0; i < size; i++) {
+              const row = await reader.next();
+              check(!row.done && row.value.seq === expected[i].seq, "first page of prior snapshot");
+            }
+            const replacement = await paging.snapshot();
+            try {
+              await reader.next().then(() => { throw new Error("stale backup continued"); },
+                error => check(error.message === "stale_backup", "superseded reader checks ownership before its next page"));
+              await prior.close();
+              const seqs: number[] = [];
+              for await (const row of replacement.rows) seqs.push(row.seq);
+              check(seqs.join() === expected.map(row => row.seq).join(), "prior close preserves the replacement snapshot");
+            } finally { await replacement.close(); }
+          } finally { await prior.close(); }
+        } finally { await paging.close(); }
+        // Queue a competing transaction before the host can ask for its next page.
+        // A second handle to this database models the other tab; do not use timing delays.
+        const page = history_page_size(), end = page + 2;
+        for (const fault of ["rebind", "restore", "supersede", "cancel", "write", "cancel-replace", "write-replace"]) {
+          const roomId = crypto.randomUUID();
+          const policy = await createRoomPolicy({ id: roomId, name: "Backup race", icon: "couch", creatorId: owner.userId, access: "public", hidden: false });
+          const source = await BrowserRoomHost.open(name, policy);
+          const cancellation = new AbortController(), add = IDBObjectStore.prototype.add;
+          const winner = crypto.randomUUID();
+          const replaced = fault === "supersede" || fault.endsWith("-replace");
+          const edit = (run: (tx: IDBTransaction) => void) => new Promise<void>((resolve, reject) => {
+            const tx = fixtureDb.transaction(["rooms", "messages", "backup"], "readwrite");
+            tx.oncomplete = () => resolve();
+            tx.onabort = () => reject(tx.error);
+            run(tx);
+          });
+          let competitor: Promise<void> | undefined;
+          let injected = false;
+          try {
+            await edit(tx => {
+              for (let seq = 1; seq <= end; seq++)
+                tx.objectStore("messages").add({ roomId, seq, retryKey: "pending-" + seq });
+            });
+            const otherTab = await BrowserRoomHost.openExisting(name, roomId);
+            try {
+              const onSecondPage = fault.startsWith("cancel") || fault.startsWith("write");
+              let firstPage: IDBTransaction | undefined;
+              let cancelledPage: IDBTransaction | undefined, writesAfterCancel = 0;
+              IDBObjectStore.prototype.add = function (...args) {
+                if (cancelledPage === this.transaction && this.name === "backup") writesAfterCancel++;
+                const request = add.apply(this, args);
+                if (this.name !== "backup" || this.transaction.db.name !== name || injected) return request;
+                if (args[0].seq === 1) firstPage = this.transaction;
+                if (args[0].seq !== (onSecondPage ? page + 1 : 1)) return request;
+                if (onSecondPage) check(firstPage && firstPage !== this.transaction, "the failed copy already committed one page");
+                injected = true;
+                if (fault === "rebind") competitor = otherTab.bind(crypto.randomUUID());
+                if (fault === "restore") competitor = edit(tx => {
+                  // Match install's new lineage and released binding. The old host was unbound too.
+                  const rooms = tx.objectStore("rooms"), saved = rooms.get(roomId);
+                  saved.onsuccess = () => rooms.put({ ...saved.result, historyLineage: crypto.randomUUID(), clearedThrough: 1 });
+                  const messages = tx.objectStore("messages");
+                  messages.delete(IDBKeyRange.bound([roomId], [roomId, Infinity]));
+                  messages.add({ roomId, seq: 1, retryKey: "restored" });
+                  tx.objectStore("backup").clear();
+                });
+                if (replaced) competitor = edit(tx => {
+                  const backup = tx.objectStore("backup");
+                  backup.clear();
+                  backup.put({ seq: 0, stageId: winner, roomId: other.roomId });
+                  backup.add({ seq: 1, retryKey: "winner" });
+                });
+                if (fault.startsWith("cancel")) { cancelledPage = this.transaction; cancellation.abort(); }
+                if (fault.startsWith("write")) add.apply(this, args); // Duplicate key aborts the actual transaction.
+                return request;
+              };
+              const problem = await source.snapshot(cancellation.signal).then(async snap => {
+                await snap.close();
+                throw new Error("partial snapshot returned for " + fault);
+              }, (error: Error) => error);
+              await competitor;
+              check(injected, "reached the intended page for " + fault);
+              if (fault.startsWith("cancel")) {
+                check(writesAfterCancel === 0, "the next row of the same page was not added after cancellation");
+                check(problem.name === "AbortError", "cancelled copy reports cancellation");
+              } else if (fault.startsWith("write")) check(problem.name === "ConstraintError", "duplicate write rejected");
+              else check(problem.message === (replaced ? "stale_backup" : "stale_room_host"), "stale copy rejected for " + fault);
+            } finally { IDBObjectStore.prototype.add = add; await otherTab.close(); }
+            const rows = await new Promise<unknown[]>((resolve, reject) => {
+              const read = fixtureDb.transaction("backup").objectStore("backup").getAll();
+              read.onsuccess = () => resolve(read.result);
+              read.onerror = () => reject(read.error);
+            });
+            check(JSON.stringify(rows) === JSON.stringify(replaced
+              ? [{ seq: 0, stageId: winner, roomId: other.roomId }, { seq: 1, retryKey: "winner" }] : []),
+              "failure removed only its own work for " + fault);
+          } finally { await source.close(); }
+
+          const writer = await BrowserRoomHost.openExisting(name, roomId);
+          const expected = fault === "restore" ? 2 : end + 1;
+          const completed = await (async () => {
+            await sync(writer);
+            const result = (await chat(writer, { text: "After interruption", nonce: "after-" + fault }))[0].record;
+            check(result.type === "confirmed" && result.message.seq === expected, "the current writer still commits after " + fault);
+            return writer.snapshot();
+          })().finally(() => writer.close());
+          try {
+            const seen: BackupHistoryRow[] = [];
+            for await (const row of completed.rows) seen.push(row);
+            check(seen.length === expected && seen.every((row, i) => row.seq === i + 1)
+              && seen.every((row, i) => i === expected - 1 ? "id" in row && row.text === "After interruption"
+                : !("id" in row) && row.retryKey === (fault === "restore" ? "restored" : "pending-" + row.seq)),
+              "closed writer's snapshot contains one complete history for " + fault);
+          } finally { await completed.close(); }
+        }
         await new Promise<void>((resolve, reject) => {
           const tx = fixtureDb.transaction("messages", "readwrite");
           tx.oncomplete = () => resolve();
@@ -358,7 +502,14 @@ window.runBrowserRoomCheck = async () => {
           && page.messages.every(row => !row.inlineImages && row.attachments[0].id === image.id && row.reactions.revision === 0),
           "base pages omit image data before budgeting and retain row order and metadata");
       }
-      for (const parts of [undefined, ["inlineImages"]]) {
+      {
+        const [reply] = (await imageHost.dispatchPeer(packet({ type: "history", parts: ["inlineImageInfo", "inlineImages"] }), Date.now())).replies;
+        const page = reply.record, { data: _data, ...info } = inline;
+        check(page.type === "history_page" && page.parts?.join() === "inlineImageInfo" && page.messages.length === 7 && !page.hasMore
+          && page.messages.every(row => JSON.stringify(row.inlineImages) === JSON.stringify({ [image.id]: info })),
+          "a page asked for picture information names every picture on one page, without its bytes");
+      }
+      for (const parts of [undefined, ["inlineImages"], ["inlineImageInfo"]]) {
         const [reply] = (await imageHost.dispatchPeer(packet({ type: "history", before: 1, parts }), Date.now())).replies;
         const page = reply.record;
         check(page.type === "history_page" && page.parts?.join() === parts?.join() && page.before === 1 && page.oldestSeq === 1
@@ -382,7 +533,7 @@ window.runBrowserRoomCheck = async () => {
         check(count === 7, "media cleanup preserves every message");
       } finally { await snapshot.close(); }
       const gifData = "R0lGODlhAQABAIAAAAAAAP///yH5BAEAAAAALAAAAAABAAEAAAIBRAA7";
-      const gif = new File([imageBytes(gifData)], "tiny.gif", { type: "image/gif" });
+      const gif = new File([Uint8Array.from(atob(gifData), character => character.charCodeAt(0))], "tiny.gif", { type: "image/gif" });
       const digest = await crypto.subtle.digest("SHA-256", await gif.arrayBuffer());
       const attachment = { ...image, id: crypto.randomUUID(), name: gif.name, size: gif.size,
         sha256: Array.from(new Uint8Array(digest), byte => byte.toString(16).padStart(2, "0")).join("") };
@@ -402,6 +553,36 @@ window.runBrowserRoomCheck = async () => {
       check(records.some(reply => "record" in reply && reply.record.type === "history_page"
         && reply.record.messages.some(message => message.inlineImages?.[attachment.id]?.data === thumbnail.data)),
         "the writer returns the thumbnail from history without requesting the original");
+
+      // Damage only this fixture's last stored thumbnail, leaving its attachment and message intact.
+      const db = await new Promise<IDBDatabase>((resolve, reject) => {
+        const open = indexedDB.open(name);
+        open.onsuccess = () => resolve(open.result);
+        open.onerror = () => reject(open.error);
+      });
+      try {
+        await new Promise<void>((resolve, reject) => {
+          const tx = db.transaction("messages", "readwrite");
+          const store = tx.objectStore("messages");
+          const read = store.get([imageHost.roomId, 8]);
+          read.onsuccess = () => {
+            const row = read.result;
+            delete row.inlineImages[attachment.id].data;
+            store.put(row);
+          };
+          tx.oncomplete = () => resolve();
+          tx.onabort = () => reject(tx.error);
+        });
+      } finally { db.close(); }
+      for (const parts of [["inlineImageInfo", "inlineImages"], ["inlineImages"]]) {
+        const [reply] = (await imageHost.dispatchPeer(packet({ type: "history", parts }), Date.now())).replies;
+        check(reply.record.type === "error" && reply.record.code === "storage_failed",
+          "a stored thumbnail without bytes cannot be advertised or returned as a complete picture");
+      }
+      const [plain] = (await imageHost.dispatchPeer(packet({ type: "history" }), Date.now())).replies;
+      check(plain.record.type === "history_page" && plain.record.messages.some(row =>
+        row.seq === 8 && !row.inlineImages && row.attachments[0].id === attachment.id),
+        "history without pictures still reads the attachment description");
 
     } finally { await imageHost.close(); await new Promise<void>((resolve, reject) => { const request = indexedDB.deleteDatabase(name);
       request.onsuccess = () => resolve(); request.onerror = () => reject(request.error); }); }
@@ -858,8 +1039,14 @@ window.runBrowserRoomCheck = async () => {
     } finally { IDBObjectStore.prototype.add = originalAdd; }
     check(insertSucceeded && (await history()).messages.length === 3, "real add success then abort rolled back");
     check((await send("Retry cancelled", "cancelled")).message.seq === 4, "aborted transaction consumes no sequence");
-    const unavailable = await dispatch({ type: "file_receive", roomId: host.roomId, messageSeq: 1, attachmentId: file.id, enabled: true });
-    check(unavailable.reply?.result.code === "attachment_unavailable" && (await history()).messages.length === 4, "runtime reopen does not revive complete copy sources");
+    const receive = { type: "file_receive", roomId: host.roomId, messageSeq: 1, attachmentId: file.id, enabled: true };
+    const missingFile = await dispatch({ ...receive, attachmentId: crypto.randomUUID() });
+    check(missingFile.reply?.result.code === "attachment_unavailable", "a missing attachment cannot be requested");
+    const waiting = await dispatch(receive);
+    const plans = waiting.projection.views[session].files;
+    check(waiting.reply?.result.type === "done" && plans.length === 1 && plans[0].messageSeq === 1
+      && plans[0].attachment.id === file.id && plans[0].receiving && plans[0].sourceId === null && plans[0].upstream === null
+      && (await history()).messages.length === 4, "runtime reopen keeps the request waiting without reviving its sender");
     for (let index = 0; index < 106; index++) await send(`Message ${index}`, `page-${index}`);
     const latest = await history(), older = await history(latest.messages[0].seq), empty = await history(0);
     check(latest.messages.length === 50 && latest.hasMore && latest.oldestSeq === 1, "shared latest page");
@@ -1057,6 +1244,8 @@ window.runBrowserRoomCheck = async () => {
     try {
       for (const row of rows) await staleRestore.append(row);
       await successor.bind(successorBinding);
+      check(await priorWriter.snapshot().then(async snapshot => { await snapshot.close(); return false; }, error => error.message === "stale_room_host"),
+        "a superseded writer cannot overwrite the restore slot with a snapshot");
       try { await staleRestore.replace(); throw new Error("staged restore replaced a new writer"); }
       catch (error) { check(String(error).includes("room_host_conflict"), "replace atomically checks the writer observed before staging"); }
       host = successor; bindingId = successorBinding; await bindHost();
@@ -1084,7 +1273,18 @@ window.runBrowserRoomCheck = async () => {
     const tempId = crypto.randomUUID(), unboundId = crypto.randomUUID(), targetId = crypto.randomUUID();
     const localPolicy = (id: string) => JSON.stringify({ ...JSON.parse(savedPolicy), id });
     const unbound = await BrowserRoomHost.open(database, localPolicy(unboundId));
-    await unbound.close();
+    const replacementStage = await BrowserRoomHost.stage(database, localPolicy(unboundId));
+    try {
+      await replacementStage.replace();
+      check(await unbound.snapshot().then(async snapshot => { await snapshot.close(); return false; }, error => error.message === "stale_room_host"),
+        "the previous unbound host cannot read the restored installation");
+      check(await unbound.bind(crypto.randomUUID()).then(() => false, error => error.message === "room_host_conflict"),
+        "the previous unbound host cannot claim the restored installation");
+    } finally { await replacementStage.close(); await unbound.close(); }
+    for (const call of [() => unbound.snapshot(), () => unbound.bind(crypto.randomUUID())]) {
+      check(await call().then(() => false, error => error.message === "closed"),
+        "a closed host rejects work without touching the retired runtime");
+    }
     const installed = await BrowserRoomHost.stage(database, localPolicy(tempId));
     const copiedRow = { ...rows.find(row => "id" in row)!, id: crypto.randomUUID() };
     try {
@@ -1273,7 +1473,7 @@ window.runBrowserRoomCheck = async () => {
       check(replies[0]?.record.type === "error" && replies[0].record.code === "storage_failed", "closed DB aborts shared pending peer operation");
     }
     return { passed: true, actualWasm: true, actualIndexedDB: true, serializedOrder: true, originalConfirmation: true,
-      reopen: true, abortAfterInsertSuccess: insertSucceeded, abortConfirmed: false, unavailableSourceRejected: true, missingAttachmentRejected: true,
+      reopen: true, abortAfterInsertSuccess: insertSucceeded, abortConfirmed: false, waitingForSenderAfterReopen: true, missingAttachmentRejected: true,
       latest: latest.messages.length, older: older.messages.length, beforeZero: true, versionChangeClearsPending: true,
       bindingWriteOwner: true, lateBindingClaim: true, sameBindingActivity: true, privateRoomProjection: true, privateInvitationGrant: true, restoredWithoutCapture: true,
       invitationReadOnly: true, invitationReopen: true, invitationExplicitResetKeepsGrantAndHistory: true,

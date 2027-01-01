@@ -1,0 +1,123 @@
+/* The start is drawn while the channel is prepared, so the page waits for the drawing and for its wink. These two times
+   are the drawing's own; without motion there is nothing to wait for. */
+:root { --motion-launch-draw: 760ms; --motion-launch-show: 440ms; }
+html[data-reduced-motion] { --motion-launch-draw: 0ms; --motion-launch-show: 0ms; }
+@media (prefers-reduced-motion: reduce) { :root { --motion-launch-draw: 0ms; --motion-launch-show: 0ms; } }
+
+/* The figure stands on the page's rule: its box ends below the rule by the empty part of the mascot's square. */
+.lr-launcher-stand { position: relative; container-type: size; }
+.lr-launcher-figure {
+  --unit: min((100cqw - var(--cable-room, 0px)) / 27.25, 100cqh / 28.03);
+  position: absolute; width: calc(32 * var(--unit)); height: calc(32 * var(--unit));
+  inset-block-end: calc(-1.575 * var(--unit)); left: calc((100cqw - 27.25 * var(--unit)) * var(--stand-align, 0) - 2.375 * var(--unit));
+}
+.lr-launcher-figure > .lr-brand-mark { width: 100%; height: 100%; }
+.lr-launcher-drawing { position: absolute; inset: 0; pointer-events: none; color: var(--ink); }
+
+.lr-launcher-drawing {
+  --pencil: color-mix(in srgb, var(--ink) 62%, var(--wall));
+  --guide: var(--line);
+}
+.lr-launcher-floor, .lr-launcher-guides { stroke: var(--guide); }
+.lr-launcher-guides .is-mark { stroke: color-mix(in srgb, var(--pencil) 60%, var(--paper)); }
+.lr-launcher-pencil { stroke: var(--pencil); }
+.lr-launcher-drawing .is-edge, .lr-launcher-hatch, .lr-launcher-cable { stroke: var(--ink); }
+.lr-launcher-drawing .is-paper { stroke: var(--paper); }
+.lr-launcher-eyes > circle { fill: var(--paper); stroke: var(--ink); }
+.lr-launcher-hatch { stroke-opacity: .8; stroke-dasharray: 1; stroke-dashoffset: 1; }
+/* The plug stands on the start's edge, at its height. Without a cable there is none, and the start is whole. */
+.lr-launcher-plug {
+  position: absolute; inset-block-start: calc(-1 * var(--control-border-width)); inset-inline-start: calc(100% + var(--control-border-width));
+  height: var(--start-size); fill: none; stroke: var(--ink);
+}
+.lr-launcher-hero:not(:has(.lr-launcher-cable)) .lr-launcher-plug { display: none; }
+.lr-launcher-plug > g { transform: translateX(var(--plug-out)); }
+.lr-launcher-plug .is-body { fill: var(--paper); }
+.lr-launcher-cable .is-lit, .lr-launcher-cable .is-pulse, .lr-launcher-current { stroke: var(--action-text); }
+.lr-launcher-cable :is(.is-lit, .is-pulse), .lr-launcher-current { visibility: hidden; }
+.lr-launcher-figure > .lr-brand-mark { visibility: hidden; }
+/* At this size the sparks take a hairline edge, and their flight stays on the page. */
+.lr-launcher-figure .lr-brand-sparkles { stroke-width: .2; transform: scale(.72); transform-origin: 26px 10px; }
+
+/* Reaching for the start leans the plug in and shades the figure, by pointer and by keyboard alike. */
+.lr-btn:is(:hover, :focus-visible) > .lr-launcher-plug > g { transform: translateX(var(--plug-near)); }
+:is([data-stage="off"]:has(.lr-launcher-start > .lr-btn:is(:hover, :focus-visible)), [data-stage="starting"]) .lr-launcher-hatch { stroke-dashoffset: 0; }
+
+/* Plugged in: the start is whole and shows the plug as its own end, and ink takes the drawing's place. */
+[data-stage]:not([data-stage="off"]) .lr-launcher-plug > g { transform: translateX(var(--plug-in)); visibility: hidden; }
+[data-stage]:not([data-stage="off"]) .lr-launcher-plug .is-body { fill: var(--primary); stroke: var(--primary); }
+.lr-launcher-figure[data-turned] .lr-brand-frame { transform: scaleX(-1); transform-box: fill-box; transform-origin: center; }
+[data-stage]:not([data-stage="off"]) .lr-launcher-figure > .lr-brand-mark { visibility: visible; }
+[data-stage]:not([data-stage="off"]) :is(.lr-launcher-sketch, .lr-launcher-guides) { opacity: 0; }
+:is([data-stage="done"], [data-stage="ready"]) :is(.lr-launcher-sketch, .lr-launcher-guides) { display: none; }
+/* Both eyes stay open until the channel is ready. */
+[data-stage="starting"] .lr-launcher-figure .lr-brand-eye-open { opacity: 1; }
+[data-stage="starting"] .lr-launcher-figure .lr-brand-eye-wink { opacity: 0; }
+/* Current is in the cable for as long as the channel runs. */
+:is([data-stage="done"], [data-stage="ready"]) .lr-launcher-cable :is(.is-lit) { visibility: visible; }
+
+@media (prefers-reduced-motion: no-preference) {
+  :where(html:not([data-reduced-motion])) {
+    .lr-launcher-hero { --draw: cubic-bezier(.65, 0, .35, 1); }
+    /* The page opens on an empty sheet: guides, pencil and cable, then the clean line. */
+    .lr-launcher-floor { transform-origin: 0 0; animation: lr-launcher-across 500ms var(--draw) 100ms both; }
+    .lr-launcher-guides .is-column { animation: lr-launcher-down 450ms var(--draw) both; }
+    .lr-launcher-guides .is-row { animation: lr-launcher-across 500ms var(--draw) both; }
+    .lr-launcher-guides .is-round { stroke-dasharray: 1; animation: lr-launcher-draw 650ms var(--draw) both; }
+    .lr-launcher-guides .is-diagonal { stroke-dasharray: 1; animation: lr-launcher-draw 500ms var(--draw) 300ms both; }
+    .lr-launcher-guides .is-mark { animation: lr-launcher-appear 200ms ease 900ms both; }
+    .lr-launcher-pencil > path { stroke-dasharray: 1; animation: lr-launcher-draw 230ms var(--draw) both; }
+    .lr-launcher-line > path { stroke-dasharray: 1; }
+    .lr-launcher-line > .is-frame { animation: lr-launcher-draw 550ms var(--draw) 1050ms both; }
+    .lr-launcher-line > .is-antenna { animation: lr-launcher-draw 250ms ease-out 1500ms both; }
+    .lr-launcher-line > .is-feet { animation: lr-launcher-draw 240ms ease-out 1560ms both; }
+    .lr-launcher-eyes { transform-box: fill-box; transform-origin: center; animation: lr-launcher-eyes 160ms ease-out 1660ms both; }
+    .lr-launcher-hatch { transition: stroke-dashoffset 300ms linear; }
+    .lr-launcher-plug > g { transition: transform var(--motion-control) var(--spring); }
+    :is([data-stage="off"], [data-stage="starting"]) .lr-launcher-cable .is-cord { stroke-dasharray: 1; animation: lr-launcher-draw 700ms var(--draw) 550ms both; }
+    :is([data-stage="off"], [data-stage="starting"]) .lr-launcher-plug > g { animation: lr-launcher-appear 250ms ease 450ms both; }
+    :is([data-stage="off"]:has(.lr-launcher-start > .lr-btn:is(:hover, :focus-visible)), [data-stage="starting"]) .lr-launcher-hatch { transition-duration: 500ms; }
+
+    /* The press, 760 ms: the plug goes in and pushes the start, the current runs to the frame and draws it with the ink
+       behind it, then the antenna, the feet and the face. */
+    [data-stage="starting"] .lr-launcher-plug > g { transition: transform 130ms cubic-bezier(.45, 0, .4, 1), visibility 0s 130ms; }
+    [data-stage="starting"] .lr-launcher-plug .is-body { transition: fill 70ms ease 60ms, stroke 70ms ease 60ms; }
+    [data-stage="starting"] .lr-launcher-start { animation: lr-launcher-pushed 240ms ease-out 90ms; }
+    [data-stage="starting"] :is(.lr-launcher-sketch, .lr-launcher-guides) { transition: opacity 220ms ease 360ms; }
+    /* A press before the page has finished drawing finds the cable whole. */
+    [data-stage="starting"] :is(.lr-launcher-cable .is-cord, .lr-launcher-plug > g) { animation-duration: 70ms; animation-delay: 0ms; }
+    [data-stage="starting"] .lr-launcher-cable .is-pulse {
+      visibility: visible; stroke-dasharray: .14 3;
+      animation: lr-launcher-pulse 100ms linear 120ms both, lr-launcher-pulses 1200ms linear 1s infinite;
+    }
+    [data-stage="starting"] .lr-launcher-current { stroke-dasharray: 1; animation: lr-launcher-current 360ms var(--draw) 158ms both; }
+    [data-stage="starting"] .lr-launcher-figure .lr-brand-frame { stroke-dashoffset: -.8412; animation: lr-launcher-ink 360ms var(--draw) 180ms both; }
+    [data-stage="starting"] .lr-launcher-figure .lr-brand-antenna { animation: lr-launcher-ink-outward 190ms var(--draw) 430ms both; }
+    [data-stage="starting"] .lr-launcher-figure .lr-brand-feet { animation: lr-launcher-ink-outward 170ms var(--draw) 460ms both; }
+    [data-stage="starting"] .lr-launcher-figure .lr-brand-face { transform-box: fill-box; transform-origin: center; animation: lr-brand-face-in 160ms ease-out 600ms both; }
+    /* Still preparing: the antenna searches and the current keeps coming, so a long start never looks stopped. */
+    [data-stage="starting"] .lr-launcher-figure .lr-brand-antenna-motion { animation: lr-brand-antenna-wiggle 2200ms ease-in-out 1084ms infinite; }
+
+    /* Ready, 440 ms: the shared gesture's sway, wink and sparks, in the time a person waits for them. */
+    [data-stage="done"] .lr-launcher-cable .is-lit { stroke-dasharray: 1; animation: lr-launcher-draw 120ms ease-out both; }
+    [data-stage="done"] .lr-launcher-figure .lr-brand-antenna-motion { animation: lr-brand-antenna-wiggle 1455ms ease-in-out -116ms both; }
+    [data-stage="done"] .lr-launcher-figure .lr-brand-eye-open { transform-box: fill-box; transform-origin: center; animation: lr-launcher-eye-closes 70ms ease-in both; }
+    [data-stage="done"] .lr-launcher-figure .lr-brand-eye-wink { stroke-dasharray: 1; animation: lr-launcher-draw 80ms ease-out 70ms both; }
+    [data-stage="done"] .lr-launcher-figure .lr-brand-sparkles { opacity: 1; }
+    [data-stage="done"] .lr-launcher-figure .lr-brand-sparkles > * { transform-box: fill-box; transform-origin: center; animation: lr-brand-sparkle 900ms cubic-bezier(.3, 1.45, .45, 1) -298ms both; }
+    [data-stage="done"] .lr-launcher-figure .lr-brand-sparkles > :nth-child(2) { animation-name: lr-brand-sparkle-alt; }
+  }
+}
+@keyframes lr-launcher-across { from { transform: scaleX(0); } }
+@keyframes lr-launcher-down { from { transform: scaleY(0); } }
+/* Round ends would leave a dot where a line has not begun. */
+@keyframes lr-launcher-draw { from { stroke-dashoffset: 1; visibility: hidden; } to { stroke-dashoffset: 0; } }
+@keyframes lr-launcher-appear { from { opacity: 0; } }
+@keyframes lr-launcher-eyes { from { opacity: 0; transform: scale(.6); } }
+@keyframes lr-launcher-pushed { 30% { transform: translateX(-3px); } }
+@keyframes lr-launcher-pulse { from { stroke-dashoffset: .15; } to { stroke-dashoffset: -1.01; } }
+@keyframes lr-launcher-pulses { from { stroke-dashoffset: .15; } 58%, to { stroke-dashoffset: -1.01; } }
+@keyframes lr-launcher-current { from { stroke-dashoffset: 1; visibility: hidden; } 99% { visibility: visible; } to { stroke-dashoffset: 0; visibility: hidden; } }
+@keyframes lr-launcher-ink { from { stroke-dasharray: 0 1; visibility: hidden; } to { stroke-dasharray: 1 0; } }
+@keyframes lr-launcher-ink-outward { from { stroke-dasharray: 0 1; stroke-dashoffset: -.5; visibility: hidden; } to { stroke-dasharray: 1 0; stroke-dashoffset: 0; } }
+@keyframes lr-launcher-eye-closes { to { opacity: 0; transform: scaleY(.15); } }

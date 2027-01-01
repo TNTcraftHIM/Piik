@@ -17,6 +17,9 @@ export function sharedWatchEmbed(source: Pick<WatchSource, "kind" | "url">) {
   return peertube ? { provider: "peertube" as const, id: peertube } : null;
 }
 
+/** What each site calls itself, for a share that says nothing more about its video. */
+export const watchEmbedNames = { youtube: "YouTube", peertube: "PeerTube" };
+
 export function originalWatchURL(source: Pick<WatchSource, "kind" | "url">): string | undefined {
   const embed = sharedWatchEmbed(source);
   if (!embed) return source.url;

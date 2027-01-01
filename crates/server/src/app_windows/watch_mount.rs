@@ -1,7 +1,6 @@
 use super::{page::Pages, reveal::origin, MainWindow};
 use serde::Deserialize;
 use uuid::Uuid;
-use wry::WebViewExtWindows;
 
 pub(super) const SCRIPT: &str = r#"(() => {
   if (window !== top) return;
@@ -9,7 +8,7 @@ pub(super) const SCRIPT: &str = r#"(() => {
     const id = crypto.randomUUID();
     return new Promise(resolve => {
       window.addEventListener('piik-mount-' + id, e => resolve(e.detail === true), {once:true});
-      window.ipc.postMessage(JSON.stringify({kind:'mountWatchPage', id, pageId, bounds}));
+      window.ipc.postMessage(JSON.stringify({kind:'mountWatchPage', id, pageId, bounds, scale: window.devicePixelRatio}));
     });
   }});
 })()"#;
@@ -24,6 +23,7 @@ pub(super) enum Request {
         id: Uuid,
         page_id: Uuid,
         bounds: Option<Bounds>,
+        scale: f64,
     },
 }
 
@@ -78,23 +78,17 @@ impl Request {
         ) else {
             return;
         };
-        let (id, page_id, bounds) = match self {
+        let (id, page_id, bounds, scale) = match self {
             Self::Picker { page_id, open } => {
                 pages.share_picker(page_id, &site, open.then_some(generation));
                 return;
             }
-            Self::Mount { id, page_id, bounds } => (id, page_id, bounds),
+            Self::Mount { id, page_id, bounds, scale } => (id, page_id, bounds, scale),
         };
         let result = match bounds {
             None => pages.mount(page_id, &site, &main.window, None),
             Some(bounds) => {
-                let mut zoom = 1.0;
-                let rect = unsafe { main.content.controller().ZoomFactor(&mut zoom) }
-                    .ok()
-                    .and_then(|_| {
-                        bounds.physical(zoom * main.window.scale_factor(), main.window.inner_size())
-                    });
-                match rect {
+                match bounds.physical(scale, main.window.inner_size()) {
                     Some(rect) => pages.mount(page_id, &site, &main.window, Some(rect)),
                     None => {
                         pages.mount(page_id, &site, &main.window, None);
@@ -122,6 +116,18 @@ mod tests {
         assert!(current_site("https://other.example/", url, 3, 3).is_none());
         assert!(current_site("", url, 3, 3).is_none());
         assert!(current_site("https://site.example/", url, 2, 3).is_none());
+    }
+
+    #[test]
+    fn mount_uses_the_content_documents_reported_css_scale() {
+        let request: Request = serde_json::from_value(serde_json::json!({
+            "kind":"mountWatchPage", "id":Uuid::new_v4(), "pageId":Uuid::new_v4(),
+            "bounds":{"x":20,"y":10,"width":100,"height":90}, "scale":1.25
+        })).unwrap();
+        let Request::Mount { bounds: Some(bounds), scale, .. } = request else { panic!() };
+        let rect = bounds.physical(scale, tao::dpi::PhysicalSize::new(300, 200)).unwrap();
+        assert_eq!(rect.position.to_physical::<i32>(1.).x, 25);
+        assert_eq!(rect.size.to_physical::<u32>(1.).width, 125);
     }
 
     #[test]

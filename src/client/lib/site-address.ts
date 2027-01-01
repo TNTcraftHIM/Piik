@@ -4,6 +4,7 @@ import { absoluteURL } from "./absolute-url";
 import { rememberAndroidVisit } from "./app-launch";
 import { normalizeRoomInviteCode } from "../channel/room-invite-code";
 export type SiteBookmark = { id: string; name: string; origin: string };
+const OPEN_TIMEOUT_MS = 20_000;
 
 /** Explicit HTTP(S) entries may include an invitation path, query and fragment. */
 export function siteEntryURL(value: string): URL | null {
@@ -39,6 +40,8 @@ export function siteEntryError(reason: unknown, target?: URL | null) {
   if (reason === "redirect_changed") return "client.redirect.changed" as const;
   if (reason === "redirect_disabled") return "client.redirect.disabled" as const;
   if (reason === "redirect_manual") return "client.redirect.manual" as const;
+  if (reason === "https_response") return "client.bookmarks.httpsResponse" as const;
+  if (reason === "request_timeout") return "channel.error.requestTimeout" as const;
   if (reason === "temporary_bookmark") return "client.bookmarks.temporaryAddress" as const;
   if (reason === "site_unavailable" || reason === "site_timeout" || reason === "site_service_unavailable") {
     if (isQuickTunnelAddress(target ?? null)) return "client.bookmarks.temporaryUnavailable" as const;
@@ -51,7 +54,7 @@ export function siteEntryError(reason: unknown, target?: URL | null) {
 }
 
 export type RedirectChoice = boolean | "remember";
-type ConfirmRedirect = (from: string, to: string, entry: string) => Promise<RedirectChoice>;
+export type ConfirmRedirect = (from: string, to: string, entry: string) => Promise<RedirectChoice>;
 
 // Only the first hop can match the fixed entry's saved host. Always rebuild
 // requests from the destination origin, never a redirected invitation.
@@ -88,17 +91,28 @@ export async function requestLauncherSite<T extends object>(
 }
 
 export async function openLauncherSite(url: string, signal?: AbortSignal, confirm?: ConfirmRedirect,
-  entryURL: (address: string) => string = address => address): Promise<void> {
+  entryURL: (address: string) => string = address => address): Promise<boolean> {
   const complete = debugOperation("launcher", "open");
   let status: number | undefined;
+  const timeout = new AbortController();
+  let timer = setTimeout(() => timeout.abort(), OPEN_TIMEOUT_MS);
+  const confirmWithTimeout: ConfirmRedirect | undefined = confirm && (async (...args) => {
+    clearTimeout(timer);
+    try { return await confirm(...args); }
+    finally { timer = setTimeout(() => timeout.abort(), OPEN_TIMEOUT_MS); }
+  });
+  const abort = () => timeout.abort();
+  signal?.addEventListener("abort", abort, { once: true });
+  if (signal?.aborted) abort();
   try {
-    const { response, body } = await requestLauncherSite("open", url, address => ({ url: entryURL(address) }), confirm, signal);
+    const { response, body } = await requestLauncherSite("open", url, address => ({ url: entryURL(address) }), confirmWithTimeout, timeout.signal);
     signal?.throwIfAborted();
     status = response.status;
     debugEvent("launcher", "open-headers-received", { status });
     const result = await response.json();
     signal?.throwIfAborted();
     if (!response.ok && result.detail === "site_unavailable") {
+      if (result.reason === "https_response") throw new Error("https_response");
       if (result.reason === "timeout") throw new Error("site_timeout");
       if (result.reason === "service_unavailable") throw new Error("site_service_unavailable");
     }
@@ -108,9 +122,18 @@ export async function openLauncherSite(url: string, signal?: AbortSignal, confir
       location.assign(body.url);
     }
     complete(result.opened ? "window-navigation-accepted" : "browser-navigation-requested", { status });
+    return !result.opened || window.piikNativeWindow === "integrated";
   } catch (error) {
-    if (signal?.aborted || error instanceof DOMException && error.name === "AbortError") complete("cancelled", { status });
+    if (signal?.aborted || (!timeout.signal.aborted && error instanceof DOMException && error.name === "AbortError")) complete("cancelled", { status });
+    else if (timeout.signal.aborted) {
+      const timeoutError = new Error("request_timeout");
+      complete("failed", { status }, timeoutError);
+      throw timeoutError;
+    }
     else complete("failed", { status }, error);
     throw error;
+  } finally {
+    clearTimeout(timer);
+    signal?.removeEventListener("abort", abort);
   }
 }

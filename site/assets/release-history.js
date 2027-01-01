@@ -11,7 +11,7 @@ async function read(url, { fetchImpl = globalThis.fetch, mirror = false, timeout
     signal: AbortSignal.timeout(timeoutMs),
     headers: { Accept: mirror ? 'application/json' : 'application/vnd.github+json' },
   });
-  return { data: await readReleaseMetadata(response), more: response.headers.get('Link')?.includes('rel="next"') };
+  return { data: await readReleaseMetadata(response), next: response.headers.get('Link')?.match(/<([^>]+)>;\s*rel="next"/i)?.[1] };
 }
 
 function showLatest(release) {
@@ -46,20 +46,29 @@ function stableReleases(entries, parse = parseReleaseMetadata) {
   return [...releases.values()].sort((a, b) => rcompare(a.version, b.version));
 }
 
-async function readMirrorReleases(options) {
-  const endpoint = new URL(options.mirrorAPIURL ?? MIRROR_RELEASE_API_URL);
+async function readHistory(options, mirror) {
+  const endpoint = new URL(mirror ? options.mirrorAPIURL ?? MIRROR_RELEASE_API_URL
+    : (options.apiURL ?? DEFAULT_RELEASE_API_URL).replace(/\/latest$/, ''));
   endpoint.searchParams.set('per_page', '100');
-  endpoint.searchParams.set('direction', 'desc');
-  const entries = [];
-  // Bound pages and never show a truncated mirror list as complete history.
-  for (let page = 1; page <= 10; page++) {
+  if (mirror) endpoint.searchParams.set('direction', 'desc');
+  const entries = [], tags = new Set(), links = new Set();
+  for (let page = 1; ; page++) {
     endpoint.searchParams.set('page', String(page));
-    const { data } = await read(endpoint, { ...options, mirror: true });
-    if (!Array.isArray(data) || data.length > 100) throw new Error('Invalid mirror release history');
-    entries.push(...data);
-    if (data.length < 100) return stableReleases(entries, parseMirrorReleaseMetadata);
+    const { data, next } = await read(endpoint, { ...options, mirror });
+    if (!Array.isArray(data) || data.length > 100) throw new Error('Invalid release history');
+    // Only the mirror probes one page beyond an exact multiple of 100.
+    if (mirror && !data.length) break;
+    // Count every tag, including prereleases. An advertised next page must make progress.
+    const before = tags.size;
+    for (const entry of data) if (typeof entry?.tag_name === 'string') tags.add(entry.tag_name);
+    if (tags.size === before || !mirror && links.has(next)) {
+      throw new Error(mirror ? 'Incomplete mirror release history' : 'Incomplete release history');
+    }
+    entries.push(...data.filter(entry => entry?.draft === undefined || entry.draft === false));
+    if (mirror ? data.length < 100 : !next) break;
+    if (!mirror) links.add(next);
   }
-  throw new Error('Incomplete mirror release history');
+  return stableReleases(entries, mirror ? parseMirrorReleaseMetadata : parseReleaseMetadata);
 }
 
 export async function fetchLatestRelease(options = {}) {
@@ -70,28 +79,18 @@ export async function fetchLatestRelease(options = {}) {
   } catch {
     // Fall back to AtomGit when GitHub is blocked, slow or malformed.
   }
-  const releases = await readMirrorReleases(options);
+  const releases = await readHistory(options, true);
   return releases[0] ?? null;
 }
 
 export async function fetchReleaseHistory(options = {}) {
   try {
-    const endpoint = new URL((options.apiURL ?? DEFAULT_RELEASE_API_URL).replace(/\/latest$/, ''));
-    endpoint.searchParams.set('per_page', '100');
-    const entries = [];
-    for (let page = 1; ; page++) {
-      endpoint.searchParams.set('page', String(page));
-      const { data, more } = await read(endpoint, options);
-      if (!Array.isArray(data)) throw new Error('Invalid release history');
-      entries.push(...data);
-      if (!more || !data.length) break;
-    }
-    const releases = stableReleases(entries, parseReleaseMetadata);
+    const releases = await readHistory(options, false);
     if (releases.length) return releases;
   } catch {
     // Fall back to AtomGit when GitHub is unavailable.
   }
-  const releases = await readMirrorReleases(options);
+  const releases = await readHistory(options, true);
   if (!releases.length) throw new Error('No releases available');
   return releases;
 }

@@ -1,0 +1,26 @@
+<resources>
+ <string name="app_name">Piik App</string>
+ <string name="runtime_channel">Piik 本機服務</string>
+ <string name="runtime_title">Piik 已就緒</string>
+ <string name="runtime_body">使用完畢後可停止 Piik。</string>
+ <string name="runtime_microphone">麥克風已啟用</string>
+ <string name="runtime_failed">Piik 已停止</string>
+ <string name="runtime_start_failed">Piik 無法啟動</string>
+ <string name="runtime_open_details">開啟 Piik 查看詳細資料。</string>
+ <string name="runtime_technical_details">技術詳細資料</string>
+ <string name="runtime_copy_details">複製詳細資料</string>
+ <string name="runtime_details_copied">已複製詳細資料</string>
+ <string name="runtime_open">開啟</string>
+ <string name="runtime_stop">停止 Piik</string>
+ <string name="no_browser">請安裝或啟用瀏覽器以開啟 Piik。</string>
+ <string name="preparing">正在準備 Piik…</string>
+ <string name="restart_piik">重新啟動 Piik</string>
+ <string name="webview_retry">重試</string>
+ <string name="webview_unavailable">Piik 無法開啟 Android 系統 WebView。</string>
+ <string name="webview_certificate_error">Android WebView 無法驗證此頻道的憑證。你可以在瀏覽器中開啟此頻道。</string>
+ <string name="webview_open_browser">在瀏覽器中開啟</string>
+ <string name="webview_media_permission">允許 %1$s 使用你的麥克風和相機嗎？</string>
+ <string name="webview_microphone_permission">允許 %1$s 使用你的麥克風嗎？</string>
+ <string name="webview_camera_permission">允許 %1$s 使用你的相機嗎？</string>
+ <string name="webview_allow">允許</string>
+</resources>

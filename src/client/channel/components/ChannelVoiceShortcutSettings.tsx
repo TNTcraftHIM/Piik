@@ -7,7 +7,7 @@ import { isComposingOrAltGraph } from "../../ui/shortcut-key";
 import "./channel-settings-dialog.css";
 import type { useVoiceShortcuts } from "../use-voice-shortcuts";
 import {
-  matchesVoiceShortcut, voiceShortcutActions, voiceShortcutFromEvent, voiceShortcutLabel,
+  voiceShortcutActions, voiceShortcutFromEvent, voiceShortcutLabel,
   type VoiceShortcutAction,
 } from "../voice-shortcut-binding";
 
@@ -40,15 +40,15 @@ export function ChannelVoiceShortcutSettings({ pushToTalk, bindings, mac, save, 
     const binding = voiceShortcutFromEvent(event.nativeEvent);
     if (!binding) { setFeedback("unsupported"); return; }
     // A hidden talk binding still owns its chord, so the message names it.
-    const duplicate = voiceShortcutActions.find(other => other !== action && matchesVoiceShortcut(bindings[other], binding));
+    const duplicate = save({ [action]: binding });
     if (duplicate) { setFeedback({ duplicate }); return; }
-    save({ [action]: binding });
     finish();
   };
 
   const backgroundStatus = background.error === "in_use" ? "voice.shortcuts.backgroundInUse"
     : background.error ? "voice.shortcuts.backgroundFailed"
-      : background.pending && !recording ? "voice.shortcuts.backgroundPending" : undefined;
+      : background.pending && !recording ? "voice.shortcuts.backgroundPending"
+        : background.idle && !recording ? "voice.shortcuts.backgroundIdle" : undefined;
   const hasBackgroundBinding = background.report?.microphone === "registered" || background.report?.listening === "registered";
 
   return <details className="c3-voice-shortcuts c3-settings-details" open={pushToTalk || undefined}
@@ -86,12 +86,13 @@ export function ChannelVoiceShortcutSettings({ pushToTalk, bindings, mac, save, 
         <p role="status" className={editing && (background.recordReady ? feedback : background.error) ? "c3-settings-error" : undefined}>{editing ? !background.recordReady
           ? t(background.error ? "voice.shortcuts.backgroundPauseFailed" : "voice.shortcuts.backgroundPausing")
           : feedback === "unsupported" ? t("voice.shortcuts.unsupported")
+            : feedback && feedback.duplicate === "talk" && !pushToTalk ? t("voice.shortcuts.talkInUse")
             : feedback ? t("voice.shortcuts.duplicate", { action: actionName(feedback.duplicate) }) : t("voice.shortcuts.record")
           : recording ? ""
             : native === "registered" ? t("voice.shortcuts.backgroundBindingRegistered")
               : native && native !== "unbound" ? t("voice.shortcuts.backgroundBindingUnavailable")
-                // The App registers toggles only; holding to talk stays with the focused page.
-                : action === "talk" && hasBackgroundBinding ? t("voice.shortcuts.scope") : ""}</p>
+                // The App takes no key pressed alone and no held one; both stay with the focused page.
+                : binding && hasBackgroundBinding ? t("voice.shortcuts.scope") : ""}</p>
       </div>;
     })}
     </div>

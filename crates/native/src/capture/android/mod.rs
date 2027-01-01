@@ -16,9 +16,9 @@ pub use source::{Capture, Control};
 pub(crate) fn platform_video_codecs(execution: EncodingExecution) -> Result<Vec<VideoCodec>> {
     [VideoCodec::H264, VideoCodec::Vp8, VideoCodec::Av1, VideoCodec::Hevc { main_tier_ceiling: 30 }]
         .into_iter().filter_map(|codec| {
-            match platform::surface_encoder(encoding::mime(codec), None, execution) {
-                Ok(Some(_)) => Some(Ok(codec)),
-                Ok(None) => None,
+            match platform::has_encoder(encoding::mime(codec), execution) {
+                Ok(true) => Some(Ok(codec)),
+                Ok(false) => None,
                 Err(error) => Some(Err(error)),
             }
         }).collect()

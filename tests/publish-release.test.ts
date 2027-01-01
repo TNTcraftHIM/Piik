@@ -270,7 +270,7 @@ describe("AtomGit mirror publication", () => {
 });
 
 async function publish(releases: Release[], tag: "absent" | "annotated" | "wrong" | "api-error",
-  failureAt?: "notes" | "create" | "upload", inspectBody?: (body: string) => void) {
+  failureAt?: "notes" | "create" | "upload" | "digest" | "extra" | "still-draft" | "missing-asset", inspectBody?: (body: string) => void) {
   const mutations: string[][] = [];
   const copy = "### 更新\n\n- Share `windows` and $literal text.\n";
   let notesPath: string | undefined;
@@ -296,11 +296,23 @@ async function publish(releases: Release[], tag: "absent" | "annotated" | "wrong
         inspectBody?.(body);
         if (failureAt === "create") throw new Error("GitHub create failed");
       }
-      if (args[1] === "edit" && args.includes("--draft=false")) published = true;
+      if (args[1] === "edit" && args.includes("--draft=false")) {
+        published = true;
+        const current = releases.find(item => item.tag_name === version)!;
+        current.draft = failureAt === "still-draft";
+        if (failureAt === "missing-asset") current.assets.pop();
+      }
       if (args[1] === "upload") {
         expect(args.slice(args.indexOf("--clobber") + 1).sort())
           .toEqual(packageNames.map((name) => join(directory, name)).sort());
         if (failureAt === "upload") throw new Error("GitHub upload failed");
+        const assets = completeAssets.map(asset => {
+          const bytes = readFileSync(join(directory, asset.name));
+          return { ...asset, size: bytes.length, digest: `sha256:${hash(bytes)}` };
+        });
+        if (failureAt === "digest") assets[0].digest = "bad";
+        if (failureAt === "extra") assets.push({ ...assets[0], name: "obsolete.zip" });
+        releases = [...releases.filter(item => item.tag_name !== version), { ...release(true), assets }];
       }
       return "";
     }
@@ -340,6 +352,24 @@ async function publish(releases: Release[], tag: "absent" | "annotated" | "wrong
 }
 
 describe("publisher recovery", () => {
+  it("rejects a matching prerelease without changing it", async () => {
+    const result = await publish([{ ...release(false), prerelease: true }], "annotated");
+    expect(result.failure).toContain("prerelease");
+    expect(result.mutations).toEqual([]);
+  });
+
+  it.each(["digest", "extra"] as const)("keeps a draft with a bad %s attachment unpublished", async fault => {
+    const result = await publish([], "absent", fault);
+    expect(result.failure).toContain("Draft attachments");
+    expect(result.mutations.some(args => args.includes("--draft=false"))).toBe(false);
+  });
+
+  it.each(["still-draft", "missing-asset"] as const)("requires publication confirmation after %s", async fault => {
+    const result = await publish([], "absent", fault);
+    expect(result.failure).toMatch(/stable release|incomplete/);
+    expect(result.mutations.some(args => args.includes("--draft=false"))).toBe(true);
+  });
+
   it.each(["wrong", "api-error"] as const)("stops before mutations for %s tag lookup", async (tag) => {
     const result = await publish([release(true)], tag);
     expect(result.failure).toMatch(/different source revision|lookup failed/);
@@ -415,4 +445,31 @@ describe("publisher recovery", () => {
     expect(incomplete.failure).toContain("publish a new version");
     expect(incomplete.mutations).toEqual([]);
   });
+});
+
+it("builds only absent Apps and stops on an unusable same-name attachment", async () => {
+  const output = join(directory, "targets.txt");
+  vi.stubEnv("MISSING_APPS", "true");
+  vi.stubEnv("GITHUB_OUTPUT", output);
+  const name = "piik-app-windows-amd64.zip";
+  const latest = release(false);
+  command.mockImplementation(program => program === "gh" ? JSON.stringify(latest) : revision);
+  const select = async () => {
+    vi.resetModules();
+    writeFileSync(output, "");
+    const script = "../scripts/release-app-targets.mjs";
+    await import(script);
+    return JSON.parse(readFileSync(output, "utf8").split("apps=")[1]);
+  };
+  try {
+    expect(await select()).toEqual([]);
+    latest.assets = completeAssets.filter(asset => asset.name !== name);
+    expect(await select()).toEqual([{ target: "windows-amd64", runner: "windows-latest" }]);
+    latest.assets.push({ name, state: "starter", size: 0, digest: "" });
+    await expect(select()).rejects.toThrow("incomplete App attachment");
+    latest.prerelease = true;
+    await expect(select()).rejects.toThrow("published release");
+  } finally {
+    vi.unstubAllEnvs();
+  }
 });

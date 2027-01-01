@@ -366,7 +366,7 @@ test('text pagination, replies and mentions use Core commands and host confirmat
         if (result.Ok?.type === 'history') {
           const work = result.Ok.value;
           if (work.type === 'read') {
-            const page = new rust.HistoryPage(work.inlineImages);
+            const page = new rust.HistoryPage(JSON.stringify(work.inlineImages));
             for (const message of messages.filter(message => work.before == null || message.seq < work.before).slice(-pageSize).reverse())
               page.push(JSON.stringify(message));
             result = { Ok: { type: 'history', value: JSON.parse(page.finish(1n, work.before == null ? undefined : BigInt(work.before))) } };
@@ -544,7 +544,7 @@ test('text message reactions use Core counted-history nonce semantics', async ()
         stored = { ...stored, reactions: { revision: confirmation.snapshot.revision, counts: confirmation.snapshot.counts } };
         result = { Ok: { type: 'history', value: confirmation } };
       } else {
-        const page = new rust.HistoryPage(work.inlineImages); page.push(JSON.stringify(stored));
+        const page = new rust.HistoryPage(JSON.stringify(work.inlineImages)); page.push(JSON.stringify(stored));
         result = { Ok: { type: 'history', value: JSON.parse(page.finish(1n)) } };
       }
     }

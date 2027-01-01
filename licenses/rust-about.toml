@@ -44,13 +44,6 @@ license = "MIT"
 path = "LICENSE-MIT"
 checksum = "964a53330f9cd970c1790311024281a994644f9b554ff6d37e233672287bf767"
 
-# dlopen2 omits its workspace's license from the published crate.
-[dlopen2.clarify]
-license = "MIT"
-[[dlopen2.clarify.git]]
-path = "LICENSE"
-checksum = "39fa265207450e77c62e90c5594a06c085b655d8374c7ced4bf7894b6bd95dd2"
-
 # These Git workspace crates keep their complete license at the repository root.
 
 [netwatch.clarify]

@@ -22,6 +22,10 @@ pub(crate) fn pair(a: Uuid, b: Uuid) -> PairKey {
 
 const REQUIRED_RETRY_MS: u64 = 5_000;
 
+// A soft target for speculative channel links. Activity, recovery and the
+// standby ring remain independent, even when all their peers are at target.
+const IDLE_PEER_TARGET: usize = 12;
+
 #[derive(Clone, Deserialize, Serialize, PartialEq)]
 #[serde(rename_all = "camelCase")]
 pub struct Flow {
@@ -55,6 +59,16 @@ struct Pair {
 }
 
 impl Pair {
+    fn reported_disconnected(&self, from: Uuid, to: Uuid, identity: &crate::identity::Identity) -> bool {
+        self.disconnected_by[usize::from(from > to)].is_some_and(|socket| {
+            identity.sessions.get(&from).and_then(|s| s.connection) == Some(socket)
+        })
+    }
+
+    fn live_for(&self, key: PairKey, identity: &crate::identity::Identity) -> bool {
+        self.disconnected_by == [None, None] && self.confirmed_for(key, identity)
+    }
+
     fn confirmed_for(&self, key: PairKey, identity: &crate::identity::Identity) -> bool {
         DiscoveryEdge::current(key, identity).is_some_and(|edge| {
             self.confirmed_by == [Some(edge.sockets.0), Some(edge.sockets.1)]
@@ -142,9 +156,12 @@ impl TransportBook {
             .is_some_and(|pending| pending.edge == *edge)
     }
 
+    pub(crate) fn pending_interest(&self, edge: &DiscoveryEdge) -> Option<Interest> {
+        self.pending(edge).then(|| self.pairs[&edge.endpoints].interest)
+    }
+
     pub(crate) fn pending_spare(&self, edge: &DiscoveryEdge) -> bool {
-        self.pending(edge)
-            && self.pairs.get(&edge.endpoints).is_some_and(|pair| pair.interest == Interest::Spare)
+        self.pending_interest(edge) == Some(Interest::Spare)
     }
 
     pub(crate) fn pending_edges(&self) -> impl Iterator<Item = &DiscoveryEdge> {
@@ -159,22 +176,34 @@ impl TransportBook {
     pub(crate) fn grow_idle(
         &mut self,
         online: &BTreeSet<Uuid>,
+        components: &BTreeMap<Uuid, usize>,
         identity: &crate::identity::Identity,
         changed: &mut BTreeSet<PairKey>,
     ) {
-        let mut free = online.clone();
+        use std::hash::{BuildHasher, BuildHasherDefault, DefaultHasher};
+
+        let mut free: BTreeMap<_, _> = online.iter().map(|&id| (id, (0usize, 0usize))).collect();
         for (&(a, b), pair) in &self.pairs {
-            if !online.contains(&a) || !online.contains(&b) { continue; }
-            let established = pair.confirmed_for((a, b), identity)
-                && pair.disconnected_by == [None, None];
-            if pair.interest != Interest::Idle && !established {
+            if !online.contains(&a) || !online.contains(&b) {
+                continue;
+            }
+            if pair.live_for((a, b), identity) {
+                for id in [a, b] {
+                    if let Some((degree, _)) = free.get_mut(&id) {
+                        *degree += 1;
+                    }
+                }
+            } else if pair.interest != Interest::Idle {
                 free.remove(&a);
                 free.remove(&b);
             }
         }
+
+        // A busy endpoint preempts speculative work. Never cancel an admitted
+        // attempt just because the degree target changed while it was pending.
         let attempts: Vec<_> = self.idle_attempts().map(|edge| edge.endpoints).collect();
         for key @ (a, b) in attempts {
-            if free.contains(&a) && free.contains(&b) {
+            if free.contains_key(&a) && free.contains_key(&b) {
                 free.remove(&a);
                 free.remove(&b);
             } else {
@@ -182,19 +211,84 @@ impl TransportBook {
                 changed.insert(key);
             }
         }
-        while let Some(a) = free.pop_first() {
-            let next = free.iter().copied().find_map(|b| {
-                let key = pair(a, b);
-                if self.has_pair(key) { return None; }
-                let edge = DiscoveryEdge::current(key, identity)?;
-                (!self.rejected(&edge)).then_some((b, edge))
-            });
-            if let Some((b, edge)) = next {
-                free.remove(&b);
-                self.insert_pair(edge.endpoints, Interest::Idle, Directions::default());
-                self.start_discovery(&edge, false);
-                changed.insert(edge.endpoints);
+        if free.len() < 2 { return; }
+        for edge in self.failures() {
+            let (a, b) = edge.endpoints;
+            if online.contains(&a) && online.contains(&b)
+                && DiscoveryEdge::current((a, b), identity).as_ref() == Some(edge)
+            {
+                for id in [a, b] {
+                    if let Some((_, failures)) = free.get_mut(&id) {
+                        *failures += 1;
+                    }
+                }
             }
+        }
+
+        // Components use the root's index in the online list. Count busy
+        // peers too: their confirmed links contribute to each degree.
+        let mut sizes = vec![0; components.len()];
+        for &root in components.values() {
+            sizes[root] += 1;
+        }
+        // Break ties independently of the session-ordered ring. Including the
+        // current degree keeps successive rounds from connecting the same cluster.
+        let mut candidates = BTreeSet::new();
+        for (id, (degree, failures)) in free {
+            if failures >= IDLE_PEER_TARGET || (degree >= IDLE_PEER_TARGET && components.is_empty()) {
+                continue;
+            }
+            let order = BuildHasherDefault::<DefaultHasher>::default().hash_one((id, degree));
+            candidates.insert((degree, order, id, failures, components.get(&id).copied()));
+        }
+
+        // Try unused bridges first. Once a bridge fails, fill local gaps before
+        // spending spare probes across the cut. A full peer can still answer one.
+        enum Pass { Bridge, Local, Spare }
+        let passes: &[Pass] = if components.is_empty() {
+            &[Pass::Local]
+        } else {
+            &[Pass::Bridge, Pass::Local, Pass::Spare]
+        };
+        for pass in passes {
+            if candidates.len() < 2 { break; }
+            let mut deferred = BTreeSet::new();
+            while let Some(&first @ (degree, _, a, failures, group)) = candidates.first() {
+                if !matches!(pass, Pass::Bridge) && degree >= IDLE_PEER_TARGET { break; }
+                candidates.pop_first();
+                if (matches!(pass, Pass::Bridge) && failures != 0)
+                    || (matches!(pass, Pass::Local) && group.is_some_and(|root| degree + 1 == sizes[root]))
+                {
+                    deferred.insert(first);
+                    continue;
+                }
+                let mut other_group = false;
+                let next = candidates.iter().find_map(|&other @ (count, _, b, failed, component)| {
+                    let eligible = match pass {
+                        Pass::Bridge => group != component && failed == 0,
+                        Pass::Local => group == component && count < IDLE_PEER_TARGET,
+                        Pass::Spare => group != component,
+                    };
+                    if !eligible { return None; }
+                    // A blocked edge does not rule out the other endpoints in its group.
+                    other_group = true;
+                    let key = pair(a, b);
+                    if self.has_pair(key) { return None; }
+                    let edge = DiscoveryEdge::current(key, identity)?;
+                    (!self.rejected(&edge)).then_some((other, edge))
+                });
+                if let Some((other, edge)) = next {
+                    candidates.remove(&other);
+                    self.insert_pair(edge.endpoints, Interest::Idle, Directions::default());
+                    self.start_discovery(&edge, false);
+                    changed.insert(edge.endpoints);
+                } else {
+                    deferred.insert(first);
+                    // Only one eligible group remains in this cross-component pass.
+                    if !matches!(pass, Pass::Local) && !other_group { break; }
+                }
+            }
+            candidates.append(&mut deferred);
         }
     }
 
@@ -397,60 +491,74 @@ impl TransportBook {
             .filter(|key| self.pairs.get(key).is_some_and(|pair| pair.interest != Interest::Idle))
             .flat_map(|&(a, b)| [a, b])
             .collect();
-        for optional in [false, true] {
-            for &(edge, interest) in requests.values() {
-                let direct_retry = self.rejected(edge)
-                    && direct_retries.contains(edge)
-                    && !required_retries.contains(edge);
-                if direct_retry != optional {
+        // Preserve normal admission order. Optional direct retries sharing a
+        // busy endpoint get their turn by oldest deadline, then by pair.
+        // A spare for a still-selected stream comes after those retries.
+        let mut regular = requests.values();
+        let mut optional = std::collections::BinaryHeap::new();
+        loop {
+            let (edge, interest, deferred) = if let Some(&(edge, interest)) = regular.next() {
+                if interest == Interest::Spare && !self.pending(edge) {
+                    optional.push(std::cmp::Reverse((u64::MAX, edge, interest)));
                     continue;
                 }
-                let pending = self.pending(edge);
-                if !pending
-                    && (self.has_pair(edge.endpoints)
-                        || !matches!(
-                            interest,
-                            Interest::Activity | Interest::Room | Interest::Channel
-                        ))
-                {
+                if let Some(at) = self.retry_after(edge).filter(|_| {
+                    direct_retries.contains(edge) && !required_retries.contains(edge)
+                }) {
+                    optional.push(std::cmp::Reverse((at, edge, interest)));
                     continue;
                 }
-                if direct_retry
-                    && (busy.contains(&edge.endpoints.0) || busy.contains(&edge.endpoints.1))
-                {
-                    continue;
-                }
-                if let Some(paths) = prefixes.get(edge) {
-                    let mut ready = false;
-                    for path in paths {
-                        if path.iter().all(|key| {
-                            requests.get(key).is_some_and(|(edge, _)| {
-                                self.pairs.get(key).is_some_and(|pair| {
-                                    pair.confirmed_by
-                                        == [Some(edge.sockets.0), Some(edge.sockets.1)]
-                                })
+                (edge, interest, false)
+            } else if let Some(std::cmp::Reverse((_, edge, interest))) = optional.pop() {
+                (edge, interest, true)
+            } else {
+                break;
+            };
+            let pending = self.pending(edge);
+            if !pending
+                && (self.has_pair(edge.endpoints)
+                    || !matches!(
+                        interest,
+                        Interest::Activity | Interest::Room | Interest::Channel | Interest::Spare
+                    ))
+            {
+                continue;
+            }
+            if deferred
+                && (busy.contains(&edge.endpoints.0) || busy.contains(&edge.endpoints.1))
+            {
+                continue;
+            }
+            if let Some(paths) = prefixes.get(edge) {
+                let mut ready = false;
+                for path in paths {
+                    if path.iter().all(|key| {
+                        requests.get(key).is_some_and(|(edge, _)| {
+                            self.pairs.get(key).is_some_and(|pair| {
+                                pair.confirmed_by
+                                    == [Some(edge.sockets.0), Some(edge.sockets.1)]
                             })
-                        }) {
-                            ready = true;
-                            self.retain_path(path);
-                        }
-                    }
-                    if !ready {
-                        continue;
+                        })
+                    }) {
+                        ready = true;
+                        self.retain_path(path);
                     }
                 }
-                if !pending {
-                    self.insert_pair(edge.endpoints, interest, Directions::default());
-                    self.start_discovery(edge, direct_retry);
-                    changed.insert(edge.endpoints);
-                    if interest != Interest::Idle {
-                        busy.insert(edge.endpoints.0);
-                        busy.insert(edge.endpoints.1);
-                    }
-                } else if required_retries.contains(edge) || prefixes.contains_key(edge) {
-                    if let Some(entry) = self.discovery.get_mut(&edge.endpoints) {
-                        entry.optional = false;
-                    }
+                if !ready {
+                    continue;
+                }
+            }
+            if !pending {
+                self.insert_pair(edge.endpoints, interest, Directions::default());
+                self.start_discovery(edge, deferred && interest != Interest::Spare);
+                changed.insert(edge.endpoints);
+                if interest != Interest::Idle {
+                    busy.insert(edge.endpoints.0);
+                    busy.insert(edge.endpoints.1);
+                }
+            } else if required_retries.contains(edge) || prefixes.contains_key(edge) {
+                if let Some(entry) = self.discovery.get_mut(&edge.endpoints) {
+                    entry.optional = false;
                 }
             }
         }
@@ -629,15 +737,15 @@ impl TransportBook {
         identity: &'a crate::identity::Identity,
     ) -> impl Iterator<Item = (Uuid, Uuid)> + 'a {
         self.pairs.iter().flat_map(move |(&(a, b), p)| {
-            [(a, b, p.disconnected_by[0]), (b, a, p.disconnected_by[1])]
-                .into_iter()
-                .filter_map(move |(from, to, socket)| {
-                    (socket.is_some()
-                        && identity.sessions.get(&from).and_then(|s| s.connection) == socket)
-                        .then_some((from, to))
-                })
+            [(a, b), (b, a)].into_iter()
+                .filter(move |&(from, to)| p.reported_disconnected(from, to, identity))
         })
     }
+
+    pub(crate) fn is_live(&self, key: PairKey, identity: &crate::identity::Identity) -> bool {
+        self.pairs.get(&key).is_some_and(|pair| pair.live_for(key, identity))
+    }
+
     pub(crate) fn is_confirmed(&self, key: PairKey, identity: &crate::identity::Identity) -> bool {
         self.pairs
             .get(&key)
@@ -779,7 +887,16 @@ mod tests {
             book.confirmed_pairs(&identity).collect::<Vec<_>>(),
             vec![(a, b)]
         );
+        assert_eq!(book.disconnected_pairs(&identity).collect::<Vec<_>>(), [(a, b)]);
+        assert!(book.observe_disconnected(b, sb, id, true));
+        assert_eq!(book.disconnected_pairs(&identity).collect::<Vec<_>>(), [(a, b), (b, a)]);
+        assert!(book.observe_disconnected(b, sb, id, false));
+        assert!(!book.is_live(e.endpoints, &identity));
+        assert!(book.observe_disconnected(a, sa, id, false));
+        assert!(book.is_live(e.endpoints, &identity));
+        assert!(book.observe_disconnected(a, sa, id, true));
         identity.sessions.get_mut(&a).unwrap().connection = Some(Uuid::new_v4());
+        assert!(book.disconnected_pairs(&identity).next().is_none());
         assert!(!book.is_confirmed(e.endpoints, &identity));
         assert!(!book.observe_disconnected(b, sb, id, false));
         assert!(!book.observe_disconnected(a, sa, id, true));
@@ -1474,6 +1591,39 @@ mod tests {
     }
 
     #[test]
+    fn optional_retries_rotate_while_the_selected_path_stays_up() {
+        let mut book = TransportBook::default();
+        let selected = edge(1, 5);
+        let trials = [edge(1, 2), edge(1, 3), edge(1, 4)];
+        let direct = BTreeSet::from(trials.clone());
+        let interests = direct.iter().chain([&selected])
+            .map(|e| (e.clone(), Interest::Activity)).collect();
+        let update = |book: &mut TransportBook, now| {
+            book.reconcile_with_standby([], [(selected.endpoints, "live".into())],
+                &interests, &[], &BTreeSet::new(), &direct, &BTreeSet::new(), now);
+        };
+        update(&mut book, 0);
+        let active = confirm(&mut book, &selected);
+        for e in &trials {
+            fail(&mut book, e, 0);
+        }
+        update(&mut book, REQUIRED_RETRY_MS - 1);
+        assert!(book.discovery.is_empty());
+        for (i, e) in trials.iter().enumerate() {
+            let now = REQUIRED_RETRY_MS + i as u64 * (REQUIRED_RETRY_MS + 1);
+            update(&mut book, now);
+            assert_eq!(book.discovery.len(), 1);
+            assert!(book.pending(e));
+            assert_eq!(book.pairs[&selected.endpoints].id, active);
+            if i == trials.len() - 1 {
+                confirm(&mut book, e);
+            } else {
+                fail(&mut book, e, now + REQUIRED_RETRY_MS + 1);
+            }
+        }
+    }
+
+    #[test]
     fn fresh_activity_and_eligible_retries_run_together() {
         let mut book = TransportBook::default();
         let first = edge(1, 2);
@@ -1529,6 +1679,175 @@ mod tests {
         assert!(book.pending(&first));
         assert!(book.pending(&second));
     }
+
+    fn idle_batch(book: &mut TransportBook, identity: &crate::identity::Identity) -> Vec<DiscoveryEdge> {
+        let online = identity.sessions.keys().copied().collect();
+        let graph = book.confirmed_pairs(identity).collect();
+        let components = crate::connectivity::standby(&online, &graph, true, |_| false).components;
+        let mut changed = BTreeSet::new();
+        book.grow_idle(&online, &components, identity, &mut changed);
+        let batch: Vec<_> = book.idle_attempts().cloned().collect();
+        let mut busy = BTreeSet::new();
+        for e in &batch {
+            assert!(busy.insert(e.endpoints.0) && busy.insert(e.endpoints.1));
+            assert!(!book.rejected(e));
+        }
+        batch
+    }
+
+    #[test]
+    fn idle_growth_finds_the_only_bridge_after_both_small_groups_have_failures() {
+        // Two four-peer rings. All six cross-boundary ring and second-neighbor
+        // probes failed, so neither side has a fresh endpoint for the first pass.
+        for bridge in [None, Some(edge(2, 6))] {
+            let mut book = TransportBook::default();
+            let mut identity = identity_for(&edge(1, 2));
+            for i in [3, 5, 7] {
+                identity.sessions.extend(identity_for(&edge(i, i + 1)).sessions);
+            }
+            for (a, b) in [(1,2), (2,3), (3,4), (1,4), (5,6), (6,7), (7,8), (5,8)] {
+                let e = edge(a, b);
+                book.insert_pair(e.endpoints, Interest::Channel, Directions::default());
+                confirm(&mut book, &e);
+            }
+            for (a, b) in [(1,8), (1,7), (2,8), (4,5), (3,5), (4,6)] {
+                let e = edge(a, b);
+                book.insert_pair(e.endpoints, Interest::Channel, Directions::default());
+                fail(&mut book, &e, 0);
+            }
+            let mut seen = BTreeSet::new();
+            loop {
+                let batch = idle_batch(&mut book, &identity);
+                if batch.is_empty() { break; }
+                for e in batch {
+                    assert!(seen.insert(e.clone()));
+                    let (a, b) = e.endpoints;
+                    if (a.as_u128() <= 4) == (b.as_u128() <= 4) || bridge.as_ref() == Some(&e) {
+                        confirm(&mut book, &e);
+                    } else {
+                        fail(&mut book, &e, 0);
+                    }
+                }
+            }
+            assert_eq!(book.confirmed_pairs(&identity).count(), 12 + usize::from(bridge.is_some()));
+            assert_eq!(book.failures().count(), 16 - usize::from(bridge.is_some()));
+        }
+    }
+
+    #[test]
+    fn full_idle_components_get_one_fresh_cross_attempt_without_retrying_to_exhaustion() {
+        let size = IDLE_PEER_TARGET as u128 + 1;
+        let mut identity = identity_for(&edge(1, 2));
+        let mut book = TransportBook::default();
+        for i in 1..=size {
+            identity.sessions.extend(identity_for(&edge(i, i + size)).sessions);
+            for j in i + 1..=size {
+                for e in [edge(i, j), edge(i + size, j + size)] {
+                    book.insert_pair(e.endpoints, Interest::Channel, Directions::default());
+                    confirm(&mut book, &e);
+                }
+            }
+        }
+        let batch = idle_batch(&mut book, &identity);
+        assert_eq!(batch.len(), size as usize);
+        for e in batch {
+            assert!(e.endpoints.0.as_u128() <= size && e.endpoints.1.as_u128() > size);
+            fail(&mut book, &e, 0);
+        }
+        assert!(idle_batch(&mut book, &identity).is_empty());
+        assert_eq!(book.failures().count(), size as usize);
+    }
+
+    #[test]
+    fn replacing_one_socket_reopens_only_its_own_rejected_idle_pairs() {
+        let mut identity = identity_for(&edge(1, 2));
+        identity.sessions.extend(identity_for(&edge(3, 4)).sessions);
+        let mut book = TransportBook::default();
+        for a in 1..=4 {
+            for b in a + 1..=4 {
+                let e = edge(a, b);
+                book.insert_pair(e.endpoints, Interest::Idle, Directions::default());
+                fail(&mut book, &e, 0);
+            }
+        }
+        assert!(idle_batch(&mut book, &identity).is_empty());
+        let id = Uuid::from_u128(1);
+        let socket = Uuid::from_u128(1000);
+        identity.sessions.get_mut(&id).unwrap().connection = Some(socket);
+        let mut peers = BTreeSet::new();
+        loop {
+            let batch = idle_batch(&mut book, &identity);
+            if batch.is_empty() { break; }
+            for e in batch {
+                assert_eq!((e.endpoints.0, e.sockets.0), (id, socket));
+                assert!(peers.insert(e.endpoints.1));
+                confirm(&mut book, &e);
+            }
+        }
+        assert_eq!(peers.len(), 3);
+        for e in [edge(2,3), edge(2,4), edge(3,4)] {
+            assert!(book.rejected(&e));
+        }
+    }
+
+    #[test]
+    fn connected_idle_growth_stops_only_when_no_two_free_peers_can_connect() {
+        let n = IDLE_PEER_TARGET as u128 + 4;
+        let mut identity = identity_for(&edge(1, 2));
+        let mut book = TransportBook::default();
+        for i in 2..=n {
+            let e = edge(i - 1, i);
+            identity.sessions.extend(identity_for(&e).sessions);
+            book.insert_pair(e.endpoints, Interest::Channel, Directions::default());
+            confirm(&mut book, &e);
+        }
+        let mut seen = BTreeSet::new();
+        loop {
+            let batch = idle_batch(&mut book, &identity);
+            if batch.is_empty() { break; }
+            for e in batch {
+                assert!(seen.insert(e.clone()));
+                confirm(&mut book, &e);
+            }
+        }
+        for &a in identity.sessions.keys() {
+            let degree = book.pairs_for(a).count();
+            assert!(degree <= IDLE_PEER_TARGET);
+            if degree < IDLE_PEER_TARGET {
+                for &b in identity.sessions.keys().filter(|&&b| a < b) {
+                    assert!(book.has_pair((a, b)) || book.pairs_for(b).count() == IDLE_PEER_TARGET);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn idle_saturation_counts_only_online_pairs_and_still_releases_stale_attempts() {
+        let mut book = TransportBook::default();
+        let mut identity = identity_for(&edge(1, 2));
+        identity.sessions.extend(identity_for(&edge(3, 4)).sessions);
+        let online = (1..=3).map(Uuid::from_u128).collect();
+        for e in [edge(1, 2), edge(1, 3), edge(1, 4)] {
+            book.insert_pair(e.endpoints, Interest::Channel, Directions::default());
+            confirm(&mut book, &e);
+        }
+        let mut changed = BTreeSet::new();
+        book.grow_idle(&online, &BTreeMap::new(), &identity, &mut changed);
+        let gap = edge(2, 3);
+        assert_eq!(changed, [gap.endpoints].into());
+        confirm(&mut book, &gap);
+        let stale = edge(3, 4);
+        book.insert_pair(stale.endpoints, Interest::Idle, Directions::default());
+        book.start_discovery(&stale, false);
+        changed.clear();
+        book.grow_idle(&online, &BTreeMap::new(), &identity, &mut changed);
+        assert_eq!(changed, [stale.endpoints].into());
+        assert!(!book.has_pair(stale.endpoints));
+        changed.clear();
+        book.grow_idle(&online, &BTreeMap::new(), &identity, &mut changed);
+        assert!(changed.is_empty());
+    }
+
     #[test]
     fn idle_yields_to_business_and_repair_without_rejecting_cancelled_edges() {
         let mut book = TransportBook::default();
@@ -1538,15 +1857,17 @@ mod tests {
         identity.sessions.extend(identity_for(&ef).sessions);
         let online = identity.sessions.keys().copied().collect();
         let mut changed = BTreeSet::new();
-        book.grow_idle(&online,&identity,&mut changed);
-        assert_eq!(changed, [ab.endpoints,cd.endpoints,ef.endpoints].into());
+        for e in [&ab, &cd, &ef] {
+            book.insert_pair(e.endpoints, Interest::Idle, Directions::default());
+            book.start_discovery(e, false);
+        }
         let ab_id = book.pairs[&ab.endpoints].id;
         let mut interests: BTreeMap<_,_> = book.idle_attempts().map(|e| (e.clone(), Interest::Idle)).collect();
         interests.insert(ab.clone(),Interest::Activity);
         book.reconcile_with_standby([],[],&interests,&[],&Default::default(),&Default::default(),&Default::default(),0);
         let ce = edge(3,5);
         assert!(book.try_completion(&ce,&Default::default(),Interest::Activity,0,&mut changed));
-        book.grow_idle(&online,&identity,&mut changed);
+        book.grow_idle(&online, &BTreeMap::new(), &identity, &mut changed);
         assert!(book.pending(&ce));
         assert_eq!(book.pairs[&ab.endpoints].id,ab_id);
         assert!(book.pairs[&ab.endpoints].interest == Interest::Activity);
@@ -1554,11 +1875,11 @@ mod tests {
         assert!(!book.has_pair(ef.endpoints) && !book.rejected(&ef));
         assert!(book.pending(&edge(4,6)));
         confirm(&mut book, &ab);
-        book.grow_idle(&online,&identity,&mut changed);
+        book.grow_idle(&online, &BTreeMap::new(), &identity, &mut changed);
         // A healthy active transport continues to carry traffic while its endpoints fill other gaps.
         confirm(&mut book, &ce);
-        book.grow_idle(&online,&identity,&mut changed);
-        assert!(book.pending(&edge(1,3)));
+        book.grow_idle(&online, &BTreeMap::new(), &identity, &mut changed);
+        assert!(book.pending(&edge(1, 3)) || book.pending(&edge(1, 5)));
         assert_eq!(book.pairs[&ab.endpoints].id,ab_id);
     }
 }

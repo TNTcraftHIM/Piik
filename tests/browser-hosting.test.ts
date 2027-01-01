@@ -1,9 +1,53 @@
 import { afterEach, expect, test, vi } from "vitest";
+import { BrowserRoomHost } from "../crates/browser/src/room-host";
 import { BrowserHosting, type HostingSession } from "../src/client/channel/browser-hosting";
 import * as hosting from "../src/client/channel/hosting";
 import type { ChannelView } from "../src/client/channel/types";
 
 afterEach(() => { vi.unstubAllGlobals(); vi.restoreAllMocks(); });
+
+test("a visitor skips storage until there is a room to restore and still sees a real storage failure", async () => {
+  const rooms = [{ id: "other", creatorId: "other" }];
+  const write = vi.fn(), request = vi.fn(), restoreChanged = vi.fn();
+  vi.stubGlobal("indexedDB", {});
+  const load = vi.spyOn(hosting, "loadRoomHosting").mockRejectedValue(new Error("storage_failed"));
+  const owner = new BrowserHosting({
+    view: () => ({ state: { channel: { id: "site", hostingMode: "lightweight", rooms } }, self: { id: "self" } }) as unknown as ChannelView,
+    socket: () => null, request, write, report: vi.fn(), restoreChanged, failures: vi.fn(),
+  });
+  try {
+    await owner.restore("session", () => true);
+    expect(load).not.toHaveBeenCalled();
+    expect(owner.restoreFailure).toBeUndefined();
+    rooms.push({ id: "own", creatorId: "self" });
+    await owner.restore("session", () => true);
+    expect(load).toHaveBeenCalledOnce();
+    expect(owner.restoreFailure).toBe("storage_failed");
+    rooms.pop();
+    await owner.restore("session", () => true);
+    expect(load).toHaveBeenCalledOnce();
+    expect(owner.restoreFailure).toBeUndefined();
+    expect(restoreChanged).toHaveBeenCalledTimes(2);
+    expect(request).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+  } finally { owner.release(); }
+});
+
+test("a missing session writer still withdraws its binding when the visitor owns no room", async () => {
+  vi.stubGlobal("indexedDB", {});
+  const storedRoomIds = vi.fn(async () => []);
+  vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ BrowserRoomHost: { storedRoomIds } } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
+  const write = vi.fn();
+  const room = { id: "other", creatorId: "other", delivery: { hostSessionId: "session", bindingId: "old" } };
+  const owner = new BrowserHosting({
+    view: () => ({ state: { channel: { id: "site", hostingMode: "lightweight", rooms: [room] } }, self: { id: "self" } }) as unknown as ChannelView,
+    socket: () => null, request: vi.fn(), write, report: vi.fn(), restoreChanged: vi.fn(), failures: vi.fn(),
+  });
+  try {
+    await owner.restore("session", () => true);
+    expect(write).toHaveBeenCalledExactlyOnceWith({ type: "host_stop", roomId: "other", bindingId: "old" });
+  } finally { owner.release(); }
+});
 
 test("hosts released by an ended session finish closing before the next session opens the same room", async () => {
   const room = { id: "first", creatorId: "self" };
@@ -290,13 +334,64 @@ function offlineRoom() {
     storedRoomIds, openExisting,
   } } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
   const request = vi.fn<HostingSession["request"]>().mockResolvedValue(undefined);
+  const write = vi.fn(), report = vi.fn();
   let socket = {} as WebSocket;
   const owner = new BrowserHosting({
     view: () => ({ state: { channel: { id: "site", hostingMode: "lightweight", rooms: [room] } }, self: { id: "self" } }) as unknown as ChannelView,
-    socket: () => socket, request, write: vi.fn(), report: vi.fn(), restoreChanged: vi.fn(), failures: vi.fn(),
+    socket: () => socket, request, write, report, restoreChanged: vi.fn(), failures: vi.fn(),
   });
-  return { owner, room, request, storedRoomIds, openExisting, host, reconnect: () => { socket = {} as WebSocket; } };
+  return { owner, room, write, report, request, storedRoomIds, openExisting, host, reconnect: () => { socket = {} as WebSocket; } };
 }
+
+test.each(["before bind", "idle", "turn", "peer", "quota", "abort", "switch"])(
+  "a room database loss withdraws only its current writer (%s)", async mode => {
+    const { owner, room, host, write, report, request } = offlineRoom();
+    const runtime = {
+      summary: () => JSON.stringify(room), free: vi.fn(), dispatch: () => "{}", abort: (code: string) => JSON.stringify(code),
+      prepare_peer: () => '{"address":{},"work":{"Err":"ignored"}}',
+      finish_peer: (_: string, result: string) => JSON.stringify({ replies: [JSON.parse(result)] }),
+    };
+    let abort = false;
+    const db = Object.assign(new EventTarget(), { close: vi.fn(), transaction: vi.fn(() => {
+      const tx = { objectStore: () => ({ get: () => ({}) }), oncomplete: () => {}, onabort: () => {}, error: new DOMException("Interrupted", "AbortError") };
+      queueMicrotask(() => abort ? tx.onabort() : tx.oncomplete());
+      return tx;
+    }) });
+    const writer = Reflect.construct(BrowserRoomHost, [db, runtime, "installation", room.id]) as BrowserRoomHost;
+    const lost = () => { throw new DOMException("Connection closed", "InvalidStateError"); };
+    try {
+      await owner.register(room.id, writer, () => {});
+      if (mode === "before bind") { db.transaction.mockImplementation(lost); db.dispatchEvent(new Event("close")); }
+      owner.bound(room.id, "binding");
+      await writer.summary(); // Wait for the serialized bind.
+      if (mode === "switch") {
+        const next = host();
+        await owner.register(room.id, next as never, () => {});
+        db.dispatchEvent(new Event("close"));
+        expect(owner.host(room.id)).toBe(next);
+      } else if (mode === "quota" || mode === "abort") {
+        abort = mode === "abort";
+        if (mode === "quota") db.transaction.mockImplementationOnce(() => { throw new DOMException("Full", "QuotaExceededError"); });
+        await expect(writer.dispatch({ bindingId: "binding" })).resolves.toBe(mode === "quota" ? "storage_failed" : "AbortError");
+        expect(owner.host(room.id)).toBe(writer);
+      } else {
+        db.transaction.mockImplementation(lost);
+        if (mode === "turn") await expect(writer.dispatch({ bindingId: "binding" })).resolves.toBe("storage_failed");
+        if (mode === "peer") expect((await writer.dispatchPeer({} as never, 0)).replies).toEqual([{ Err: "storage_failed" }]);
+        if (mode === "idle") db.dispatchEvent(new Event("close"));
+        expect(owner.host(room.id)).toBeUndefined();
+        db.dispatchEvent(new Event("close"));
+        db.dispatchEvent(new Event("versionchange"));
+        expect(write).toHaveBeenCalledExactlyOnceWith({ type: "host_stop", roomId: room.id, bindingId: "binding" });
+        expect(report).toHaveBeenCalledExactlyOnceWith("room_host_offline");
+        await vi.waitFor(() => expect(runtime.free).toHaveBeenCalledOnce());
+        expect(request).toHaveBeenCalledOnce();
+        return;
+      }
+      expect(write).not.toHaveBeenCalled();
+      expect(report).not.toHaveBeenCalled();
+    } finally { owner.release(); }
+  });
 
 test.each(["open", "register"])("manual entry shares automatic recovery during %s and sees its refusal", async phase => {
   const { owner, room, request, openExisting, host } = offlineRoom();
@@ -347,6 +442,26 @@ test("a late refusal cannot retire a resumed writer or clear its new registratio
   expect(request).toHaveBeenCalledTimes(2);
   expect(owner.host(room.id, "binding")).toBeDefined();
   owner.release();
+});
+
+test("a Welcome retiring a missing writer cannot also close a room registered after its storage scan", async () => {
+  const { owner, room, storedRoomIds, host } = offlineRoom();
+  const missing = host();
+  let finish!: () => void;
+  missing.close.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+  await owner.register(room.id, missing as never, () => {});
+  storedRoomIds.mockResolvedValueOnce([]);
+  const restoring = owner.restore("session", () => true);
+  await vi.waitFor(() => expect(missing.close).toHaveBeenCalledOnce());
+  const created = { ...host(), roomId: "new", summary: async () => ({ ...room, id: "new" }) };
+  try {
+    await owner.register(created.roomId, created as never, () => {});
+    owner.bound(created.roomId, "new-binding");
+    finish();
+    await restoring;
+    expect(created.close).not.toHaveBeenCalled();
+    expect(owner.host(created.roomId, "new-binding")).toBe(created);
+  } finally { finish(); owner.release(); }
 });
 
 test("a slow Welcome scan does not register a room a second time after manual entry", async () => {

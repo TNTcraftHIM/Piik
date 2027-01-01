@@ -1124,6 +1124,9 @@ pub fn cookies(
             .GetCookies(
                 PCWSTR(uri.as_ptr()),
                 &GetCookiesCompletedHandler::create(Box::new(move |status, list| {
+                    if reply.is_closed() {
+                        return Ok(());
+                    }
                     let result = (|| -> Result<Option<String>> {
                         status?;
                         if *retired.borrow() {

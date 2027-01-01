@@ -1,6 +1,9 @@
 import { browserCameras, cameraCaptureConstraints, type CaptureDevice } from "./capture-devices";
 import { acquireUserMedia } from "./capture-stream";
 
+/** A camera that gives no picture in this time is listed without one. */
+const FIRST_FRAME_MS = 2000;
+
 export type CameraPreview = CaptureDevice & { preview: string | null };
 
 function frame(video: HTMLVideoElement): string | null {
@@ -27,7 +30,7 @@ async function snapshot(stream: MediaStream, signal: AbortSignal): Promise<strin
         try { resolve(signal.aborted ? null : frame(video)); }
         catch { resolve(null); }
       };
-      const timer = setTimeout(finish, 2000);
+      const timer = setTimeout(finish, FIRST_FRAME_MS);
       video.addEventListener("loadeddata", finish);
       signal.addEventListener("abort", finish, { once: true });
       if (signal.aborted) finish();
@@ -41,7 +44,7 @@ async function snapshot(stream: MediaStream, signal: AbortSignal): Promise<strin
 
 /** Picker-only snapshots. Never open another camera while a camera is shared. */
 export async function loadCameraPreviews(signal: AbortSignal,
-  publish: (sources: CameraPreview[]) => void, active?: HTMLVideoElement | MediaStream | null): Promise<void> {
+  publish: (sources: CameraPreview[]) => void, active?: MediaStream): Promise<void> {
   let owned: MediaStream | null = null;
   const release = () => { owned?.getTracks().forEach(track => track.stop()); owned = null; };
   const open = async (id: string) => {
@@ -56,9 +59,8 @@ export async function loadCameraPreviews(signal: AbortSignal,
     let devices = await browserCameras();
     signal.throwIfAborted();
     if (active) {
-      const stream = "getVideoTracks" in active ? active : active.srcObject as MediaStream | null;
-      const id = stream?.getVideoTracks()[0]?.getSettings().deviceId;
-      const preview = "getVideoTracks" in active ? await snapshot(active, signal) : frame(active);
+      const id = active.getVideoTracks()[0]?.getSettings().deviceId;
+      const preview = await snapshot(active, signal);
       signal.throwIfAborted();
       publish(devices.map(device => ({ ...device, preview: device.id === id ? preview : null })));
       return;

@@ -24,19 +24,23 @@ button { font-family: inherit; cursor: pointer; touch-action: manipulation; }
 .pk-track { flex: 1; width: 100%; min-width: 24px; height: var(--control-compact-size); padding: 0; margin: 0 4px; accent-color: var(--action); cursor: pointer; }
 .pk-time { flex: none; margin-inline: 4px; white-space: nowrap; font-variant-numeric: tabular-nums; font-weight: 500; }
 .pk-loading { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; color: var(--piik-dark-ink); font: 600 13px system-ui, sans-serif; opacity: .8; }
-:host(:not([data-playing]):not([data-ended])) .pk-bar { opacity: 1; pointer-events: auto; transform: none; }
+:host(:not([data-playing]):not([data-ended]):not([data-poster])) .pk-bar { opacity: 1; pointer-events: auto; transform: none; }
 button:focus-visible, input:focus-visible { outline: 2px solid var(--action); outline-offset: 2px; }
 .pk-status { position: absolute; top: 12px; left: 12px; right: 12px; margin: 0; padding: 10px 14px; background: var(--paper); color: var(--ink); font: 14px/1.4 system-ui, sans-serif; border-radius: 12px; }
 @container (max-width: 420px) {
   .pk-time { display: none; }
   .pk-bar { gap: 2px; }
-  .pk-cover { padding-bottom: calc(var(--control-compact-size) + 22px); }
+  :host(:not([data-poster])) .pk-cover { padding-bottom: calc(var(--control-compact-size) + 22px); }
 }
 @media (hover: hover) { .pk-bar:hover { opacity: 1; pointer-events: auto; transform: none; } }
 @media (prefers-reduced-motion: reduce) { *, *::before, *::after { transition: none !important; } }
 `;
 const fmt = s => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
+/** Keep the film at its authored rate on high-refresh displays. */
+const FILM_FPS = 60;
+/** How long the sound's clock may stand between two steps before the sound itself does (ms). */
+const STANDS = 100;
 
 export class PiikPromo extends HTMLElement {
   static get observedAttributes() { return ['lang', 'film']; }
@@ -92,7 +96,7 @@ export class PiikPromo extends HTMLElement {
     this.audio.onpause = () => { if (this.playing && this.audio.paused && !this.audio.ended && !this.audio.error) this.pause(); };
     this.audio.onerror = () => {
       if (!this.audio.error || !this.playing || this._starting === this._request) return;
-      const position = this.t;
+      const position = this.currentTime;
       this.pause();
       if (this.nextSource(position)) void this.play();
       else this.status('Music could not play. Try Play again; you can still seek through the film.', '音乐暂时无法播放。请重试，或拖动进度查看短片。');
@@ -182,6 +186,8 @@ export class PiikPromo extends HTMLElement {
     const label = (en, cn) => zh ? cn : en;
     const play = this.playing ? label('Pause', '暂停') : this.t >= this.duration && this.duration ? label('Replay', '重播') : label('Play', '播放');
     this.toggleAttribute('data-playing', this.playing);
+    // The still before the first play keeps the picture clear; the pointer or focus brings the controls.
+    this.toggleAttribute('data-poster', this._poster);
     this.setAttribute('role', 'group');
     this.setAttribute('aria-label', this.meta?.title[this.lang2()] || label('Piik film', 'Piik 短片'));
     this.$('.pk-bar').setAttribute('aria-label', label('Playback controls', '播放控制'));
@@ -190,13 +196,21 @@ export class PiikPromo extends HTMLElement {
     this.$('.pk-big').setAttribute('aria-label', play);
     const heldEnd = this.meta?.holdEnd && this.duration && this.t >= this.duration;
     this.toggleAttribute('data-ended', !!heldEnd);
-    this.$('.pk-cover').hidden = this.playing || !!this._loading || heldEnd;
+    const hideCover = this.playing || !!this._loading || heldEnd;
+    const hideLanguage = !this.meta || this.meta.langs?.length === 1;
+    const focused = this.shadowRoot.activeElement;
+    if ((hideCover && focused === this.$('.pk-big')) ||
+        (hideLanguage && focused === this.$('.pk-lang')) ||
+        (!this.film && focused === this.$('.pk-track'))) {
+      this.$('.pk-pp').focus({ preventScroll: true });
+    }
+    this.$('.pk-cover').hidden = hideCover;
     this.syncEndingMotion();
     this.$('.pk-track').disabled = !this.film;
     this.$('.pk-track').max = String(this.duration);
     this.$('.pk-track').value = String(this.currentTime);
     this.$('.pk-track').setAttribute('aria-label', label('Film position', '播放进度'));
-    this.$('.pk-lang').hidden = !this.meta || this.meta.langs?.length === 1;  // no switch for a film in one language
+    this.$('.pk-lang').hidden = hideLanguage;
     this.$('.pk-lang').textContent = zh ? 'EN' : '中';
     this.$('.pk-lang').setAttribute('aria-label', zh ? 'Switch to English' : '切换到简体中文');
     this.$('.pk-snd').innerHTML = this.muted ? ICON.speakerOff : ICON.speaker;
@@ -304,6 +318,7 @@ export class PiikPromo extends HTMLElement {
     else if (this.audio.error) this.audio.load();
     this.audio.currentTime = this.t;
     this.playing = true;
+    this.resetClock();
     this.sync();
     this.tick();
     this._starting = request;
@@ -341,6 +356,7 @@ export class PiikPromo extends HTMLElement {
     this.t = Math.max(0, Math.min(this.duration, value));
     this._poster = false;
     if (this.audio.getAttribute('src')) this.audio.currentTime = this.t;
+    if (this.playing) this.resetClock();
     this.sync();
     this.draw();
   }
@@ -352,13 +368,32 @@ export class PiikPromo extends HTMLElement {
     this.draw();
     this.dispatchEvent(new Event('ended'));
   }
-  tick() {
+  resetClock() {
+    this._clock = { at: this.currentTime, now: 0, moved: -Infinity, frame: -1 };
+  }
+  tick(now = performance.now()) {
     cancelAnimationFrame(this._raf);
     if (!this.playing) return;
-    this.t = this.currentTime;
-    if (this.t >= this.duration) { this.finish(); return; }
-    this.draw();
-    this._raf = requestAnimationFrame(() => this.tick());
+    const frame = Math.round(now * FILM_FPS / 1000);
+    if (frame > this._clock.frame) {
+      if (this.currentTime >= this.duration) { this.finish(); return; }
+      this._clock.frame = frame;
+      this.follow(now);
+      this.draw();
+    }
+    this._raf = requestAnimationFrame(at => this.tick(at));
+  }
+  /**
+   * Moves the picture on to `now` (ms). It runs evenly on the screen's clock and is held to the sound's, which some
+   * browsers move on in steps (https://bugzilla.mozilla.org/show_bug.cgi?id=587465); while the sound stands, so does it.
+   */
+  follow(now) {
+    const clock = this._clock, at = this.audio.currentTime, next = this.t + (now - clock.now) / 1000;
+    if (at !== clock.at) { clock.at = at; clock.moved = now; }
+    clock.now = now;
+    if (now - clock.moved > STANDS) return;
+    const off = at + (now - clock.moved) / 1000 - next;
+    this.t = Math.min(this.duration, Math.abs(off) > 0.15 ? at : next + off / 10);
   }
   fit() {
     if (!this.film) return;
@@ -371,7 +406,7 @@ export class PiikPromo extends HTMLElement {
     if (!this.film) return;
     const t = this.currentTime;
     // The cover is a rendered frame, independent of the actual playback clock.
-    const frame = this._poster ? Number(this.meta.poster ?? 0) : t;
+    const frame = this._poster ? Number(this.meta.poster ?? 0) : this.t;
     this.film.render(Math.min(this.duration - 1e-3, Math.max(0, Number.isFinite(frame) ? frame : 0)));
     this.$('.pk-track').value = String(t);
     const value = fmt(t) + ' / ' + fmt(this.duration);

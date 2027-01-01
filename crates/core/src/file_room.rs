@@ -36,13 +36,18 @@ struct File {
     receivers: BTreeSet<Uuid>,
     bytes: ByteTree,
 }
+impl File {
+    fn needs_route(&self) -> bool {
+        !self.holders.is_empty() && !self.receivers.is_empty()
+    }
+}
 #[derive(Clone, Default)]
 pub(crate) struct FileRoom {
     files: BTreeMap<(u64, Uuid), File>,
 }
 impl FileRoom {
-    pub fn is_empty(&self) -> bool {
-        self.files.is_empty()
+    pub fn has_route_work(&self) -> bool {
+        self.files.values().any(File::needs_route)
     }
 
     pub fn available(&self, key: &(u64, Uuid), receiver: Uuid, endpoints: &BTreeMap<Uuid, Endpoint>,
@@ -64,16 +69,8 @@ impl FileRoom {
         author_id: Uuid,
         attachment: AttachmentDescriptor,
         offer: bool,
-    ) -> Result<(), &'static str> {
+    ) {
         let key = (seq, attachment.id);
-        if !offer
-            && self
-                .files
-                .get(&key)
-                .is_none_or(|file| file.holders.is_empty())
-        {
-            return Err("attachment_unavailable");
-        }
         let file = self.files.entry(key).or_insert_with(|| File {
             author_id,
             attachment,
@@ -86,7 +83,6 @@ impl FileRoom {
         } else {
             file.receivers.insert(session);
         }
-        Ok(())
     }
     pub fn remove(&mut self, session: Uuid, seq: u64, id: Uuid, offer: bool) {
         if let Some(file) = self.files.get_mut(&(seq, id)) {
@@ -118,7 +114,12 @@ impl FileRoom {
         for file in self.files.values_mut() {
             file.holders.retain(|id| admitted.contains(id));
             file.receivers.retain(|id| admitted.contains(id));
-            file.bytes.retain_refused(&file.receivers, routable);
+            if file.receivers.is_empty() {
+                // The last reader left. The idle tree will not run route() to retire its branches.
+                file.bytes.clear_branches();
+            } else {
+                file.bytes.retain_refused(&file.receivers, routable);
+            }
             if file
                 .bytes
                 .source()
@@ -155,7 +156,7 @@ impl FileRoom {
     pub fn demand(&self) -> BTreeSet<Uuid> {
         self.files
             .values()
-            .filter(|file| !file.receivers.is_empty())
+            .filter(|file| file.needs_route())
             .flat_map(|file| file.bytes.source().into_iter().chain(file.receivers.iter().copied()))
             .collect()
     }
@@ -171,7 +172,7 @@ impl FileRoom {
         limits: &RelayLimits,
         helpers: &BTreeMap<Uuid, Uuid>,
     ) {
-        for file in self.files.values_mut() {
+        for file in self.files.values_mut().filter(|file| file.needs_route()) {
             let mut selected = None;
             let mut best_coverage = 0;
             let current = file.bytes.source();
@@ -213,7 +214,7 @@ impl FileRoom {
         unavailable: &BTreeSet<(Uuid, Uuid)>,
         frontiers: &mut Vec<crate::routes::DeliveryFrontier>,
     ) {
-        for file in self.files.values() {
+        for file in self.files.values().filter(|file| file.needs_route()) {
             let limits = limits.clone().for_activity(helpers, &file.receivers);
             file.bytes.collect_frontiers(&file.receivers, unavailable, neighbors, relays, &limits, frontiers);
         }
@@ -258,6 +259,7 @@ mod tests {
                         helper_session_id: None,
                         linked_forwarding_limit: None,
                         can_use_peer_transport: true,
+                        can_forward_strict_video: false,
                         connected: true,
                         member: crate::identity::Member { user_id: id },
                     },
@@ -284,10 +286,10 @@ mod tests {
             sha256: crate::attachment::sha256_hex(b"abc"),
         };
         for seq in 1..=1001 {
-            files.install(author, seq, author, attachment.clone(), true).unwrap();
+            files.install(author, seq, author, attachment.clone(), true);
         }
-        files.install(copy, 1001, author, attachment.clone(), true).unwrap();
-        files.install(reader, 1001, author, attachment.clone(), false).unwrap();
+        files.install(copy, 1001, author, attachment.clone(), true);
+        files.install(reader, 1001, author, attachment.clone(), false);
 
         files.remove(author, 1, attachment.id, true);
         files.remove(author, 1001, attachment.id, true);
@@ -298,7 +300,6 @@ mod tests {
         assert!(files.remove_messages(501, 1000).is_empty());
         assert_eq!(files.remove_messages(1001, 1001), [copy, reader].into());
         assert!(files.remove_messages(1001, 1001).is_empty());
-        assert_eq!(files.install(reader, 1001, author, attachment, false), Err("attachment_unavailable"));
     }
 
     #[test]
@@ -320,12 +321,8 @@ mod tests {
         };
         let room = |reader| {
             let mut files = FileRoom::default();
-            files
-                .install(author, 1, author, attachment.clone(), true)
-                .unwrap();
-            files
-                .install(reader, 1, author, attachment.clone(), false)
-                .unwrap();
+            files.install(author, 1, author, attachment.clone(), true);
+            files.install(reader, 1, author, attachment.clone(), false);
             let online = BTreeSet::from([author, relay, reader]);
             files.reconcile(&online, None);
             route(&mut files, &[(author, relay), (relay, reader)], &Default::default());
@@ -387,6 +384,39 @@ mod tests {
         assert_eq!(raw.files[0].upstream, Some(author));
     }
     #[test]
+    fn a_reader_that_asks_before_the_uploader_returns_is_served_by_its_offer() {
+        let [author, reader] = [1, 2].map(Uuid::from_u128);
+        let members = [author, reader].into();
+        let mut files = FileRoom::default();
+        let attachment = AttachmentDescriptor {
+            id: Uuid::from_u128(10), name: "file.bin".into(), size: 3,
+            media_type: "application/octet-stream".into(),
+            sha256: crate::attachment::sha256_hex(b"abc"),
+        };
+        for seq in 1..=21 {
+            files.install(reader, seq, author, attachment.clone(), false);
+            files.install(reader, seq, author, attachment.clone(), false);
+        }
+        files.reconcile(&members, None);
+        route(&mut files, &[(author, reader)], &Default::default());
+        let plans = files.plans("room", reader);
+        assert_eq!(plans.len(), 21);
+        assert!(plans.iter().all(|p| p.receiving && p.source_id.is_none() && p.upstream.is_none()));
+        assert!(!files.waiting());
+        assert!(files.demand().is_empty(), "a file nobody supplies asks nothing of the room");
+        for seq in 1..=21 {
+            files.install(author, seq, author, attachment.clone(), true);
+        }
+        files.reconcile(&members, None);
+        route(&mut files, &[(author, reader)], &Default::default());
+        let plans = files.plans("room", reader);
+        assert_eq!(plans.len(), 21);
+        assert!(plans.iter().all(|p| p.source_id == Some(author) && p.upstream == Some(author)));
+        assert_eq!(files.demand(), [author, reader].into());
+        files.remove_messages(1, 21);
+        assert!(files.files.is_empty());
+    }
+    #[test]
     fn refused_transit_moves_to_another_uploader_endpoint() {
         let [author, transit, copy, reader] = [1, 2, 3, 4].map(Uuid::from_u128);
         let edges = [(author, transit), (transit, reader), (copy, reader)];
@@ -399,18 +429,10 @@ mod tests {
             media_type: "application/octet-stream".into(),
             sha256: crate::attachment::sha256_hex(b"abc"),
         };
-        assert_eq!(
-            files.install(reader, 1, author, attachment.clone(), false),
-            Err("attachment_unavailable")
-        );
         for holder in [author, copy] {
-            files
-                .install(holder, 1, author, attachment.clone(), true)
-                .unwrap();
+            files.install(holder, 1, author, attachment.clone(), true);
         }
-        files
-            .install(reader, 1, author, attachment.clone(), false)
-            .unwrap();
+        files.install(reader, 1, author, attachment.clone(), false);
         files.reconcile(&members, None);
         let mut limits = RelayLimits::default();
         limits.overrides.extend([(author, 0), (copy, 0)]);

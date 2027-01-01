@@ -31,8 +31,9 @@ export function rotatePictureDelta(point: PicturePoint, rotation: VideoRotation,
 
 // Playback, remote input and magnification share the rendered picture dimensions.
 export function videoPictureSize(video: HTMLVideoElement, width: number, height: number, rotation = videoRotation(video)): { width: number; height: number } {
-  if (video.style.objectFit === "fill") return { width, height };
-  return fitPictureSize({ width: video.videoWidth || 16, height: video.videoHeight || 9 }, { width, height }, video.style.objectFit, rotation);
+  const fit = video.dataset.pictureFit ?? video.style.objectFit;
+  if (fit === "fill") return { width, height };
+  return fitPictureSize({ width: video.videoWidth || 16, height: video.videoHeight || 9 }, { width, height }, fit, rotation);
 }
 
 function fitPictureSize(source: VideoSize, box: VideoSize, fit: string, rotation: VideoRotation): VideoSize {
@@ -51,21 +52,16 @@ export function applyVideoRotation(video: HTMLVideoElement, rotation: VideoRotat
   video.dataset.pictureRotation = String(rotation);
   const { width, height } = videoBoxSize(video);
   if (!width || !height) return;
-  // The held layer already takes its fitted size, but rotation still fits the player.
-  const original = heldSize ? { width, height } : videoPictureSize(video, width, height, 0);
-  const playerBox = heldSize && video.parentElement ? videoBoxSize(video.parentElement) : undefined;
-  const picture = heldSize && playerBox
-    ? fitPictureSize(heldSize, playerBox, video.style.objectFit, rotation)
-    : videoPictureSize(video, width, height, rotation);
   const sideways = rotation === 90 || rotation === 270;
-  // The live element clips object-fit: cover to its cell before the transform.
-  if (playerBox && video.style.objectFit === "cover") {
-    const vertical = Math.max(0, (height - playerBox.height) / 2);
-    const horizontal = Math.max(0, (width - playerBox.width) / 2);
-    video.style.clipPath = `inset(${vertical}px ${horizontal}px)`;
-  } else {
-    video.style.removeProperty("clip-path");
-  }
+  const fit = video.dataset.pictureFit ?? video.style.objectFit;
+  // Cover clips the unturned source before CSS rotates it. Keep every pixel until
+  // the transform fits the turned picture, then let the player clip the result.
+  video.style.objectFit = sideways && fit === "cover" ? "fill" : fit;
+  const original = heldSize || video.style.objectFit === "fill"
+    ? { width, height } : videoPictureSize(video, width, height, 0);
+  const picture = heldSize && video.parentElement
+    ? fitPictureSize(heldSize, videoBoxSize(video.parentElement), fit, rotation)
+    : videoPictureSize(video, width, height, rotation);
   const scaleX = (sideways ? picture.height : picture.width) / original.width;
   const scaleY = (sideways ? picture.width : picture.height) / original.height;
   video.style.setProperty("--picture-transform", `rotate(${rotation}deg) scale(${scaleX}, ${scaleY})`);

@@ -9,14 +9,18 @@
   --workspace-pane-motion: var(--motion-surface) var(--ease-standard);
 }
 @property --workspace-sidebar-edge { syntax: "<length>"; inherits: true; initial-value: 0px; }
+@property --site-bar-edge { syntax: "<length>"; inherits: true; initial-value: 0px; }
+@property --site-bar-companion-edge { syntax: "<length>"; inherits: true; initial-value: 0px; }
 .lr-workspace-shell {
-  transition: --workspace-sidebar-edge var(--workspace-pane-motion);
+  transition: --workspace-sidebar-edge var(--workspace-pane-motion), --site-bar-edge var(--workspace-pane-motion), --site-bar-companion-edge var(--workspace-pane-motion);
   display: grid;
   border: 1px solid var(--line);
   border-radius: var(--c3-surface-radius);
   box-shadow: var(--panel-shadow);
   overflow: clip;
 }
+/* A folding sidebar's content keeps the width of the form it stands in, and the moving edge passes over it. */
+.lr-workspace-shell[data-sidebar-rail="folded"] { --workspace-sidebar-form: var(--workspace-rail); }
 .lr-workspace-sidebar {
   min-width: 0;
   min-height: 0;

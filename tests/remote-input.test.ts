@@ -50,6 +50,207 @@ class Channel extends EventTarget {
   receive(value: object) { this.dispatchEvent(new MessageEvent("message", { data: JSON.stringify(value) })); }
 }
 
+function approvedRoute() {
+  vi.useFakeTimers();
+  const previous = Object.assign(new Channel(), { routeChanging: true });
+  const changed = vi.fn(), interrupted = vi.fn();
+  const session = new RemoteInputSession(previous as unknown as RTCDataChannel, changed, interrupted);
+  const ready = { state: "ready", mode: "password", platform: "windows" };
+  previous.receive(ready);
+  session.request("fixture");
+  const intent = previous.sent.at(-1)!.intent;
+  const active = { ...ready, state: "active", intent, grant: "a".repeat(64) };
+  previous.receive(active);
+  const next = Object.assign(new Channel(), { routeChanging: false });
+  const attach = () => session.attachRoute(next as unknown as RTCDataChannel);
+  return { session, previous, changed, interrupted, next, attach, ready, active, intent,
+    offer: { ...ready, capabilities: ["route-resume"] } };
+}
+
+it.each(["picture", "sync"])("resumes approved control once, after both the new picture and App agree (%s first)", first => {
+  const { session, previous, next, changed, interrupted, attach, offer, active, intent } = approvedRoute();
+  try {
+    session.input({ type: "key", code: "KeyS", down: true });
+    session.input({ type: "move", x: 0.2, y: 0.4 });
+    session.input({ type: "move", x: 0.3, y: 0.5 });
+    previous.close();
+    expect(session.waitingForRoute).toBe(true);
+    expect(changed).toHaveBeenLastCalledWith({ state: "suspended", reason: "route", mode: "password", platform: "windows", intent });
+    expect(attach()).toBe(true);
+    previous.receive(active);
+    expect(session.state?.grant).toBeUndefined();
+    expect(session.request()).toBe(false);
+    if (first === "picture") session.setRouteReady(true);
+    else next.receive(offer);
+    vi.advanceTimersByTime(10);
+    expect(next.sent).toEqual([{ type: "sync" }]);
+    if (first === "picture") next.receive(offer);
+    else session.setRouteReady(true);
+    session.setRouteReady(true);
+    expect(next.sent).toEqual([{ type: "sync" }, { type: "resume", intent }]);
+    const grant = "b".repeat(64);
+    next.receive({ ...active, grant });
+    expect(session.waitingForRoute).toBe(false);
+    expect(session.state?.grant).toBe(grant);
+    session.input({ type: "key", code: "KeyS", down: true, repeat: true });
+    session.input({ type: "key", code: "KeyS", down: false });
+    expect(next.sent).toHaveLength(2);
+    session.input({ type: "key", code: "KeyS", down: true });
+    expect(next.sent.at(-1)).toEqual({ type: "key", code: "KeyS", down: true, grant });
+    expect(interrupted).not.toHaveBeenCalled();
+    vi.advanceTimersByTime(30_000);
+    expect(session.state?.grant).toBe(grant);
+  } finally { session.dispose(); vi.useRealTimers(); }
+});
+
+it.each(["old App", "refused", "cancelled", "misaligned", "expired", "unavailable", "disposed"])("does not restore input after a route change ends (%s)", end => {
+  const { session, previous, next, attach, offer, ready, active } = approvedRoute();
+  try {
+    previous.close();
+    attach();
+    session.setRouteReady(true);
+    next.receive(end === "old App" ? ready : offer);
+    expect(next.sent.map(value => value.type)).toEqual(end === "old App" ? ["sync"] : ["sync", "resume"]);
+    if (end === "refused") next.receive(ready);
+    if (end === "cancelled") session.release();
+    if (end === "misaligned") session.setRouteReady(false);
+    if (end === "expired") vi.advanceTimersByTime(30_000);
+    if (end === "unavailable") next.receive({ ...ready, state: "unavailable" });
+    if (end === "disposed") session.dispose();
+    expect(session.waitingForRoute).toBe(false);
+    next.receive({ ...active, grant: "b".repeat(64) });
+    session.input({ type: "key", code: "KeyS", down: true });
+    expect(session.state?.grant).toBeUndefined();
+    expect(next.sent.some(m => m.type === "key" || m.type === "request")).toBe(false);
+  } finally { session.dispose(); vi.useRealTimers(); }
+});
+
+it("does not extend the first route deadline on another reroute, even before the overdue timer runs", () => {
+  const { session, previous, next, attach, offer } = approvedRoute();
+  try {
+    previous.close();
+    attach();
+    next.receive(offer);
+    vi.advanceTimersByTime(29_999);
+    next.routeChanging = true;
+    next.close();
+    expect(session.waitingForRoute).toBe(true);
+    const last = new Channel();
+    expect(session.attachRoute(last as unknown as RTCDataChannel)).toBe(true);
+    last.receive(offer);
+    vi.spyOn(performance, "now").mockReturnValue(30_000);
+    session.setRouteReady(true);
+    expect(session.waitingForRoute).toBe(false);
+    expect(last.sent.some(m => m.type === "resume")).toBe(false);
+  } finally { session.dispose(); vi.restoreAllMocks(); vi.useRealTimers(); }
+});
+
+it("keeps neither an unapproved request nor a disconnected controller for the next route", () => {
+  const { session, previous, ready, attach } = approvedRoute();
+  try {
+    session.release();
+    previous.receive(ready);
+    session.request();
+    expect(session.beginRouteChange()).toBe(false);
+    previous.close();
+    expect(attach()).toBe(false);
+    expect(session.state).toBeNull();
+  } finally { session.dispose(); vi.useRealTimers(); }
+});
+
+it("a normal channel close retires even approved control", () => {
+  const { session, previous, attach, interrupted } = approvedRoute();
+  try {
+    previous.routeChanging = false;
+    previous.close();
+    expect(attach()).toBe(false);
+    expect(interrupted).toHaveBeenCalledWith("control-ended");
+    expect(session.state).toBeNull();
+  } finally { session.dispose(); vi.useRealTimers(); }
+});
+
+it("cancels before the replacement opens and ignores all messages from the old transport", () => {
+  const { session, previous, attach, active } = approvedRoute();
+  try {
+    expect(session.beginRouteChange()).toBe(true);
+    session.release();
+    previous.receive(active);
+    previous.close();
+    expect(session.state).toBeNull();
+    expect(attach()).toBe(false);
+    expect(vi.getTimerCount()).toBe(0);
+  } finally { session.dispose(); vi.useRealTimers(); }
+});
+
+it("rejects an approval delivered after the deadline before the timer runs", () => {
+  const { session, previous, attach, active, next, offer, intent } = approvedRoute();
+  try {
+    previous.close();
+    attach();
+    session.setRouteReady(true);
+    next.receive(offer);
+    vi.spyOn(performance, "now").mockReturnValue(30_001);
+    next.receive({ ...active, grant: "e".repeat(64) });
+    expect(session.waitingForRoute).toBe(false);
+    expect(session.state?.grant).toBeUndefined();
+    expect(next.sent.at(-1)).toEqual({ type: "release", intent });
+  } finally { session.dispose(); vi.restoreAllMocks(); vi.useRealTimers(); }
+});
+
+it("waits for the replacement's first sync, but never accepts a grant before resume", () => {
+  const { session, previous, attach, active, next, intent } = approvedRoute();
+  try {
+    previous.close();
+    attach();
+    vi.advanceTimersByTime(1_000);
+    expect(next.sent).toEqual([{ type: "sync" }, { type: "sync" }]);
+    next.receive(active);
+    expect(session.waitingForRoute).toBe(false);
+    expect(session.state?.grant).toBeUndefined();
+    expect(next.sent.at(-1)).toEqual({ type: "release", intent });
+  } finally { session.dispose(); vi.useRealTimers(); }
+});
+
+it("accepts the same route offer from registration and sync while the new grant is in flight", () => {
+  const { session, previous, next, attach, offer, active, intent, interrupted } = approvedRoute();
+  try {
+    previous.close();
+    attach();
+    session.setRouteReady(true);
+    next.receive(offer);
+    next.receive(offer);
+    expect(session.waitingForRoute).toBe(true);
+    expect(session.state?.grant).toBeUndefined();
+    const grant = "b".repeat(64);
+    next.receive({ ...active, grant });
+    expect(session.state?.grant).toBe(grant);
+    expect(next.sent).toEqual([{ type: "sync" }, { type: "resume", intent }]);
+    expect(interrupted).not.toHaveBeenCalled();
+  } finally { session.dispose(); vi.useRealTimers(); }
+});
+
+it.each(["correlated", "reason", "unknown reason", "policy", "withdrawn", "released"])("does not mistake a changed ready for a repeated route offer (%s)", change => {
+  const { session, previous, next, attach, offer, active, intent } = approvedRoute();
+  try {
+    previous.close();
+    attach();
+    session.setRouteReady(true);
+    next.receive(offer);
+    if (change === "released") session.release();
+    next.receive({ ...offer, ...(
+      change === "correlated" ? { intent } :
+      change === "reason" ? { reason: "busy" } :
+      change === "unknown reason" ? { reason: "future" } :
+      change === "policy" ? { mode: "ask" } :
+      change === "withdrawn" ? { capabilities: [] } : {}) });
+    expect(session.waitingForRoute).toBe(false);
+    next.receive({ ...active, grant: "b".repeat(64) });
+    expect(session.state?.grant).toBeUndefined();
+    expect(next.sent.filter(m => m.type === "resume")).toHaveLength(1);
+    expect(next.sent.at(-1)).toEqual({ type: "release", intent });
+  } finally { session.dispose(); vi.useRealTimers(); }
+});
+
 it.each(["outbound", "reply"])("recovers the initial control state after a missing %s without a new viewer", missing => {
   vi.useFakeTimers();
   const channel = new Channel();
@@ -284,17 +485,16 @@ it("maps standard gamepads into one negotiated grant and resets on focus loss, u
     // Polling also notices a device removed without a Browser event.
     pads = []; tick(858);
     expect(channel.sent.at(-1)).toEqual({ type: "gamepad-stop", grant });
-    controller.setLeftStick(0.25, -0.5); tick(875);
+    controller.setTouch(true); controller.setStick(0, 0.25, -0.5); tick(875);
     expect(channel.sent.at(-1)).toMatchObject({ type: "gamepad", gamepad: { leftX: 8192, leftY: -16384, buttons: 0 } });
-    controller.setLeftStick(0, 0);
-    expect(channel.sent.at(-1)).toEqual({ type: "gamepad-reset", grant });
-    controller.setLeftStick(-0.75, 0.5);
-    pads = [pad]; tick(892);
-    controller.setLeftStick(0, 0);
-    expect(channel.sent.at(-1)).toEqual(report);
-    pads = []; tick(909);
+    controller.setTouch(false);
     expect(channel.sent.at(-1)).toEqual({ type: "gamepad-stop", grant });
-    controller.setLeftStick(0.5, 0); tick(926);
+    pads = [pad]; tick(892);
+    expect(channel.sent.at(-1)).toEqual(report);
+    controller.setTouch(true); controller.setStick(0, 0.5, 0);
+    const beforeUnplug = channel.sent.length;
+    pads = []; tick(909);
+    expect(channel.sent.slice(beforeUnplug)).toMatchObject([{ type: "gamepad", gamepad: { leftX: 16384, buttons: 0 } }]);
     page.hidden = true; page.dispatchEvent(new Event("visibilitychange"));
     expect(frames.size).toBe(0);
     channel.receive({ platform: "windows", mode: "ask", state: "suspended", intent, grant, capabilities: ["coPlay", "gamepad"] });
@@ -675,6 +875,67 @@ it("exchanges sync and ready packets with the Native input cipher", async () => 
   channel.receive(fixture.reply);
   expect(remoteInputStateSchema.parse(JSON.parse(await message))).toMatchObject(fixture.state);
 });
+
+it.each(["physical release", "touch release", "expired tap", "retired grant"] as const)(
+  "sends only the current gamepad state after backpressure (%s)", scenario => {
+    const channel = new Channel();
+    const session = new RemoteInputSession(channel as unknown as RTCDataChannel, () => {});
+    const ready = { platform: "windows", mode: "ask", state: "ready", capabilities: ["gamepad"] };
+    channel.receive(ready);
+    session.request();
+    const grant = "e".repeat(64);
+    channel.receive({ ...ready, state: "active", intent: channel.sent.at(-1)?.intent, grant });
+    const physical = { index: 0, connected: true, mapping: "standard", buttons: [{ pressed: true, value: 1 }], axes: [1, 0, 0, 0] };
+    let frame: FrameRequestCallback | undefined;
+    const owner = Object.assign(new EventTarget(), {
+      navigator: { getGamepads: () => scenario === "physical release" ? [physical] : [] },
+      requestAnimationFrame: (next: FrameRequestCallback) => { frame = next; return 1; },
+      cancelAnimationFrame: () => { frame = undefined; },
+    });
+    const page = Object.assign(new EventTarget(), { hidden: false, hasFocus: () => true, defaultView: owner });
+    const pad = new RemoteGamepad(event => session.input(event), () => {}, owner as unknown as Window, page as unknown as Document);
+    const tick = (time: number) => { const next = frame!; frame = undefined; next(time); };
+    try {
+      if (scenario !== "physical release") {
+        pad.setTouch(true);
+        if (scenario !== "expired tap") pad.setButton(0, true);
+      }
+      channel.bufferedAmount = 2048;
+      tick(0);
+      expect(channel.sent.at(-1)).toMatchObject({ type: "gamepad", gamepad: { buttons: scenario === "expired tap" ? 0 : 1 } });
+      channel.sent.length = 0;
+      channel.bufferedAmount = 2049;
+      physical.buttons[0].pressed = false;
+      physical.axes[0] = 0;
+      if (scenario === "expired tap") pad.setButton(0, true);
+      pad.setButton(0, false);
+      tick(17);
+      expect(channel.sent).toEqual([]);
+      if (scenario === "retired grant") {
+        session.release();
+        expect(channel.sent.at(-1)?.type).toBe("release");
+        channel.sent.length = 0;
+      }
+      channel.bufferedAmount = 0;
+      tick(34);
+      if (scenario === "retired grant") {
+        tick(300);
+        expect(channel.sent).toEqual([]);
+      } else if (scenario === "expired tap") {
+        tick(300);
+        expect(channel.sent.length).toBeGreaterThan(0);
+        for (const report of channel.sent) expect(report).toMatchObject({ type: "gamepad", grant, gamepad: { buttons: 0 } });
+      } else {
+        // A dropped neutral sample must not wait for the idle keepalive.
+        expect(channel.sent).toHaveLength(1);
+        expect(channel.sent[0]).toMatchObject({ type: "gamepad", grant, gamepad: { buttons: 0, leftX: 0 } });
+      }
+    } finally {
+      pad.dispose();
+      session.dispose();
+    }
+  },
+);
 
 it("drops redundant gamepad ticks under backpressure without closing the session", () => {
   const channel = new Channel();

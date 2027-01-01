@@ -238,7 +238,8 @@ congestion control stays with the RTC SDK. Original-byte website playback does
 not imply Native RTP, decoding or encoding support for that codec. P010-to-NV12
 conversion alone is not HDR tone mapping.
 
-An App can request a declared upstream representation for its participant's
+For a [legacy picture trial](../standards/media-quality.md#codec-decision),
+an App can request a declared upstream representation for its participant's
 own page. The first-release scope requires that page to be the source's only
 active or requested reader behind the App; forwarding advanced pictures to
 other participants remains later work. Native received representations share
@@ -318,8 +319,9 @@ up to 152.7 ms; field acceptance remains separate.
 With AV1 selected manually, Windows capture can nominate a hardware AV1
 encoder on the capture adapter. A positive bitrate allocation can start an encoder for a viewer. The pool shares
 its output with compatible readers and stops it when the last reader leaves.
-For that selection, Windows can use spare allocation to try a Main
-profile AV1 representation above a receiver's declared level or tier. The
+A manual AV1 lock starts in AV1. With the legacy `av1` preference,
+Windows can use spare allocation to try a Main profile AV1 representation
+above a receiver's declared level or tier. The
 browser must decode and present that candidate on its own track before the
 Driver retires the incumbent video. The selected representation and its
 receiver proof belong to one output. Its MID retains all negotiated formats.
@@ -614,6 +616,114 @@ software/hardware declarations determine eligibility and the
 [processing thresholds](https://webrtc.googlesource.com/src/+/3710345e71ad3a7c1f4ed4efef152fd4fc24869a/video/adaptation/video_stream_encoder_resource_manager.cc).
 Physical Android provider behavior under sustained load remains to be verified.
 
+### Windows 4K H264 Over Time
+
+On an RTX 4070 SUPER, neither worker VideoEncode time per second nor dedicated
+GPU memory showed sustained growth over eleven measured minutes. This isolates
+the Windows encoding path of [#614](https://github.com/TNTcraftHIM/Piik/issues/614).
+
+A test binary on `36cc8aacc` published four precomputed 3840 × 2160 BGRA
+textures through Native `Frames` with capture timing. Fixed text occupied the
+upper half. A checkerboard below advanced through four phases at 60 Hz, taking
+alternate phases at 30 fps. Each setting ran once in table order with a
+12 Mbps target, 30 s warm-up, 660 s of measurement and 30 s of observation
+after shutdown of the encoder. Auto selected one NVIDIA H.264 Encoder MFT
+worker generation per run. All observed IDRs signalled 3840 × 2160.
+
+Frame rate and bitrate use encoded access units received by the test process.
+Arrows compare the first and last measured minutes. Memory is the mean
+dedicated GPU allocation of the encoder process in each minute.
+
+| Setting | Output fps | Output Mbps | Worker VideoEncode | Worker MiB | Parent 3D |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Maintain resolution, 60 fps | 59.64 | 5.415 | 40.71% → 40.84% | 155.27 → 153.67 | 0.76% → 0.71% |
+| Maintain resolution, 30 fps | 30.00 | 3.094 | 27.63% → 27.18% | 151.67 → 152.47 | 6.65% → 6.70% |
+| Balanced, 60 fps | 59.55 | 5.170 | 40.68% → 40.77% | 159.07 → 159.27 | 0.98% → 0.87% |
+
+Windows GPU counters sampled the parent and worker separately at a nominal
+1 Hz. Queries occasionally took up to 5.45 s. Engine percentages divide
+cumulative running time by the actual counter interval. Each endpoint minute
+had 60 readings spanning 59.98–59.99 s. At 30 fps the worker used less
+VideoEncode time while the parent used more 3D time. These engines can
+overlap and cannot establish total GPU load or power. Each worker exited
+cleanly. All 29 parent samples starting one second after each join showed
+zero dedicated GPU memory.
+
+The Native fixture bypassed Windows Graphics Capture, preview, transport
+and the viewer. Growth in a full sharing session or on the reported RTX
+5080 remains an open question.
+
+**Browser control.** Chrome 160.0.8195.45 sent the same four phases from
+a canvas over loopback WebRTC. With H264, the 12 Mbps ceiling and maintain
+resolution at 60 fps, the 660 s interval averaged 59.38 fps and 5.228 Mbps.
+The primary GPU process spent 39.99% → 40.18% of each endpoint minute on
+VideoEncode. Its dedicated memory went from 488 to 489 MiB and held near
+489 MiB from minute three. One additional GPU process appeared in one
+sample outside the counter set. The browser also decoded and displayed
+the stream. Its counters cover more work than the isolated Native worker.
+
+The receiver reported 13 [freezes](https://www.w3.org/TR/webrtc-stats/#dom-rtcinboundrtpstreamstats-freezecount),
+50–51 s apart, with zero reported dropped frames. Each coincided with a
+keyframe or followed in the next one-second interval. The intervals fit
+the default 3,000-frame keyframe spacing in Chromium's Windows
+[D3D12](https://chromium.googlesource.com/chromium/src/+/160.0.8195.45/media/gpu/windows/d3d12_video_encode_delegate.cc#447)
+and [Media Foundation](https://chromium.googlesource.com/chromium/src/+/160.0.8195.45/media/gpu/windows/media_foundation_video_encode_accelerator_win.cc#801)
+paths. The browser did not identify the provider. The timing alone cannot
+locate the stall or establish its cause.
+
+**Keyframe delivery.** Follow-ups used the synthetic pattern
+above or its frame sizes and packet counts. Browser runs used
+Chrome 160.0.8195.45.
+
+**Browser.** On loopback at 60 fps with H264 and a 12 Mbps ceiling,
+Chrome reported three freezes per 127 measured seconds at both 1080p
+and 4K, with and without a sender
+[encoded-frame observer](https://www.w3.org/TR/webrtc-encoded-transform/#rtcencodedvideoframe).
+No packet loss, retransmissions, PLI, FIR or NACK were recorded.
+At 1080p, the three periodic keyframes were 533–557 kB. Each matched
+a presentation callback by RTP timestamp. The gap from the preceding
+frame's [last packet arrival](https://wicg.github.io/video-rvfc/#dom-videoframecallbackmetadata-receivetime)
+was 724–768 ms. At 4K, each was about 743 kB. Their timestamps fell
+between callbacks, so the 755–923 ms arrival gaps only bracket them.
+[Local packet waiting](https://www.w3.org/TR/webrtc-stats/#dom-rtcoutboundrtpstreamstats-totalpacketsenddelay)
+rose around these frames. The ceiling does not specify the pacing rate.
+
+In Piik's sharing UI at 1080p60, H264 had three freezes
+with Balanced at 8 Mbps and three with Clarity at 12 Mbps. At the same
+8 Mbps Balanced setting, VP8 had two, HEVC three and AV1 none over
+roughly 126 measured seconds. AV1 produced no further keyframe during
+measurement. This repetitive scene cannot establish a codec ranking.
+
+**Viewer buffering.** Two paired runs at 1080p60 with Balanced, H264
+and the 8 Mbps ceiling changed only the viewing page's
+[buffer target](https://www.w3.org/TR/webrtc/#dom-rtcrtpreceiver-jitterbuffertarget).
+The pairs reversed the order. Each run measured about 124 s after 30 s
+of warm-up. All four had three freezes. At 300 ms the total time frozen
+fell from 1,749 to 1,012 ms and from 1,781 to 997 ms. Estimated median
+capture-to-presentation delay rose from 64–65 to 314–327 ms. Audio also
+waited longer. A single 700 ms run hid the freezes at a median delay
+of 695 ms. Large packet arrival gaps persisted. Keep buffering optional
+for viewers who can trade responsiveness for smoother playback.
+
+**Controlled Native sender.** A fixture used one NVIDIA
+H.264 Encoder MFT, Native packetization and loopback UDP to Chrome,
+without desktop capture or room allocation. At 4K60 and 12 Mbps,
+ordinary pacing produced two freezes totaling 450 ms. The two periodic
+IDRs took 223 and 216 ms from worker output to final local UDP submission.
+The next pictures waited 199 and 208 ms for SDK admission. Same-device
+presentation changed pacing and estimate classification. Both IDRs
+took about 12 ms there, with no freeze. Both runs decoded all 6,600 frames.
+
+**In-memory SDK.** Six paired simulations used
+[str0m 0.26.0](https://github.com/TNTcraftHIM/str0m/tree/18a3671eec07886f1fc415b09da80d77419fa969)
+with two video streams and Opus on one connection. They modeled
+per-stream admission and immediate delivery. Replacing the 680 kB
+or 732 kB IDR with 9,600 bytes
+reduced the next primary frame's wait from 502–583 ms to under 0.1 ms.
+During each large burst, 16–18 sibling frames and 26–30 Opus packets
+arrived. The model omitted codec work, OS queues and playback. These
+controls do not justify bypassing pacing on remote paths.
+
 ## Pinned Baseline
 
 The initial review used Chrome 152.0.7977.82. Its [DEPS][chromium-deps] pins libwebrtc
@@ -811,6 +921,26 @@ not an untried initialization setting. The current Rust H264 MFT requests low
 latency but leaves HRD at the driver default; it does not rebuild encoders to
 force live HRD writes. A new proposal must account for the recorded rate-recovery
 failure as well as burst size.
+
+**Windows H264 cold starts.** An NVIDIA H264 MFT encoded a repeating synthetic
+1080p60 sequence in CBR mode without screen capture or networking. The fixture
+started two runs at 100 kbps and requested 2 Mbps after six seconds. Native
+starts its primary encoder at the selected ceiling (5 Mbps by default at
+1080p30). A derived encoder can start at a smaller grant.
+
+At 12–17 seconds after the increase, both runs produced 1.98–2.00 Mbps but
+averaged only 24.6 dB decoded luma PSNR. The constant 2 Mbps control produced
+1.54 Mbps and 47.9 dB over the corresponding interval. Both cold runs improved
+before the next periodic IDR. In separate trials, requesting an IDR at the
+increase produced one both times. Neither recovered sooner, and the first 100
+ms carried 63–64 kB versus 2.9 kB without the request.
+
+Starting at 2 Mbps, dropping to 100 kbps and restoring 2 Mbps gave mixed
+results with a fixed 150,000-byte HRD buffer. At 15 seconds after restoration,
+one run measured 31.7 dB versus 49.1 dB with driver defaults. The initial gap
+between frames affected rate compensation. These runs did not isolate its
+effect on quality. Keep the existing compensation, HRD defaults and recovery
+policy.
 
 The SDK [minimum transmit demand](https://github.com/algesten/str0m/blob/3b5b7ed1ff25d9432a87336a20bc2de336896db3/src/bwe/api.rs)
 receives the selected original cost separately from desired capacity; the SDK

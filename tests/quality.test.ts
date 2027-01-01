@@ -6,8 +6,8 @@ import {
   applyVideoCaptureProfile,
   captureDisplay,
   captureBrowserSource,
-  captureFramerateCeiling,
   supportsCaptureProfile,
+  supportsCaptureResolution,
   configureAudioSender,
   configureVideoSender,
   matchingQualityProfileId,
@@ -35,11 +35,11 @@ function createVideoStream() {
     enabled: true,
     addEventListener: vi.fn(),
   } as unknown as MediaStreamTrack;
-  const stream = {
+  const stream = Object.assign(new EventTarget(), {
     getTracks: () => [videoTrack, audioTrack],
     getVideoTracks: () => [videoTrack],
     getAudioTracks: () => [audioTrack],
-  } as unknown as MediaStream;
+  }) as unknown as MediaStream;
   return { stream, videoTrack, audioTrack };
 }
 
@@ -49,12 +49,18 @@ afterEach(() => {
 
 describe("realtime quality controls", () => {
   it("treats a display picker Cancel as cancellation and keeps other access denials", async () => {
-    const denied = new DOMException("Permission denied", "NotAllowedError");
-    const getDisplayMedia = vi.fn().mockRejectedValueOnce(new DOMException("Permission denied by user", "NotAllowedError"))
-      .mockRejectedValueOnce(denied);
+    const getDisplayMedia = vi.fn();
     vi.stubGlobal("navigator", { mediaDevices: { getDisplayMedia } });
-    await expect(captureDisplay(QUALITY_PROFILES["1080p30"])).rejects.toMatchObject({ name: "AbortError" });
-    await expect(captureDisplay(QUALITY_PROFILES["1080p30"])).rejects.toBe(denied);
+    // Chromium's words for Cancel, then the words Firefox has for every refusal.
+    for (const message of ["Permission denied by user", "The request is not allowed by the user agent or the platform in the current context."]) {
+      getDisplayMedia.mockRejectedValueOnce(new DOMException(message, "NotAllowedError"));
+      await expect(captureDisplay(QUALITY_PROFILES["1080p30"])).rejects.toMatchObject({ name: "AbortError" });
+    }
+    for (const message of ["Permission denied", "Permission denied by system"]) {
+      const denied = new DOMException(message, "NotAllowedError");
+      getDisplayMedia.mockRejectedValueOnce(denied);
+      await expect(captureDisplay(QUALITY_PROFILES["1080p30"])).rejects.toBe(denied);
+    }
   });
   it("records camera refusal and cancellation with technical error details and safe track correlation", async () => {
     const controller = new AbortController();
@@ -89,11 +95,11 @@ describe("realtime quality controls", () => {
     for (const size of [QUALITY_RESOLUTIONS["2160p"], { width: 2160, height: 3840 },
       { width: 5120, height: 1440 }, { width: 7680, height: 4320 }, { width: 8194, height: 100 },
       { width: 65536, height: 65536 }, { width: 2, height: 4 }]) {
-      expect(captureFramerateCeiling(size)).toBe(240);
+      expect(supportsCaptureResolution(size)).toBe(true);
     }
     for (const size of [{ width: 1921, height: 1080 }, { width: 0, height: 100 },
       { width: 4.5, height: 4 }, { width: Infinity, height: 4 }, { width: 0x1_0000_0000, height: 4 }]) {
-      expect(captureFramerateCeiling(size)).toBe(0);
+      expect(supportsCaptureResolution(size)).toBe(false);
     }
   });
 
@@ -342,6 +348,35 @@ describe("realtime quality controls", () => {
     expect(setParameters).toHaveBeenCalledOnce();
   });
 
+  it("does not resubmit the same video parameters when another sender negotiates", async () => {
+    let current = {
+      degradationPreference: "balanced",
+      encodings: [{ maxBitrate: 5_000_000, maxFramerate: 30, scaleResolutionDownBy: 1, scalabilityMode: "L1T2" }],
+    } as unknown as RTCRtpSendParameters;
+    const getParameters = vi.fn(() => structuredClone(current));
+    const setParameters = vi.fn(async (next: RTCRtpSendParameters) => { current = next; });
+    const track = { contentHint: "detail", getSettings: () => ({ width: 1920, height: 1080 }) };
+    const sender = { track, getParameters, setParameters } as unknown as RTCRtpSender;
+    const profile = QUALITY_PROFILES["1080p30"];
+    expect(await configureVideoSender(sender, profile)).toMatchObject({
+      requested: { scalabilityMode: null }, applied: { scalabilityMode: "L1T2" }, mismatches: [],
+    });
+    expect(track.contentHint).toBe("motion");
+    expect(setParameters).not.toHaveBeenCalled();
+    expect(getParameters).toHaveBeenCalledOnce();
+
+    // A subsequent negotiation may have changed the live state independently.
+    current.encodings[0].maxFramerate = 15;
+    await configureVideoSender(sender, profile);
+    expect(setParameters).toHaveBeenCalledOnce();
+    expect(current.encodings[0].maxFramerate).toBe(30);
+    await configureVideoSender(sender, profile, undefined, true);
+    expect(current.degradationPreference).toBe("maintain-resolution");
+    await configureVideoSender(sender, profile);
+    expect(current.degradationPreference).toBe("balanced");
+    expect(setParameters).toHaveBeenCalledTimes(3);
+  });
+
   it("updates both supplied simulcast ceilings without changing their scale or identity", async () => {
     let applied = {
       encodings: [
@@ -376,6 +411,11 @@ describe("realtime quality controls", () => {
       applied: { maxBitrate: 8_000_000, maxFramerate: 60 },
       mismatches: [],
     });
+    await configureVideoSender(sender, QUALITY_PROFILES["1080p60"]);
+    expect(sender.setParameters).toHaveBeenCalledOnce();
+    applied.encodings[0].maxBitrate = 1_000_000;
+    await configureVideoSender(sender, QUALITY_PROFILES["1080p60"]);
+    expect(sender.setParameters).toHaveBeenCalledTimes(2);
     expect(applied.encodings).toEqual([
       {
         rid: "q",

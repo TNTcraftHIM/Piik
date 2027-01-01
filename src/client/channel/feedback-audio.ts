@@ -2,16 +2,17 @@ import type { ReactionId } from "../../shared/room-interactions";
 import { playbackOutput } from "../media/playback-output";
 import { feedbackClipBytes, type FeedbackClip } from "./feedback-clip";
 
-export const FEEDBACK_CUES = ["message", "reaction", "throw", "voice"] as const;
+export const FEEDBACK_CUES = ["message", "reaction", "throw", "voice", "remote"] as const;
 export type FeedbackCue = typeof FEEDBACK_CUES[number];
 export type FeedbackSound =
   | "message" | "message-soft" | "message-mention"
   | "throw" | "throw-tomato" | "throw-poop"
   | "reaction" | `reaction-${Exclude<ReactionId, "tomato" | "poop">}`
-  | "voice" | "voice-join" | "voice-leave" | "voice-mute" | "voice-unmute";
+  | "voice" | "voice-join" | "voice-leave" | "voice-mute" | "voice-unmute"
+  | "remote" | "remote-request";
 export type FeedbackClips = Partial<Record<FeedbackCue, FeedbackClip>>;
 
-type ResolvedFeedbackSound = Exclude<FeedbackSound, "reaction" | "throw" | "voice">;
+type ResolvedFeedbackSound = Exclude<FeedbackSound, "reaction" | "throw" | "voice" | "remote">;
 type FoleySound = "throw-tomato" | "throw-poop";
 type PitchPoint = readonly [number, number];
 type FilterSpec = { type: "lowpass" | "bandpass" | "highpass"; freq?: number; from?: number; to?: number; q?: number };
@@ -26,6 +27,7 @@ export function feedbackCueGroup(sound: FeedbackSound): FeedbackCue {
   if (sound === "message" || sound.startsWith("message-")) return "message";
   if (sound === "throw" || sound.startsWith("throw-")) return "throw";
   if (sound === "voice" || sound.startsWith("voice-")) return "voice";
+  if (sound === "remote" || sound.startsWith("remote-")) return "remote";
   return "reaction";
 }
 
@@ -33,16 +35,15 @@ function resolveSound(sound: FeedbackSound): ResolvedFeedbackSound {
   if (sound === "reaction") return "reaction-party";
   if (sound === "throw") return "throw-tomato";
   if (sound === "voice") return "voice-join";
+  if (sound === "remote") return "remote-request";
   return sound;
 }
 
-function getNoiseBuffer(context: BaseAudioContext): AudioBuffer | null {
-  if (typeof context.createBuffer !== "function") return null;
+function getNoiseBuffer(context: BaseAudioContext): AudioBuffer {
   const cached = noiseBuffers.get(context);
   if (cached) return cached;
-  const sampleRate = context.sampleRate || 48000;
-  const length = Math.ceil(sampleRate * NOISE_BUFFER_SECONDS);
-  const buffer = context.createBuffer(1, length, sampleRate);
+  const length = Math.ceil(context.sampleRate * NOISE_BUFFER_SECONDS);
+  const buffer = context.createBuffer(1, length, context.sampleRate);
   const data = buffer.getChannelData(0);
   let state = 1337 >>> 0;
   for (let i = 0; i < length; i++) {
@@ -54,8 +55,7 @@ function getNoiseBuffer(context: BaseAudioContext): AudioBuffer | null {
 }
 
 /** Deterministic physical wet-foley PCM buffers, lazily cached per AudioContext. */
-function getFoleyBuffer(context: BaseAudioContext, key: FoleySound): AudioBuffer | null {
-  if (typeof context.createBuffer !== "function") return null;
+function getFoleyBuffer(context: BaseAudioContext, key: FoleySound): AudioBuffer {
   let cache = foleyBuffers.get(context);
   if (!cache) {
     cache = new Map();
@@ -64,7 +64,7 @@ function getFoleyBuffer(context: BaseAudioContext, key: FoleySound): AudioBuffer
   const existing = cache.get(key);
   if (existing) return existing;
 
-  const SR = context.sampleRate || 48000;
+  const SR = context.sampleRate;
   const makeRng = (seed: number) => {
     let s = seed >>> 0;
     return () => {
@@ -190,10 +190,8 @@ function getFoleyBuffer(context: BaseAudioContext, key: FoleySound): AudioBuffer
 /** Synthesized living-room cues, played only to this browser's output. */
 export function scheduleFeedbackCue(context: BaseAudioContext, sound: FeedbackSound, destination: AudioNode, ended: () => void = () => {}): () => void {
   const t0 = context.currentTime + 0.005;
-  const sampleRate = context.sampleRate || 48000;
-  const maxFilterFreq = sampleRate * 0.45;
-  const canFilter = typeof context.createBiquadFilter === "function";
-  const noiseBuffer = canFilter && typeof context.createBufferSource === "function" ? getNoiseBuffer(context) : null;
+  const maxFilterFreq = context.sampleRate * 0.45;
+  const noiseBuffer = getNoiseBuffer(context);
   const voices: ScheduledVoice[] = [];
   let remaining = 0;
   let stopped = false;
@@ -249,7 +247,7 @@ export function scheduleFeedbackCue(context: BaseAudioContext, sound: FeedbackSo
     if (hold > 0) gain.gain.setValueAtTime(peak, t0 + at + attack + hold);
     gain.gain.exponentialRampToValueAtTime(0.00008, t0 + at + dur);
     const nodes: AudioNode[] = [osc, gain];
-    if (filter && canFilter) {
+    if (filter) {
       const biquad = makeFilter(filter, at, dur);
       osc.connect(biquad);
       biquad.connect(gain);
@@ -267,7 +265,6 @@ export function scheduleFeedbackCue(context: BaseAudioContext, sound: FeedbackSo
     at?: number; dur?: number; peak?: number; attack?: number; hold?: number;
     type?: FilterSpec["type"]; from?: number; to?: number; freq?: number; q?: number; offset?: number;
   }) => {
-    if (!noiseBuffer) return;
     const source = context.createBufferSource();
     source.buffer = noiseBuffer;
     const biquad = makeFilter({ type, from, to, freq, q }, at, dur);
@@ -280,8 +277,7 @@ export function scheduleFeedbackCue(context: BaseAudioContext, sound: FeedbackSo
     biquad.connect(gain);
     gain.connect(destination);
     track(source, [source, biquad, gain], true);
-    const bufferDuration = noiseBuffer.duration || (noiseBuffer.length / (noiseBuffer.sampleRate || sampleRate));
-    const maxOffset = Math.max(0, bufferDuration - dur - 0.02);
+    const maxOffset = Math.max(0, noiseBuffer.duration - dur - 0.02);
     source.start(t0 + at, Math.min(offset % 0.25, maxOffset), dur + 0.02);
   };
 
@@ -325,12 +321,9 @@ export function scheduleFeedbackCue(context: BaseAudioContext, sound: FeedbackSo
     // 2. Throws (v6 cached physical wet-foley PCM buffers)
     case "throw-tomato":
     case "throw-poop": {
-      if (typeof context.createBufferSource !== "function") break;
-      const buffer = getFoleyBuffer(context, resolved);
-      if (!buffer) break;
       const source = context.createBufferSource();
       const gain = context.createGain();
-      source.buffer = buffer;
+      source.buffer = getFoleyBuffer(context, resolved);
       gain.gain.value = 0.78;
       source.connect(gain);
       gain.connect(destination);
@@ -454,9 +447,14 @@ export function scheduleFeedbackCue(context: BaseAudioContext, sound: FeedbackSo
       tone({ type: "triangle", at: 0, dur: 0.065, from: 739.99, to: 739.99, peak: 0.21, attack: 0.002, filter: { type: "lowpass", freq: 2400, q: 0.8 } });
       marimba(0.046, 554.37, 0.105, 0.23);
       break;
-  }
 
-  if (remaining === 0) queueMicrotask(() => { if (!stopped) ended(); });
+    // 5. Remote control request
+    case "remote-request":
+      marimba(0, 587.33, 0.11, 0.21);
+      bell(0.068, 880.0, 0.16, 0.20);
+      bell(0.145, 1174.66, 0.24, 0.17);
+      break;
+  }
 
   return () => {
     stopped = true;
@@ -468,6 +466,12 @@ export function scheduleFeedbackCue(context: BaseAudioContext, sound: FeedbackSo
     }
   };
 }
+
+// Chromium gives a silent output back after this long. Firefox holds it, and with it the computer awake, for as long as
+// the context runs.
+const OUTPUT_REST_MS = 30_000;
+/** A cue whose output takes longer than this to wake comes too late to say anything. */
+const CUE_WAKE_MS = 1000;
 
 /** One page owns activation and one short cue; suspended events are never queued. */
 export class FeedbackAudio {
@@ -486,6 +490,9 @@ export class FeedbackAudio {
   private clips: FeedbackClips = {};
   private decoded = new Map<FeedbackCue, { data: string; buffer?: AudioBuffer; ready: Promise<void> }>();
   private lastReactionAt = -Infinity;
+  private restTimer?: ReturnType<typeof setTimeout>;
+  /** This owner put the output to rest, so the next cue wakes it without a press. */
+  private resting = false;
 
   configure({ enabled, volume, muted = {}, clips = {} }: { enabled: boolean; volume: number; muted?: Partial<Record<FeedbackCue, boolean>>; clips?: FeedbackClips }): void {
     for (const cue of FEEDBACK_CUES) {
@@ -509,7 +516,7 @@ export class FeedbackAudio {
 
   private armActivation(): void {
     this.activation?.abort(); this.activation = null;
-    if (typeof document === "undefined" || typeof document.addEventListener !== "function" || !this.enabled || this.volume === 0 || this.context?.state === "running") return;
+    if (typeof document === "undefined" || typeof document.addEventListener !== "function" || !this.enabled || this.volume === 0 || this.resting || this.context?.state === "running") return;
     this.activation = new AbortController();
     const options = { capture: true, signal: this.activation.signal };
     document.addEventListener("pointerdown", this.activate, options);
@@ -520,7 +527,6 @@ export class FeedbackAudio {
 
   /** Lazily build the 2-tap living-room warmth bus once per AudioContext. */
   private attachWarmthBus(context: AudioContext, masterGain: GainNode): void {
-    if (typeof context.createBiquadFilter !== "function" || typeof context.createDelay !== "function") return;
     const sheen = context.createBiquadFilter();
     sheen.type = "lowpass";
     sheen.frequency.value = 7200;
@@ -566,7 +572,7 @@ export class FeedbackAudio {
         this.gain.connect(context.destination);
         this.attachWarmthBus(context, this.gain);
         context.onstatechange = () => {
-          if (this.context !== context) return;
+          if (this.context !== context || this.resting && context.state !== "closed") return;
           if (context.state !== "running") this.cancelCue();
           if (context.state === "closed") this.close();
           this.armActivation();
@@ -575,10 +581,21 @@ export class FeedbackAudio {
       await context.resume();
       if (this.output?.getWaiting()) await this.output.ready;
       if (this.context !== context || !this.enabled) return false;
+      this.resting = false; this.restWhenQuiet();
       this.prepareClips(context);
       this.activation?.abort(); this.activation = null;
       return context.state === "running";
     } catch { return false; }
+  }
+
+  private restWhenQuiet(): void {
+    clearTimeout(this.restTimer);
+    this.restTimer = setTimeout(() => {
+      if (this.active || this.previewRequest) { this.restWhenQuiet(); return; }
+      if (this.context?.state !== "running") return;
+      this.resting = true;
+      void this.context.suspend().catch(() => {});
+    }, OUTPUT_REST_MS);
   }
 
   private prepareClips(context: AudioContext): void {
@@ -597,13 +614,15 @@ export class FeedbackAudio {
   }
 
   play(sound: FeedbackSound): void {
-    this.playSound(sound);
+    if (!this.resting || this.muted[feedbackCueGroup(sound)]) { this.playSound(sound); return; }
+    const asked = performance.now();
+    void this.resume().then(ready => { if (ready && performance.now() - asked < CUE_WAKE_MS) this.playSound(sound); });
   }
 
   private playSound(sound: FeedbackSound, preview?: { cue: FeedbackCue }): void {
     const cue = feedbackCueGroup(sound);
-    const context = this.context, gain = this.gain;
-    if (this.output?.getWaiting() || !this.enabled || this.volume === 0 || context?.state !== "running" || !gain || this.active || this.muted[cue]) return;
+    const context = this.context, gain = this.gain, warmthIn = this.warmthIn;
+    if (this.output?.getWaiting() || !this.enabled || this.volume === 0 || context?.state !== "running" || !gain || !warmthIn || this.active || this.muted[cue]) return;
     if (playbackOutput.failedFor(context)) return;
     const custom = this.clips[cue];
     const buffer = this.decoded.get(cue)?.buffer;
@@ -622,8 +641,9 @@ export class FeedbackAudio {
         source.onended = () => { source.disconnect(); ended(); };
         stop = () => { try { source.stop(); } catch { /* Already stopped. */ } source.disconnect(); };
         source.start();
-      } else stop = scheduleFeedbackCue(context, sound, this.warmthIn ?? gain, ended);
+      } else stop = scheduleFeedbackCue(context, sound, warmthIn, ended);
       this.active = { cue, stop, preview };
+      this.restWhenQuiet();
     } catch { this.close(); }
   }
 
@@ -653,6 +673,7 @@ export class FeedbackAudio {
   close(): void {
     this.cancelCue();
     this.lastReactionAt = -Infinity;
+    clearTimeout(this.restTimer); this.resting = false;
     this.activation?.abort(); this.activation = null;
     for (const node of this.warmthNodes) node.disconnect();
     this.warmthNodes = [];

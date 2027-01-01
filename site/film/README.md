@@ -1,6 +1,6 @@
 # Public film
 
-`/film/` plays **快看！ / Look!**, Piik 3.0's main film, in the page's
+`/film/` plays **快看！ / Look!**, Piik's main film, in the page's
 language: Chinese or English. The player's language button switches the
 film's words, and the page follows it. The homepage loads this single player
 only when its film entry is opened; closing the entry unloads playback. There

@@ -7,7 +7,7 @@ import { ChannelVideo, PictureComic } from "../src/client/channel/components/Cha
 import { ChannelWatchVideo } from "../src/client/channel/components/ChannelWatchVideo";
 import type { WatchPlayer } from "../src/client/channel/watch-playback";
 import type { ComicKind } from "../src/client/components/living/Comic";
-import { ChannelStage, type ChannelStageProps } from "../src/client/channel/components/ChannelStage";
+import { ChannelStage, SourceAudience, type ChannelStageProps } from "../src/client/channel/components/ChannelStage";
 import { PlaybackSettings } from "../src/client/components/living/PlaybackSettings";
 import { setCopy } from "../src/client/ui/copy";
 import { en } from "../src/client/locales/en";
@@ -15,14 +15,15 @@ import { useHostPreviewPlayback } from "../src/client/components/living/use-host
 
 const previewHooks = vi.hoisted(() => ({ active: false, cleanup: [] as (() => void)[], setState: vi.fn() }));
 vi.mock("../src/client/components/living/HostRemoteControl", () => ({
-  HostRemoteControl: () => createElement("button", { id: "input-permission" }),
+  HostRemoteControl: () => createElement("button", { id: "input-permission" }), remoteControlId: (id: string) => id,
 }));
 
 vi.mock("react", async importOriginal => {
   const react = await importOriginal<typeof import("react")>();
   return { ...react,
     useRef: (value: unknown) => previewHooks.active ? { current: value } : react.useRef(value),
-    useState: (value: unknown) => previewHooks.active ? [value, previewHooks.setState] : react.useState(value),
+    useState: (value: unknown) => previewHooks.active ? [typeof value === "function" ? value() : value, previewHooks.setState] : react.useState(value),
+    useEffectEvent: (event: () => void) => previewHooks.active ? event : react.useEffectEvent(event),
     useEffect: (effect: () => void | (() => void), deps: readonly unknown[]) => {
       if (!previewHooks.active) return react.useEffect(effect, deps);
       const cleanup = effect();
@@ -82,48 +83,25 @@ describe("Playback audio controls", () => {
       kind: "screen", id: "screen", userId: "self", name: "Me", roomName: "Room",
       source: { kind: "screen", name: "Own screen" }, title: null, owned: true, audience: [], subscribed: true,
       localSource: true, paused: false, stream: {} as MediaStream, shareControls: () => createElement("button", { id: "share-settings" }),
-      remoteControl: { mode: "ask", platform: "windows", canSetStopShortcut: false, requests: [] },
+      remoteControl: {
+        mode: "ask",
+        platform: "windows",
+        canSetStopShortcut: false,
+        requests: [],
+        decisions: { decide: vi.fn(async () => {}), errorFor: () => undefined, isPending: () => false },
+      },
     };
     const render = (hidden: boolean) => renderToStaticMarkup(createElement(ChannelStage, {
-      companion: "none", theaterMode: [false, vi.fn()], sources: [{ ...source, hidden }], focusedId: null, canSubscribe: true,
+      companion: "none", theaterId: null, onTheater: vi.fn(), sources: [{ ...source, hidden }], focusedId: null, canSubscribe: true,
       onFocus: vi.fn(), onWatch: vi.fn(), onUnwatch: vi.fn(), onPause: vi.fn(), onStop: vi.fn(),
-      onPlaybackSettings: vi.fn(), onInputPolicy: vi.fn(), onInputDecide: vi.fn(), onInputSimultaneous: vi.fn(), onInputShortcut: vi.fn(),
+      onPlaybackSettings: vi.fn(), onInputPolicy: vi.fn(), onInputSimultaneous: vi.fn(), onInputShortcut: vi.fn(),
     }));
     expect(render(false)).toContain('id="share-settings"');
     const background = render(true);
     expect(background).not.toContain('id="share-settings"');
     expect(background).toContain('id="input-permission"');
-    expect(background).toContain('data-publication-id="screen"');
+    expect(background).toContain('data-source-id="screen"');
     expect(background).toContain("<video");
-  });
-
-  it("keeps source sound in publishing controls and allows immediate mute while capture is busy", () => {
-    setCopy({ lang: "zh" });
-    const stream = { id: "mixed", getAudioTracks: () => [{ kind: "audio", readyState: "live" }] } as unknown as MediaStream;
-    const sourceAudio = { hasAudio: false, available: false, level: 1, muted: false, busy: false, canMute: true, onChange: vi.fn() };
-    const source = { kind: "screen" as const, id: "screen", userId: "self", name: "Me", roomName: "Room", source: { kind: "screen" as const, name: "Own screen" },
-      title: null, owned: true, localSource: true, audience: [], subscribed: true, paused: false, stream };
-    const render = (sound = sourceAudio) => renderToStaticMarkup(createElement(ChannelStage, { companion: "none", theaterMode: [false, vi.fn()],
-      sources: [{ ...source, sourceAudio: sound }], focusedId: null, canSubscribe: true,
-      onFocus: vi.fn(), onWatch: vi.fn(), onUnwatch: vi.fn(), onPause: vi.fn(), onStop: vi.fn(),
-      onPlaybackSettings: vi.fn(), onInputPolicy: vi.fn(), onInputDecide: vi.fn(), onInputSimultaneous: vi.fn(), onInputShortcut: vi.fn(),
-    }));
-    const html = render();
-    expect(html).toContain('aria-label="Own screen的分享控制"');
-    expect(html.split("<footer>")[0]).not.toContain("所有观众");
-    expect(html).not.toContain('c3-mini-volume');
-    expect(html.match(/<button\b[^>]*aria-label="这个分享没有声音"[^>]*>/)?.[0]).toContain("disabled");
-
-    const live = { ...sourceAudio, hasAudio: true, available: true };
-    const silent = render({ ...live, muted: true, level: 0 });
-    const silentRange = silent.match(/<input\b[^>]*type="range"[^>]*>/)![0];
-    expect(silentRange).not.toContain("disabled");
-    expect(silentRange).toContain('aria-valuetext="0%"');
-    expect(silent).toContain('aria-label="恢复所有观众的分享声音"');
-    const busy = render({ ...live, busy: true });
-    expect(busy.match(/<button\b[^>]*aria-label="关闭所有观众的分享声音"[^>]*>/)?.[0]).not.toContain("disabled");
-    const pendingUnmute = render({ ...live, busy: true, muted: true });
-    expect(pendingUnmute.match(/<button\b[^>]*aria-label="恢复所有观众的分享声音"[^>]*>/)?.[0]).toContain("disabled");
   });
 });
 
@@ -145,7 +123,7 @@ describe("Local source playback", () => {
     });
     previewHooks.active = true;
     try {
-      useHostPreviewPlayback({ current: video as unknown as HTMLVideoElement }, owned ? {} as MediaStream : null, true, localSource);
+      useHostPreviewPlayback(video as unknown as HTMLVideoElement, owned ? Object.assign(new EventTarget(), { getVideoTracks: () => [] }) as unknown as MediaStream : null, true, localSource);
       video.muted = false;
       video.dispatchEvent(new Event("volumechange"));
       expect(video.muted).toBe(localSource);
@@ -208,17 +186,17 @@ describe("Local source playback", () => {
     expect(html).not.toContain(en["playback.noAudio"]);
     const source = { kind: "screen" as const, id: "screen", userId: "self", name: "Me", roomName: "Room", source: { kind: "screen" as const, name: null },
       title: null, owned: false, localSource: true, audience: [], subscribed: true, paused: false, stream };
-    const props: ChannelStageProps = { companion: "none", theaterMode: [false, vi.fn()], sources: [source], focusedId: null, canSubscribe: true,
+    const props: ChannelStageProps = { companion: "none", theaterId: null, onTheater: vi.fn(), sources: [source], focusedId: null, canSubscribe: true,
       onFocus: vi.fn(), onWatch: vi.fn(), onUnwatch: vi.fn(), onPause: vi.fn(), onStop: vi.fn(),
-      onPlaybackSettings: vi.fn(), onInputPolicy: vi.fn(), onInputDecide: vi.fn(), onInputSimultaneous: vi.fn(), onInputShortcut: vi.fn() };
+      onPlaybackSettings: vi.fn(), onInputPolicy: vi.fn(), onInputSimultaneous: vi.fn(), onInputShortcut: vi.fn() };
     const local = renderToStaticMarkup(createElement(ChannelStage, props));
-    expect(local).toContain('aria-label="Shared screen / Me / Room / Local preview"');
-    expect(local).toContain('aria-label="Stop watching Shared screen"');
+    expect(local).toContain('aria-label="Me’s screen / Me / Room / Local preview"');
+    expect(local).toContain('aria-label="Stop watching Me’s screen"');
     expect(local).not.toContain('aria-label="Stop sharing');
     const remote = renderToStaticMarkup(createElement(ChannelStage, { ...props, sources: [{ ...source, localSource: false }] }));
     expect(remote).not.toContain("Local preview");
     expect(remote).toContain('c3-mini-volume');
-    expect(remote).toContain('aria-label="Stop watching Shared screen"');
+    expect(remote).toContain('aria-label="Stop watching Me’s screen"');
   });
 });
 
@@ -232,14 +210,14 @@ describe("Screen delivery result", () => {
     setCopy({ lang: "en" });
     const source = { kind: "screen" as const, audience: [], id: "screen", userId: "friend", name: "Friend", roomName: "Room", source: { kind: "screen" as const, name: null }, title: null, owned: false, localSource: false,
       subscribed: true, paused: false, deliveryFailed: true };
-    const props: ChannelStageProps = { companion: "none", theaterMode: [false, vi.fn()], sources: [source], focusedId: null, canSubscribe: true,
+    const props: ChannelStageProps = { companion: "none", theaterId: null, onTheater: vi.fn(), sources: [source], focusedId: null, canSubscribe: true,
       onFocus: vi.fn(), onWatch: vi.fn(), onUnwatch: vi.fn(), onPause: vi.fn(), onStop: vi.fn(),
-      onPlaybackSettings: vi.fn(), onInputPolicy: vi.fn(), onInputDecide: vi.fn(), onInputSimultaneous: vi.fn(), onInputShortcut: vi.fn() };
+      onPlaybackSettings: vi.fn(), onInputPolicy: vi.fn(), onInputSimultaneous: vi.fn(), onInputShortcut: vi.fn() };
     const failed = renderToStaticMarkup(createElement(ChannelStage, props));
     expect(failed).toContain(en["screen.deliveryRetry"]);
     expect(failed).toContain('aria-label="No video?"');
     expect(failed).not.toContain(en["screen.connectingPicture"]);
-    expect(failed).toContain('aria-label="Stop watching Shared screen"');
+    expect(failed).toContain('aria-label="Stop watching Friend’s screen"');
 
     for (const [playbackError, copy] of [[3, en["screen.decodeFailed"]], [4, en["screen.unplayable"]]] as const) {
       const result = renderToStaticMarkup(createElement(ChannelStage, { ...props, onRetryPicture: vi.fn(),
@@ -252,10 +230,23 @@ describe("Screen delivery result", () => {
     }
 
     const stream = { id: "retained", getAudioTracks: () => [] } as unknown as MediaStream;
+    const people = [{ userId: "a", name: "Ada", state: "failed" as const, unsupportedCodec: "HEVC" }];
+    const audience = renderToStaticMarkup(createElement(SourceAudience, { people }));
+    expect(audience).toContain("Ada can’t play HEVC.");
+    expect(audience).toContain(">HEVC</span>");
+    for (const input of [undefined, stream]) {
+      const result = renderToStaticMarkup(createElement(ChannelStage, { ...props, onRetryPicture: vi.fn(),
+        sources: [{ ...source, stream: input, unsupportedCodec: "HEVC", stage: { step: "connecting" } }] }));
+      expect(result).toContain("Your device can’t play HEVC.");
+      expect(result).not.toContain(en["screen.deliveryRetry"]);
+      expect(result).not.toContain(en["screen.waitingPicture"]);
+      expect(result).not.toContain('aria-label="Reconnect video"');
+      expect(result.includes("<video")).toBe(!!input);
+    }
     const retained = renderToStaticMarkup(createElement(ChannelStage, { ...props, sources: [{ ...source, stream }] }));
     expect(retained).toContain("<video");
     expect(retained).not.toContain(en["screen.deliveryRetry"]);
-    expect(retained).toContain('aria-label="Stop watching Shared screen"');
+    expect(retained).toContain('aria-label="Stop watching Friend’s screen"');
     const paused = renderToStaticMarkup(createElement(ChannelStage, { ...props, sources: [{ ...source, paused: true }] }));
     expect(paused).not.toContain(en["screen.deliveryRetry"]);
     expect(paused).not.toMatch(helpEntry);
@@ -281,9 +272,9 @@ describe("Picture surface between flows", () => {
   const source = { kind: "screen" as const, audience: [], id: "screen", userId: "friend", name: "Friend", roomName: "Room",
     source: { kind: "screen" as const, name: null }, title: null, owned: false, localSource: false, subscribed: true, paused: false, stage: { step: "routing" as const } };
   const renderStage = (sources: ChannelStageProps["sources"]) => renderToStaticMarkup(createElement(ChannelStage, {
-    companion: "none", theaterMode: [false, vi.fn()], sources, focusedId: null, canSubscribe: true,
+    companion: "none", theaterId: null, onTheater: vi.fn(), sources, focusedId: null, canSubscribe: true,
     onFocus: vi.fn(), onWatch: vi.fn(), onUnwatch: vi.fn(), onRetryPicture: vi.fn(), onPause: vi.fn(), onStop: vi.fn(),
-    onPlaybackSettings: vi.fn(), onInputPolicy: vi.fn(), onInputDecide: vi.fn(), onInputSimultaneous: vi.fn(), onInputShortcut: vi.fn(),
+    onPlaybackSettings: vi.fn(), onInputPolicy: vi.fn(), onInputSimultaneous: vi.fn(), onInputShortcut: vi.fn(),
   }));
 
   const render = (patch: Partial<ChannelStageProps["sources"][number]>) => renderStage([{ ...source, ...patch } as ChannelStageProps["sources"][number]]);
@@ -303,7 +294,7 @@ describe("Picture surface between flows", () => {
 
   it("promotes both Watch offers until a remote subscription is active in this room", () => {
     const screen = { ...source, id: "offer", subscribed: false };
-    const watch = { ...screen, kind: "watch" as const, id: "movie", title: "Movie", website: false, browserSource: true,
+    const watch = { ...screen, kind: "watch" as const, id: "movie", title: "Movie", website: false, addressed: true, browserSource: true,
       originalPageAvailable: false, onFocusWindow: vi.fn(), onJoin: vi.fn(), onLeave: vi.fn(), onStop: vi.fn(), onResume: vi.fn(), onPlayback: vi.fn() };
     const offers = (...others: ChannelStageProps["sources"]) => renderStage([screen, watch, ...others]).split('class="c3-monitor-offers"')[1];
     expect(offers({ ...source, owned: true }, { ...source, id: "other", hidden: true },
@@ -313,6 +304,20 @@ describe("Picture surface between flows", () => {
       expect(html.match(/aria-label="Watch"/g)).toHaveLength(2);
       expect(html).not.toContain("is-primary");
     }
+  });
+
+  it("offers what to watch inside a share that ended, unless it is still awaited or another picture is there", () => {
+    const offer = { ...source, id: "offer", subscribed: false };
+    const ended = { ...source, kind: "waiting" as const, id: "ended", title: "Ended", onClose: vi.fn() };
+    const inside = (...sources: ChannelStageProps["sources"]) => {
+      const html = renderStage(sources);
+      expect(html.match(/class="c3-monitor-offers"/g)).toHaveLength(1);
+      return html.indexOf('class="c3-monitor-offers"') < html.indexOf("</article>");
+    };
+    expect(inside(offer, ended)).toBe(true);
+    expect(inside(offer, { ...ended, recovering: true })).toBe(false);
+    expect(inside(offer, { ...ended, preparing: "preparing" })).toBe(false);
+    expect(inside(offer, ended, source)).toBe(false);
   });
 
   it("keeps the surface and its candidate while no flow is selected", () => {
@@ -326,7 +331,7 @@ describe("Picture surface between flows", () => {
       const html = render(step);
       expect(html).toMatch(/<video[^>]*data-flow-id="candidate"/);
       expect(html).not.toContain('class="c3-monitor-wait"');
-      expect(html).toContain('aria-label="Stop watching Shared screen"');
+      expect(html).toContain('aria-label="Stop watching Friend’s screen"');
     }
     // Mounted without a selection, the candidate prepares unseen behind the surface's own status.
     const unselected = render(steps[1]);
@@ -363,9 +368,9 @@ describe("Picture surface between flows", () => {
     setCopy({ lang: "en" });
     const other = { ...source, id: "other", stage: { step: "connecting" as const, peer: { name: "Friend", sharer: true } } };
     const html = renderToStaticMarkup(createElement(ChannelStage, {
-      companion: "none", theaterMode: [false, vi.fn()], sources: [source, other] as ChannelStageProps["sources"], focusedId: "other", canSubscribe: true,
+      companion: "none", theaterId: null, onTheater: vi.fn(), sources: [source, other] as ChannelStageProps["sources"], focusedId: "other", canSubscribe: true,
       onFocus: vi.fn(), onWatch: vi.fn(), onUnwatch: vi.fn(), onRetryPicture: vi.fn(), onPause: vi.fn(), onStop: vi.fn(),
-      onPlaybackSettings: vi.fn(), onInputPolicy: vi.fn(), onInputDecide: vi.fn(), onInputSimultaneous: vi.fn(), onInputShortcut: vi.fn(),
+      onPlaybackSettings: vi.fn(), onInputPolicy: vi.fn(), onInputSimultaneous: vi.fn(), onInputShortcut: vi.fn(),
     }));
     expect(html).toContain(en["screen.connectingPicture"]);
     expect(html).toContain(comicOf("connecting-p2p"));

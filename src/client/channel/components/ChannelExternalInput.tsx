@@ -1,4 +1,4 @@
-import { useId, useState, type ReactNode } from "react";
+import { useId, type ReactNode } from "react";
 import { DisclosureSummary } from "../../components/living/primitives";
 import { useCopy } from "../../ui/copy";
 import { useClipboardResult } from "../../ui/use-clipboard-result";
@@ -10,24 +10,19 @@ import { ChannelSettingsError } from "./ChannelSettingsDialog";
 import "./channel-share-control.css";
 
 /** A value another program asks for, in the field shape the launcher and remote control use, copied in one press.
- *  Until it exists the field waits empty in its place. A secret stays masked, as OBS masks it, until it is shown. */
-export function ConnectionField({ label, value, glyph, placeholder, secret = false }: {
-  label: string; value?: string; glyph?: GlyphName; placeholder?: string; secret?: boolean;
+ *  Until it exists the field waits empty in its place. */
+export function ConnectionField({ label, value, glyph, placeholder }: {
+  label: string; value?: string; glyph?: GlyphName; placeholder?: string;
 }) {
-  const id = useId(), { t } = useCopy(), copy = useClipboardResult(value), [shown, setShown] = useState(false);
-  const masked = secret && !shown;
+  const id = useId(), { t } = useCopy(), copy = useClipboardResult(value);
   return <div className="c3-external-input-field">
     <label htmlFor={id}>{label}</label>
     <span className="lr-input c3-connection-value">
       {glyph && <Glyph name={glyph} size={18} />}
-      <input id={id} readOnly disabled={value === undefined} dir="ltr" type={masked ? "password" : "text"} value={value ?? ""}
+      <input id={id} readOnly disabled={value === undefined} dir="ltr" value={value ?? ""}
         placeholder={placeholder} onFocus={event => event.currentTarget.select()} />
-      {value !== undefined && <>
-        {secret && <ChannelAction icon={masked ? "eye" : "eyeOff"} quiet iconOnly textTooltip pressed={!masked}
-          label={t("screen.showField", { label })} onClick={() => setShown(!shown)} />}
-        <ChannelAction icon={copy.status === "copied" ? "check" : "copy"} quiet iconOnly textTooltip
-          label={copy.status === "copied" ? t("common.copied") : t("screen.copyField", { label })} onClick={copy.copy} />
-      </>}
+      {value !== undefined && <ChannelAction icon={copy.status === "copied" ? "check" : "copy"} quiet iconOnly textTooltip
+        label={copy.status === "copied" ? t("common.copied") : t("screen.copyField", { label })} onClick={copy.copy} />}
     </span>
     <p role="status" aria-atomic="true" className={copy.status === "failed" ? undefined : "visually-hidden"}>
       {copy.status === "failed" ? t("screen.copyManually") : copy.status === "copied" ? t("common.copied") : null}
@@ -64,12 +59,13 @@ export function ObsSteps({ input, status }: { input?: NativeExternalInput; statu
   </ol>;
 }
 
-/** The two values OBS asks for, under OBS's own names. */
+/** The two values OBS asks for, under OBS's own names. Both are shown: only this computer reaches the address, and the
+ *  token ends with the share. */
 function ObsFields({ input }: { input?: NativeExternalInput }) {
   const pending = useCopy().t("screen.obsStepFieldsPending");
   return <>
     <ConnectionField label="Server" glyph="server" value={input?.endpoint} placeholder={pending} />
-    <ConnectionField label="Bearer Token" glyph="key" secret value={input?.token} placeholder={pending} />
+    <ConnectionField label="Bearer Token" glyph="key" value={input?.token} placeholder={pending} />
   </>;
 }
 

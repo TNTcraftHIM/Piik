@@ -2,7 +2,7 @@
 #[cfg(test)]
 mod tests;
 
-use super::{AdmissionWrite, Authority, Channel, DomainMetadata, DomainStorage, StorageDataError, StoreResult, User};
+use super::{DirectoryWrite, Authority, Channel, DomainMetadata, DomainStorage, StorageDataError, StoreResult, User};
 use crate::{identity::ProfileSelection, Directory};
 use rusqlite::{Connection, OptionalExtension};
 use uuid::Uuid;
@@ -53,8 +53,9 @@ impl DomainStorage {
             }
         }
         let mut exists = db.prepare_cached("SELECT 1 FROM domain_user WHERE id=?1")?;
+        let mut checked = std::collections::HashSet::new();
         for id in header.restorable_rooms.values().chain(header.pending_room_deletions.values()) {
-            if !identity.knows(id) && !exists.exists([id.to_string()])? {
+            if !identity.knows(id) && checked.insert(*id) && !exists.exists([id.to_string()])? {
                 return Err(StorageDataError("invalid_state".into()).into());
             }
         }
@@ -92,8 +93,8 @@ impl DomainStorage {
 }
 
 impl Directory for DomainStorage {
-    fn save(&self, channel: &Channel, change: AdmissionWrite<'_>) -> Result<(), &'static str> {
-        self.save_admission(channel, change).map_err(|error| {
+    fn save(&self, channel: &Channel, change: DirectoryWrite<'_>) -> Result<(), &'static str> {
+        self.save_entry(channel, change).map_err(|error| {
             crate::storage::report_storage_error("save-checkpoint", "domain-store", error.as_ref());
             "storage_failed"
         })

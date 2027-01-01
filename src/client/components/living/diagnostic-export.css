@@ -29,6 +29,7 @@
 }
 .lr-report-fallback { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; }
 .lr-diagnostic-result { margin: 0; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
+.lr-diagnostic-result[data-result="saved"] { display: flex; align-items: center; gap: 4px; color: var(--live-ink); }
 /* Self-check findings expand neatly under the check row, label and value across. */
 .lr-report-check-results {
   display: grid;

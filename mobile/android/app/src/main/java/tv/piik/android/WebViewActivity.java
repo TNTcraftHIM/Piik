@@ -25,10 +25,12 @@ import android.widget.Toast;
 public final class WebViewActivity extends Activity {
   private static final int NOTIFICATIONS = 13;
   private static final int SAVE_DOCUMENT = 18;
+  private static final int FILE_PICKER = 40;
   static WebViewActivity current;
 
   // The picker result outlives the WebView document that requested it.
   private boolean savePending;
+  private boolean filePickerPending;
   private WebViewDownloads saveOwner;
   private Runnable unregisterBack = () -> {};
   private FrameLayout root;
@@ -86,6 +88,7 @@ public final class WebViewActivity extends Activity {
     if (state != null) {
       notificationRequest = state.getBoolean("notificationRequest");
       savePending = state.getBoolean("savePending");
+      filePickerPending = state.getBoolean("filePickerPending");
       history = (RetainedHistory) getLastNonConfigurationInstance();
     } else if (Build.VERSION.SDK_INT >= 33
         && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -97,6 +100,7 @@ public final class WebViewActivity extends Activity {
   @Override
   protected void onStart() {
     super.onStart();
+    if (isFinishing()) return;
     current = this;
     visible = true;
     if (!notificationRequest) startRuntime();
@@ -153,6 +157,7 @@ public final class WebViewActivity extends Activity {
   protected void onSaveInstanceState(Bundle state) {
     state.putBoolean("notificationRequest", notificationRequest);
     state.putBoolean("savePending", savePending);
+    state.putBoolean("filePickerPending", filePickerPending);
 
     super.onSaveInstanceState(state);
   }
@@ -163,7 +168,21 @@ public final class WebViewActivity extends Activity {
   }
 
   private void startRuntime() {
-    startForegroundService(new Intent(this, AppRuntimeService.class));
+    if (!isFinishing()) startForegroundService(new Intent(this, AppRuntimeService.class));
+  }
+
+  boolean isVisibleFor(NativeRuntime runtime) {
+    AppRuntimeService service = AppRuntimeService.instance;
+    return current == this && visible && !isFinishing() && loadedRuntime == runtime &&
+        service != null && service.runtime == runtime && service.failure == null;
+  }
+
+  void stopFromNotification(NativeRuntime runtime) {
+    if (loadedRuntime != null && loadedRuntime != runtime) return;
+    // A remote page can keep its own voice call alive after the local server stops.
+    visible = false;
+    closeBrowser();
+    finishAndRemoveTask();
   }
 
   void runtimeAvailable(AppRuntimeService service) {
@@ -197,7 +216,7 @@ public final class WebViewActivity extends Activity {
 
   private void webViewFailed() {
     closeBrowser();
-    showStatus(R.string.webview_unavailable, R.string.restart_piik, this::startRuntime);
+    showStatus(R.string.webview_unavailable, R.string.webview_retry, this::startRuntime);
   }
 
   private void showStatus(int message, int action, Runnable callback) {
@@ -206,12 +225,13 @@ public final class WebViewActivity extends Activity {
     status.setOrientation(LinearLayout.VERTICAL);
     int padding = Math.round(24 * getResources().getDisplayMetrics().density);
     status.setPadding(padding, padding * 2, padding, padding);
+    var strings = NativeStrings.of(this);
     TextView text = new TextView(this);
-    text.setText(message);
+    text.setText(strings.getText(message));
     status.addView(text);
     if (callback != null) {
       Button button = new Button(this);
-      button.setText(action);
+      button.setText(strings.getText(action));
       button.setOnClickListener(view -> callback.run());
       status.addView(button);
     }
@@ -230,6 +250,14 @@ public final class WebViewActivity extends Activity {
     }
   }
 
+  // The Android result can outlive the requesting WebView, including Activity recreation.
+  boolean chooseFile(Intent intent) {
+    if (filePickerPending || isFinishing()) return false;
+    startActivityForResult(intent, FILE_PICKER);
+    filePickerPending = true;
+    return true;
+  }
+
   boolean chooseSaveDocument(WebViewDownloads owner, Intent intent) {
     if (savePending) return false;
     startActivityForResult(intent, SAVE_DOCUMENT);
@@ -245,7 +273,7 @@ public final class WebViewActivity extends Activity {
   @Override
   protected void onActivityResult(int request, int result, Intent data) {
     super.onActivityResult(request, result, data);
-    if (request == SAVE_DOCUMENT) {
+    if (request == SAVE_DOCUMENT && savePending) {
       WebViewDownloads owner = saveOwner;
       saveOwner = null;
       savePending = false;
@@ -254,11 +282,14 @@ public final class WebViewActivity extends Activity {
         owner.onSaveResult(result, target);
       } else if (target != null && "content".equals(target.getScheme())) {
         WebViewDownloads.discard(getApplicationContext(), target);
-        Toast.makeText(this, R.string.webview_download_cancelled, Toast.LENGTH_SHORT).show();
+        Toast.makeText(this, NativeStrings.of(this).getText(R.string.webview_download_cancelled), Toast.LENGTH_SHORT).show();
       }
       return;
     }
-    if (browser != null) browser.onActivityResult(request, result, data);
+    if (request == FILE_PICKER && filePickerPending) {
+      filePickerPending = false;
+      if (browser != null) browser.onFileResult(result, data);
+    }
   }
 
   private void goBack() {

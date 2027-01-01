@@ -8,14 +8,21 @@ export async function readMirror(path) {
   return response.json();
 }
 
+function sourceMarkers(body) {
+  return typeof body === "string"
+    ? body.split(/\r?\n/).filter(line => /^<!-- piik-source: [a-f0-9]{40} -->$/.test(line)) : [];
+}
+
 export function validateMirrorSource(source) {
   if (source.draft !== false || source.prerelease !== false || typeof source.tag_name !== "string"
     || !/^[a-f0-9]{40}$/.test(source.target_commitish)) throw new Error("A published GitHub release with a full source SHA is required");
+  if (sourceMarkers(source.body).length) throw new Error("GitHub release already contains a mirror source marker");
 }
 
 export function validateMirrorRelease(source, release) {
+  const markers = sourceMarkers(release?.body);
   if (!release || release.tag_name !== source.tag_name || ![true, false].includes(release.prerelease)
-    || !release.body?.split(/\r?\n/).includes(`<!-- piik-source: ${source.target_commitish} -->`)) {
+    || markers.length !== 1 || markers[0] !== `<!-- piik-source: ${source.target_commitish} -->`) {
     throw new Error("Existing mirror release belongs to a different or unknown source revision");
   }
 }

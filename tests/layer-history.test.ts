@@ -35,7 +35,7 @@ function popover(ownerDocument: Document, current?: () => (() => void) | null, h
   let shown = false;
   const element = Object.assign(new EventTarget(), {
     ownerDocument, localName: "div", isConnected: true, matches: () => shown,
-    hidePopover: vi.fn(() => toggle(false)),
+    querySelector: () => null, hidePopover: vi.fn(() => toggle(false)),
   });
   function toggle(open: boolean) {
     element.dispatchEvent(Object.assign(new Event("beforetoggle"), { newState: open ? "open" : "closed" }));
@@ -144,7 +144,7 @@ test("closing a dialog through history honors cancellation without requestClose"
   });
   const veto = (event: Event) => event.preventDefault();
   dialog.addEventListener("cancel", veto);
-  useLayerHistory({ current: dialog as unknown as HTMLElement }, true);
+  useLayerHistory({ current: dialog as unknown as HTMLElement }, true, () => {});
   const layer = openLayers(doc, true).next().value!;
   closeLayer(layer);
   expect(dialog.close).not.toHaveBeenCalled();

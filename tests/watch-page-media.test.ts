@@ -1,4 +1,3 @@
-import "./fixtures/wasm-runtime";
 import { afterEach, expect, test, vi } from "vitest";
 import { AppPage } from "../src/client/channel/app-link";
 import { nativePageEventSchema } from "../src/client/native/wire";
@@ -114,8 +113,6 @@ test('leaving while preparing main playback keeps the original page playing', as
 });
 
 test('failed source checks retry on request while automatic discovery keeps their cache', async () => {
-  const { default: initializeCore } = await import('../crates/browser/pkg/piik_browser');
-  await initializeCore({ module_or_path: readFileSync('crates/browser/pkg/piik_browser_bg.wasm') });
   const bytes = Uint8Array.from(readFileSync(new URL('./fixtures/indexed-av1.mp4', import.meta.url)));
   const working = { id: crypto.randomUUID(), order: 2, name: 'Working track', hostname: 'source.test', totalSize: bytes.length, mimeType: 'video/mp4' };
   const failed = { ...working, id: crypto.randomUUID(), name: 'Failed track' };
@@ -151,8 +148,6 @@ test('failed source checks retry on request while automatic discovery keeps thei
 });
 
 test('page_media_changed keeps unchanged in-flight indexed inspections running without restarting them', async () => {
-  const { default: initializeCore } = await import('../crates/browser/pkg/piik_browser');
-  await initializeCore({ module_or_path: readFileSync('crates/browser/pkg/piik_browser_bg.wasm') });
   const bytes = Uint8Array.from(readFileSync(new URL('./fixtures/indexed-av1.mp4', import.meta.url)));
   const first = { id: crypto.randomUUID(), order: 1, name: 'Track A', hostname: 'source.test', totalSize: bytes.length, mimeType: 'video/mp4' };
   const second = { id: crypto.randomUUID(), order: 2, name: 'Track B', hostname: 'source.test', totalSize: bytes.length, mimeType: 'video/mp4' };
@@ -188,8 +183,6 @@ test('page_media_changed keeps unchanged in-flight indexed inspections running w
 });
 
 test('deferIndexed skips speculative indexed reads when a direct/HLS/DASH offer exists, then inspects on demand', async () => {
-  const { default: initializeCore } = await import('../crates/browser/pkg/piik_browser');
-  await initializeCore({ module_or_path: readFileSync('crates/browser/pkg/piik_browser_bg.wasm') });
   const bytes = Uint8Array.from(readFileSync(new URL('./fixtures/indexed-av1.mp4', import.meta.url)));
   const hlsId = crypto.randomUUID();
   const indexed = { id: crypto.randomUUID(), order: 2, name: 'Binary segment', hostname: 'source.test', totalSize: bytes.length, mimeType: 'application/octet-stream' };

@@ -160,6 +160,35 @@ impl ParameterSets {
     }
 }
 
+/// MediaCodec may repeat or split its output format across configuration buffers.
+/// Keep the active IDs with the codec, including across empty output and sync requests.
+#[cfg(all(feature = "capture", any(test, target_os = "android")))]
+#[derive(Default)]
+pub(crate) struct AndroidAvc(ParameterSets);
+
+#[cfg(all(feature = "capture", any(test, target_os = "android")))]
+impl AndroidAvc {
+    pub(crate) fn configure(&mut self, data: &[u8]) -> Result<()> {
+        ensure!(data.len() <= super::MAX_AU, "Android codec configuration exceeds source limit");
+        ensure!(
+            matches!(
+                self.0.picture(&mut data.to_vec(), &mut super::H264Sps::default())?,
+                Picture::Configuration
+            ),
+            "unexpected picture in Android H264 configuration"
+        );
+        Ok(())
+    }
+
+    pub(crate) fn prepare(&mut self, bytes: &mut Vec<u8>) -> Result<bool> {
+        match self.0.picture(bytes, &mut super::H264Sps::default())? {
+            Picture::Independent(_) => Ok(true),
+            Picture::Dependent => Ok(false),
+            _ => anyhow::bail!("Android H264 picture missing slice or referenced parameter sets"),
+        }
+    }
+}
+
 /// Piik's Annex B producers place the active parameter sets before the IDR.
 pub(super) fn keyframe_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
     let mut sequence = None;

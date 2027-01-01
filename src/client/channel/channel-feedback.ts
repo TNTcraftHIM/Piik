@@ -2,6 +2,7 @@ import { isDocumentActive } from "../ui/document-active";
 import { readRoomPreferences, saveRoomPreferences, subscribeRoomPreferences, type RoomPreferences } from "../lib/room-preferences";
 import type { ContentReactionTarget, RoomInteraction } from "../lib/room-interactions";
 import { isThrow } from "../../shared/room-interactions";
+import type { ChannelRemoteControlState } from "./app-link";
 import { FeedbackAudio, type FeedbackCue, type FeedbackSound } from "./feedback-audio";
 import { validateCustomFeedbackClip } from "./feedback-clip";
 import { can, type ChannelSnapshot, type ViewSource } from "./protocol";
@@ -77,9 +78,39 @@ export class ChannelFeedback {
 
   close(): void {
     this.feedbackImports.clear();
+    this.controlNotice(null);
     this.releasePreferenceListener?.();
     this.releasePreferenceListener = undefined;
     this.feedbackAudio.close();
+  }
+
+  /** Only transitions into the pending set notify. No IDs survive an expired request. */
+  remoteControlsDelta(
+    previous: ReadonlyMap<string, ChannelRemoteControlState>,
+    current: ReadonlyMap<string, ChannelRemoteControlState>,
+  ): void {
+    if (this.session.closed()) return;
+    let pending = false;
+    for (const [publication, state] of current) {
+      const old = previous.get(publication);
+      for (const request of state.requests) {
+        if (request.state !== "pending") continue;
+        pending = true;
+        if (old === state || old?.requests.some(prior => prior.id === request.id && prior.state === "pending")) continue;
+        this.controlNotice({ publication, peer: request.peerId, intent: request.intent });
+        if (this.session.view().feedbackSound.enabled) this.feedbackAudio.play("remote-request");
+        return;
+      }
+    }
+    if (!pending && [...previous.values()].some(state => state.requests.some(request => request.state === "pending"))) {
+      this.controlNotice(null);
+    }
+  }
+
+  private controlNotice(request: { publication: string; peer: string; intent: string } | null): void {
+    if (typeof window !== "undefined" && window.piikNativeWindow === "integrated" && window.top === window) {
+      window.ipc?.postMessage(JSON.stringify({ kind: "controlnotice", request }));
+    }
   }
 
   voice(sound: Extract<FeedbackSound, `voice-${string}`>): void {

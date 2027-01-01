@@ -23,7 +23,7 @@ test("the code is shown on request, then the same button copies it without the s
   Object.assign(document, { defaultView: window });
   const issueRoomCode = vi.fn().mockResolvedValue("001234");
   const render = (requirePassword: boolean) => act(async () => root.render(createElement(RoomInviteCode, {
-    channel: { issueRoomCode, pending: new Set<string>() }, roomId: "room", requirePassword,
+    key: String(requirePassword), channel: { issueRoomCode, pending: new Set<string>() }, roomId: "room", requirePassword,
   })));
   const input = () => container.getElementsByTagName("input")[0];
   const button = () => container.getElementsByTagName("button")[0];

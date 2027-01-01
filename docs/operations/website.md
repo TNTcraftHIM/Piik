@@ -194,17 +194,16 @@ npm run build:website
 ```
 
 The script regenerates diagrams from shared icons, palette and UI labels, then
-captures the production components in `/__tooltip-preview#channel-guide-preview`
-with local sample data, both languages, light/dark themes and reduced motion.
-The four views show room chat and voice controls, the invitation panel, source
-selection, and picture settings. These sample controls use no live room or device.
+captures the room preview, `/__tooltip-preview?channel-room&layout=full`, with
+local sample data, both languages, light/dark themes and reduced motion. The
+view shows room chat, people and voice controls and uses no live room or device.
 The script waits for their entrance animations and closes its own browser session.
 Markdown uses GitHub's
 `#gh-light-mode-only` / `#gh-dark-mode-only` image hints, which the documentation
 theme also follows when its appearance control changes. Do not invert or tint
 screenshots: capture the actual theme. SVG explanations inherit the page's
 colour scheme and remain sharp at smaller sizes. `scripts/update-guide-diagrams.tsx`
-generates the audio-path, network-path and virtual-LAN SVGs and embeds the shared palette in the three-step
+generates the network-path and virtual-LAN SVGs and embeds the shared palette in the three-step
 illustration; `build:website` checks these generated parts for source freshness.
 Adjust capture viewport/panel size to show complete choices and avoid unused space;
 do not edit controls or labels inside the saved image.

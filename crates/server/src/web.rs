@@ -16,7 +16,9 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::net::{IpAddr, SocketAddr};
 use std::path::{Path, PathBuf};
+use std::pin::Pin;
 use std::sync::Arc;
+use std::task::{Context, Poll};
 use std::{future::Future, time::Duration};
 use tokio::{net::TcpListener, sync::watch};
 use tokio_util::task::TaskTracker;
@@ -35,9 +37,11 @@ pub(crate) const HTTP_HEADER_READ_TIMEOUT: Duration = Duration::from_secs(30);
 pub(crate) const TLS_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 const ACCEPT_ERROR_BACKOFF: Duration = Duration::from_millis(50);
 
+#[derive(Clone, Copy)]
 pub(crate) enum HttpEntry {
     App,
     Channel,
+    Tunnel(Duration),
 }
 
 pub(crate) async fn wait_flag(rx: &mut watch::Receiver<bool>) {
@@ -70,10 +74,83 @@ impl hyper::service::Service<hyper::Request<hyper::body::Incoming>> for PeerServ
     }
 }
 
+// Hyper stops polling the body while its HTTP/1 write buffer is full. Time the
+// blocked socket write itself so dropping the connection also drops the body.
+struct HttpWriter<I> {
+    io: I,
+    budget: Option<std::sync::Weak<Duration>>,
+    stalled: Option<Pin<Box<tokio::time::Sleep>>>,
+}
+
+impl<I: tokio::io::AsyncRead + Unpin> tokio::io::AsyncRead for HttpWriter<I> {
+    fn poll_read(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &mut tokio::io::ReadBuf<'_>,
+    ) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.io).poll_read(cx, buf)
+    }
+}
+
+impl<I: tokio::io::AsyncWrite + Unpin> HttpWriter<I> {
+    fn write_progress(
+        &mut self,
+        cx: &mut Context<'_>,
+        result: Poll<std::io::Result<usize>>,
+    ) -> Poll<std::io::Result<usize>> {
+        if matches!(result, Poll::Ready(Ok(0))) {
+            return result;
+        }
+        if result.is_ready() {
+            self.stalled = None;
+        } else if let Some(limit) = self.budget.as_ref().and_then(std::sync::Weak::upgrade) {
+            let timer = self
+                .stalled
+                .get_or_insert_with(|| Box::pin(tokio::time::sleep(*limit)));
+            if timer.as_mut().poll(cx).is_ready() {
+                return Poll::Ready(Err(std::io::ErrorKind::TimedOut.into()));
+            }
+        }
+        result
+    }
+}
+
+impl<I: tokio::io::AsyncWrite + Unpin> tokio::io::AsyncWrite for HttpWriter<I> {
+    fn poll_write(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        buf: &[u8],
+    ) -> Poll<std::io::Result<usize>> {
+        let result = Pin::new(&mut self.io).poll_write(cx, buf);
+        self.write_progress(cx, result)
+    }
+
+    fn is_write_vectored(&self) -> bool {
+        self.io.is_write_vectored()
+    }
+
+    fn poll_write_vectored(
+        mut self: Pin<&mut Self>,
+        cx: &mut Context<'_>,
+        bufs: &[std::io::IoSlice<'_>],
+    ) -> Poll<std::io::Result<usize>> {
+        let result = Pin::new(&mut self.io).poll_write_vectored(cx, bufs);
+        self.write_progress(cx, result)
+    }
+
+    fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.io).poll_flush(cx)
+    }
+
+    fn poll_shutdown(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {
+        Pin::new(&mut self.io).poll_shutdown(cx)
+    }
+}
+
 async fn drive_http1_connection<I>(
     io: I,
     service: PeerService,
-    half_close: bool,
+    entry: HttpEntry,
     header_read_timeout: Duration,
     graceful: &mut watch::Receiver<bool>,
     abort: &mut watch::Receiver<bool>,
@@ -86,7 +163,17 @@ async fn drive_http1_connection<I>(
     builder
         .timer(TokioTimer::new())
         .header_read_timeout(header_read_timeout)
-        .half_close(half_close);
+        .half_close(!matches!(entry, HttpEntry::App));
+    // Only the HTTP driver owns this budget. An upgraded WebSocket outlives it.
+    let budget = match entry {
+        HttpEntry::Tunnel(idle) => Some(Arc::new(idle)),
+        _ => None,
+    };
+    let io = HttpWriter {
+        io,
+        budget: budget.as_ref().map(Arc::downgrade),
+        stalled: None,
+    };
     let conn = builder
         .serve_connection(TokioIo::new(io), service)
         .with_upgrades();
@@ -116,7 +203,7 @@ pub(crate) async fn serve_http(
         listener,
         None,
         routes,
-        matches!(entry, HttpEntry::Channel),
+        entry,
         TLS_HANDSHAKE_TIMEOUT,
         HTTP_HEADER_READ_TIMEOUT,
         stop,
@@ -134,7 +221,7 @@ pub(crate) async fn serve_https(
         https.listener,
         Some(https.acceptor),
         routes,
-        matches!(entry, HttpEntry::Channel),
+        entry,
         TLS_HANDSHAKE_TIMEOUT,
         HTTP_HEADER_READ_TIMEOUT,
         stop,
@@ -146,7 +233,7 @@ async fn serve_with_timeouts(
     listener: TcpListener,
     tls: Option<tokio_rustls::TlsAcceptor>,
     routes: Router,
-    half_close: bool,
+    entry: HttpEntry,
     tls_handshake_timeout: Duration,
     header_read_timeout: Duration,
     stop: impl Future<Output = ()>,
@@ -205,7 +292,7 @@ async fn serve_with_timeouts(
                 drive_http1_connection(
                     tls_stream,
                     service,
-                    half_close,
+                    entry,
                     header_read_timeout,
                     &mut graceful,
                     &mut abort,
@@ -215,7 +302,7 @@ async fn serve_with_timeouts(
                 drive_http1_connection(
                     stream,
                     service,
-                    half_close,
+                    entry,
                     header_read_timeout,
                     &mut graceful,
                     &mut abort,
@@ -286,6 +373,13 @@ fn build_http1_tls_config(
     Ok(Arc::new(config))
 }
 
+/// Browsers omit the default port from Origin. Only format addresses from our own listeners.
+pub fn listener_origin(address: SocketAddr, https: bool) -> String {
+    let (scheme, default) = if https { ("https", ":443") } else { ("http", ":80") };
+    let authority = address.to_string();
+    format!("{scheme}://{}", authority.strip_suffix(default).unwrap_or(&authority))
+}
+
 /// A bound HTTPS entry. Its key and certificate live only with this runtime.
 pub struct LanHttps {
     pub(crate) listener: TcpListener,
@@ -301,7 +395,7 @@ impl LanHttps {
 
     pub(crate) async fn bind_with_names(address: SocketAddr, names: Vec<String>) -> anyhow::Result<Self> {
         let listener = TcpListener::bind(address).await?;
-        let origin = format!("https://{}", listener.local_addr()?);
+        let origin = listener_origin(listener.local_addr()?, true);
         let rcgen::CertifiedKey { cert, signing_key } = rcgen::generate_simple_self_signed(names)?;
         let certificate = cert.der().clone();
         let config = build_http1_tls_config(certificate.clone(), signing_key.serialize_der())?;
@@ -915,7 +1009,7 @@ async fn cache_bundle(
         response.headers_mut().insert(header::ETAG, tag.clone());
         response.headers_mut().insert(
             header::CACHE_CONTROL,
-            HeaderValue::from_static("private, max-age=31536000, immutable"),
+            HeaderValue::from_static("public, max-age=31536000, immutable"),
         );
     }
     response
@@ -953,6 +1047,25 @@ mod tests {
         time::{Duration, UNIX_EPOCH},
     };
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+    #[test]
+    fn own_listener_origins_match_the_browser_without_relaxing_configured_origins() {
+        for (address, https, expected) in [
+            ("127.0.0.1:80", false, "http://127.0.0.1"),
+            ("[::1]:80", false, "http://[::1]"),
+            ("192.0.2.7:443", true, "https://192.0.2.7"),
+            ("[2001:db8::1]:443", true, "https://[2001:db8::1]"),
+            ("127.0.0.1:443", false, "http://127.0.0.1:443"),
+            ("192.0.2.7:80", true, "https://192.0.2.7:80"),
+            ("127.0.0.1:8787", false, "http://127.0.0.1:8787"),
+        ] {
+            let generated = listener_origin(address.parse().unwrap(), https);
+            assert_eq!(generated, expected);
+            assert!(origin(&generated).is_ok());
+        }
+        assert!(origin("https://example.org:443").is_err());
+        assert!(origin("http://127.0.0.1:80").is_err());
+    }
 
     #[test]
     fn lan_address_choices_accept_unicast_without_a_scope_id() {
@@ -1093,7 +1206,7 @@ mod tests {
             assert_eq!(headers["vary"], "Accept-Encoding");
             assert_eq!(
                 headers["cache-control"],
-                "private, max-age=31536000, immutable"
+                "public, max-age=31536000, immutable"
             );
         }
         assert_eq!(
@@ -1110,7 +1223,7 @@ mod tests {
             assert_eq!(response.1["etag"], r#"W/"assets/adapter.wasm""#);
             assert_eq!(
                 response.1["cache-control"],
-                "private, max-age=31536000, immutable"
+                "public, max-age=31536000, immutable"
             );
             assert_eq!(
                 response.1.get("content-type").map(String::as_str),
@@ -1660,6 +1773,116 @@ mod shutdown_tests {
         }
     }
 
+    #[tokio::test(start_paused = true)]
+    async fn tunnel_http_write_budget_ends_at_upgrade() {
+        let (send, mut upgrades) = tokio::sync::mpsc::unbounded_channel();
+        let routes = Router::new().route(
+            "/",
+            axum::routing::get(move |mut req: axum::extract::Request| async move {
+                send.send(hyper::upgrade::on(&mut req)).unwrap();
+                axum::http::Response::builder()
+                    .status(101)
+                    .header("connection", "upgrade")
+                    .header("upgrade", "test")
+                    .body(axum::body::Body::empty())
+                    .unwrap()
+            }),
+        );
+        let (mut client, io) = tokio::io::duplex(512);
+        let service = PeerService {
+            inner: TowerToHyperService::new(routes),
+            peer: "127.0.0.1:12345".parse().unwrap(),
+        };
+        let (_stop, mut graceful) = watch::channel(false);
+        let mut abort = graceful.clone();
+        let idle = Duration::from_secs(10);
+        client
+            .write_all(b"GET / HTTP/1.1\r\nHost: test\r\nConnection: upgrade\r\nUpgrade: test\r\n\r\n")
+            .await
+            .unwrap();
+        drive_http1_connection(
+            io,
+            service,
+            HttpEntry::Tunnel(idle),
+            HTTP_HEADER_READ_TIMEOUT,
+            &mut graceful,
+            &mut abort,
+        )
+        .await;
+        let mut upgraded = TokioIo::new(upgrades.try_recv().unwrap().await.unwrap());
+        let mut headers = Vec::new();
+        while !headers.ends_with(b"\r\n\r\n") {
+            headers.push(client.read_u8().await.unwrap());
+        }
+        assert!(headers.starts_with(b"HTTP/1.1 101"));
+        // Block a real write after upgrade, then drain it past the HTTP deadline.
+        upgraded.write_all(&[1; 512]).await.unwrap();
+        let write = upgraded.write_u8(2);
+        tokio::pin!(write);
+        assert!(futures_util::poll!(&mut write).is_pending());
+        tokio::time::advance(idle + Duration::from_secs(1)).await;
+        assert!(futures_util::poll!(&mut write).is_pending());
+        assert_eq!(client.read_u8().await.unwrap(), 1);
+        write.await.unwrap();
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn tunnel_releases_the_response_permit_only_after_writes_stall() {
+        use tokio::{io::duplex, sync::Semaphore, time::advance};
+
+        let permits = Arc::new(Semaphore::new(1));
+        let capacity = permits.clone();
+        let routes = Router::new().route(
+            "/",
+            axum::routing::get(move || {
+                let permit = capacity.clone().try_acquire_owned().unwrap();
+                async move {
+                    // As with PermitBody, dropping this unfinished response returns the slot.
+                    axum::body::Body::from_stream(futures_util::stream::repeat_with(move || {
+                        let _held = &permit;
+                        Ok::<_, std::io::Error>(bytes::Bytes::from_static(&[0; 8192]))
+                    }))
+                }
+            }),
+        );
+        let (mut client, io) = duplex(256);
+        let service = PeerService {
+            inner: TowerToHyperService::new(routes),
+            peer: "127.0.0.1:12345".parse().unwrap(),
+        };
+        let (_stop, mut graceful) = watch::channel(false);
+        let mut abort = graceful.clone();
+        let idle = Duration::from_secs(10);
+        let connection = drive_http1_connection(
+            io,
+            service,
+            HttpEntry::Tunnel(idle),
+            HTTP_HEADER_READ_TIMEOUT,
+            &mut graceful,
+            &mut abort,
+        );
+        tokio::pin!(connection);
+        client
+            .write_all(b"GET / HTTP/1.1\r\nHost: test\r\n\r\n")
+            .await
+            .unwrap();
+        assert!(futures_util::poll!(&mut connection).is_pending());
+        for _ in 0..3 {
+            advance(idle - Duration::from_secs(1)).await;
+            assert!(futures_util::poll!(&mut connection).is_pending());
+            let mut chunk = [0; 256];
+            client.read_exact(&mut chunk).await.unwrap();
+            assert!(futures_util::poll!(&mut connection).is_pending());
+            assert_eq!(permits.available_permits(), 0);
+        }
+        // The client remains connected and no longer drains data. No body poll
+        // or disconnect is needed to wake the HTTP driver.
+        tokio::time::timeout(idle + Duration::from_secs(1), connection)
+            .await
+            .expect("stalled response must end while its reader is still connected");
+        assert_eq!(permits.available_permits(), 1);
+    }
+
     #[tokio::test]
     async fn header_read_timeout_closes_silent_and_partial_http_clients() {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1671,7 +1894,7 @@ mod shutdown_tests {
             listener,
             None,
             routes,
-            true,
+            HttpEntry::Channel,
             TLS_HANDSHAKE_TIMEOUT,
             header_timeout,
             async {
@@ -1720,7 +1943,7 @@ mod shutdown_tests {
             https.listener,
             Some(https.acceptor),
             routes,
-            true,
+            HttpEntry::Channel,
             short,
             short,
             async {

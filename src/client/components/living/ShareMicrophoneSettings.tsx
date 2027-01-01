@@ -1,26 +1,20 @@
 import type { ComponentProps } from "react";
 import { MicrophoneSettings } from "./MicrophoneSettings";
-import { SwitchItem } from "./primitives";
 import { useCopy } from "../../ui/copy";
 
-export type ShareMicrophoneSettingsProps = Omit<ComponentProps<typeof MicrophoneSettings>, "sharing"> & {
+/** The input of a share's commentary microphone while it is on. Its tile in the settings card turns it on and says what it does. */
+export function ShareMicrophoneSettings({ available, enabled, disabled, roomMicrophone, ...settings }: ComponentProps<typeof MicrophoneSettings> & {
   available: boolean;
-  busy?: boolean;
-  canDisable?: boolean;
   roomMicrophone?: boolean;
-  onEnabled: (enabled: boolean) => void;
-};
-
-// Capture and permission lifetimes stay with the sharing owner.
-export function ShareMicrophoneSettings({ available, enabled, disabled, busy, canDisable = false, roomMicrophone, onEnabled, ...settings }: ShareMicrophoneSettingsProps) {
+}) {
   const { t } = useCopy();
+  if (available && !enabled) return null;
   return <div className="lr-door-group lr-audio-settings">
-    <SwitchItem checked={enabled} label={t("host.commentary.include")}
-      description={t(!available ? "host.commentary.unavailable" : "host.commentary.description")}
-      disabled={!available || (disabled || busy) && !(enabled && canDisable)} onChange={onEnabled} />
+    <h4 className="lr-sharing-heading">{t("host.commentary.include")}</h4>
+    {!available && <small>{t("host.commentary.unavailable")}</small>}
     {enabled && roomMicrophone ? <small role="status">
       {t("host.commentary.duplicate")}
     </small> : null}
-    {enabled ? <MicrophoneSettings {...settings} sharing enabled={enabled} disabled={!available || disabled} /> : null}
+    {enabled ? <MicrophoneSettings {...settings} enabled={enabled} disabled={!available || disabled} /> : null}
   </div>;
 }

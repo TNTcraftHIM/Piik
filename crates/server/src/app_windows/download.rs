@@ -33,6 +33,7 @@ pub(super) enum Status {
         #[serde(skip_serializing_if = "Option::is_none")]
         receipt: Option<Uuid>,
     },
+    Unconfirmed,
     Cancelled,
     Failed,
 }
@@ -155,6 +156,15 @@ fn observe(
     }
     observation.publish(Status::Started);
     observation.update(operation)
+}
+
+impl Drop for Observation {
+    fn drop(&mut self) {
+        // Losing the observer says nothing about whether WebView2 saved the file.
+        if matches!(self.last.get(), None | Some(Status::Started | Status::Progress { .. })) {
+            self.publish(Status::Unconfirmed);
+        }
+    }
 }
 
 impl Observation {

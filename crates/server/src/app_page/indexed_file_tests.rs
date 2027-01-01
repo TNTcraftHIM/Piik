@@ -168,3 +168,121 @@ async fn indexed_file_keeps_the_inspected_version_through_registration_and_playb
     server.abort();
     let _ = server.await;
 }
+
+#[tokio::test]
+async fn indexed_tracks_overlap_proofs_and_a_changed_audio_never_registers() {
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let barrier = Arc::new(tokio::sync::Barrier::new(2));
+    let hits = Arc::new(Mutex::new(Vec::new()));
+    let seen = hits.clone();
+    let app = Router::new().route(
+        "/{track}",
+        get(move |Path(track): Path<String>, headers: HeaderMap| {
+            let barrier = barrier.clone();
+            let seen = seen.clone();
+            async move {
+                let range = headers["range"]
+                    .to_str()
+                    .unwrap()
+                    .strip_prefix("bytes=")
+                    .unwrap()
+                    .to_owned();
+                seen.lock().unwrap().push((track.clone(), range.clone()));
+                if range == "4-4" {
+                    // Neither media proof can return before the other reaches this handler.
+                    barrier.wait().await;
+                }
+                let tag = if track == "audio" && range == "4-4" {
+                    r#""B""#
+                } else {
+                    r#""A""#
+                };
+                Response::builder()
+                    .status(206)
+                    .header("content-range", format!("bytes {range}/8"))
+                    .header("etag", tag)
+                    .body(Body::from(vec![42u8]))
+                    .unwrap()
+            }
+        }),
+    );
+    let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    let page = Uuid::new_v4();
+    let video = Uuid::new_v4();
+    let audio = Uuid::new_v4();
+    let files = [IndexedFile::default(), IndexedFile::default()];
+    let (_lifetime, retired) = watch::channel(false);
+    let (events, _) = mpsc::channel(4);
+    let connection = Arc::new(Connection::new(
+        Some(Arc::new(move |command| {
+            if let Command::Media {
+                indexed: true,
+                choice_id,
+                reply,
+                ..
+            } = command
+            {
+                let (name, file) = if choice_id == video {
+                    ("video", &files[0])
+                } else {
+                    assert_eq!(choice_id, audio);
+                    ("audio", &files[1])
+                };
+                let _ = reply.send(Ok((
+                    MediaContext {
+                        url: format!("{base}/{name}"),
+                        request: None,
+                        format: Format::File,
+                        size: Some(8),
+                        retired: retired.clone(),
+                        cookies: Arc::new(|_| Box::pin(async { Ok(None) })),
+                    },
+                    file.clone(),
+                )));
+            }
+            true
+        })),
+        events,
+    ));
+    for choice in [video, audio] {
+        connection
+            .read_metadata(page, None, choice, Uuid::new_v4(), 0, 1)
+            .unwrap()
+            .await
+            .unwrap();
+    }
+    hits.lock().unwrap().clear();
+    let recipe = |choice_id| indexed::TrackRecipe {
+        choice_id,
+        total_size: 8,
+        codec: if choice_id == video { "avc1" } else { "mp4a" }.into(),
+        timescale: 1,
+        media_offset: 4,
+        init_base64: "Kg==".into(),
+        segments: vec![(4, 1)],
+    };
+    let (host, mut commands) = mpsc::channel(4);
+    let prepare = connection
+        .prepare_indexed_media(page, None, recipe(video), Some(recipe(audio)), host.clone())
+        .unwrap();
+    let result = tokio::time::timeout(Duration::from_secs(3), prepare)
+        .await
+        .expect("both proofs must reach the barrier");
+    assert_eq!(result.unwrap_err().to_string(), "watch_media_unavailable");
+    assert!(commands.try_recv().is_err());
+    assert!(connection.media_sources(page, None).reader.is_none());
+    assert!(!connection.media.lock().unwrap().contains_key(&(page, None)));
+    let mut observed = hits.lock().unwrap().clone();
+    observed.sort();
+    assert_eq!(
+        observed,
+        vec![
+            ("audio".to_owned(), "4-4".to_owned()),
+            ("video".to_owned(), "4-4".to_owned())
+        ]
+    );
+    server.abort();
+    let _ = server.await;
+}

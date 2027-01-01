@@ -1,7 +1,7 @@
 import type { HlsConfig, Loader, LoaderCallbacks, LoaderConfiguration, LoaderContext, LoaderResponse, LoaderStats, RetryConfig } from "hls.js";
-import { mediaFragmentBytes } from "../../shared/media-resource";
+import { WATCH_MEDIA_FRAGMENT_BYTES } from "../../shared/core-limits";
 import { windowWatchReads, type WatchByteReader } from "./watch-resource";
-import { readWatchWindows, watchReadSize } from "./watch-read-windows";
+import { readWatchRange } from "./watch-read-windows";
 
 // hls.js resolves rewritten UUID basenames here; these URLs never enter fetch().
 const resourceOrigin = "https://watch-media.invalid";
@@ -97,23 +97,12 @@ export function createWatchHlsLoader(sourceRead: WatchByteReader, lifetime: Abor
         this.stats.total = this.stats.loaded = snapshot.bytes.length;
         return new TextDecoder().decode(snapshot.bytes);
       }
-      const firstLength = Math.min(watchReadSize(), (requestedEnd ?? Infinity) - start);
-      const initial = await read(id, start, firstLength, signal);
-      signal.throwIfAborted(); first();
-      const size = initial.totalSize;
-      if (size === null || !Number.isSafeInteger(size) || size < 0) throw new Error("watch_media_size_unavailable");
-      const end = requestedEnd ?? size;
-      if (end > size || start > end) throw new Error("watch_media_truncated");
-      if (end - start > mediaFragmentBytes()) throw new Error("watch_resource_limit");
-      const bytes = new Uint8Array(end - start);
-      this.stats.total = bytes.length;
-      if (initial.bytes.length !== Math.min(end - start, firstLength))
-        throw new Error("watch_media_truncated");
-      bytes.set(initial.bytes);
-      const next = start + initial.bytes.length;
-      this.stats.loaded = initial.bytes.length;
-      for await (const window of readWatchWindows(read, id, { start: next, end, size }, signal, length => { this.stats.loaded += length; }))
-        bytes.set(window.bytes, window.offset - start);
+      // Each attempt counts from nothing: a retry must not add to what the failed one had loaded.
+      let loaded = 0;
+      const { bytes } = await readWatchRange(read, id, { start, end: requestedEnd }, WATCH_MEDIA_FRAGMENT_BYTES, signal, (length, total) => {
+        if (!loaded) { first(); this.stats.total = total; }
+        this.stats.loaded = loaded += length;
+      });
       return bytes.buffer;
     }
 

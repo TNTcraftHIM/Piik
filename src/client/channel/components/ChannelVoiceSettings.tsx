@@ -1,78 +1,74 @@
 import { useCallback, useId } from "react";
 import { MicrophoneSettings } from "../../components/living/MicrophoneSettings";
 import { WrappingSegmentedControl } from "../../components/living/WrappingSegmentedControl";
-import { supportsStrongerSuppression } from "../../media/microphone-input";
+import { voiceProcessingModes } from "../../media/audio-capture";
 import { dbfsFromLevel, microphoneModes, VOICE_ACTIVATION_RANGE_DBFS, type MicrophoneMode } from "../../media/voice-gate";
-import { RangeSlider, SwitchItem } from "../../components/living/primitives";
+import { RangeSlider, SegmentedChoice } from "../../components/living/primitives";
 import { useVoiceLevels } from "../../room-voice/use-voice-levels";
 import { useCopy } from "../../ui/copy";
-import type { ChannelController } from "../types";
+import { voiceInputKey, type ChannelController } from "../types";
 import type { useVoiceShortcuts } from "../use-voice-shortcuts";
-import { voiceShortcutLabel, type VoiceShortcutBinding } from "../voice-shortcut-binding";
+import { voiceShortcutLabel } from "../voice-shortcut-binding";
 import { ChannelVoiceShortcutSettings } from "./ChannelVoiceShortcutSettings";
 import { useSettingsAction } from "../../ui/use-settings-action";
 import { ChannelSettingsError } from "./ChannelSettingsDialog";
 import "./channel-voice-settings.css";
 
 type VoiceSettingsProps = {
-  channel: ChannelController; available: boolean; shortcuts: ReturnType<typeof useVoiceShortcuts>;
+  channel: ChannelController; shortcuts: ReturnType<typeof useVoiceShortcuts>;
 };
 
-export function ChannelVoiceSettingsForm({ channel, available, shortcuts, active = true }: VoiceSettingsProps & { active?: boolean }) {
+export function ChannelVoiceSettingsForm({ channel, shortcuts, active = true }: VoiceSettingsProps & { active?: boolean }) {
   const { t } = useCopy();
   const id = useId();
   const busy = channel.voiceBusy();
   const enabled = channel.state?.publications.some(publication => publication.kind === "voice" && publication.sessionId === channel.sessionId) ?? false;
-  const enhanced = Boolean(channel.voiceInput.strongerSuppression);
-  const supportsEnhanced = supportsStrongerSuppression();
-  const enhancedHint = !supportsEnhanced
-    ? t(enhanced ? "voice.noise.unsupported" : "voice.noise.unavailable")
-    : !channel.voiceInput.voiceProcessing
-      ? t("voice.noise.needsProcessing", { name: t("host.microphone.voiceProcessing") })
-      : t("voice.noise.enhancedHint");
+  const { processing } = channel.voiceInput;
   const { error, run } = useSettingsAction(true, channel.configureVoiceInput);
   const configure = (settings: Parameters<ChannelController["configureVoiceInput"]>[0]) => {
-    void run(() => channel.configureVoiceInput(settings, false));
+    void run(() => channel.configureVoiceInput(settings));
   };
   return <>
     <section aria-labelledby={id}>
       <h3 id={id}>{t("host.device.microphone")}</h3>
       <MicrophoneModeSettings channel={channel} disabled={busy} captured={enabled && active}
-        talk={shortcuts.bindings.talk} mac={shortcuts.mac}
-        onChange={mode => { void run(() => channel.setMicrophoneMode(mode, false)); }} />
-      <MicrophoneSettings enabled={enabled} disabled={!available || busy}
+        shortcuts={shortcuts}
+        onChange={mode => { void run(() => channel.setMicrophoneMode(mode)); }} />
+      <MicrophoneSettings enabled={enabled} busy={busy} changing={channel.pending.has(voiceInputKey)}
         loadDevices={channel.microphones} deviceId={channel.voiceInput.deviceId} onDevice={deviceId => configure({ deviceId })}
-        volume={channel.voiceInput.volume} onVolume={channel.setInputVolume}
-        voiceProcessing={channel.voiceInput.voiceProcessing} onVoiceProcessing={voiceProcessing => configure({ voiceProcessing })} />
-      <div className="lr-door-group lr-audio-settings">
-        <SwitchItem checked={enhanced}
-          onChange={strongerSuppression => configure({ strongerSuppression })}
-          disabled={!available || busy || !enhanced && (!channel.voiceInput.voiceProcessing || !supportsEnhanced)}
-          label={t("voice.noise.enhanced")} description={enhancedHint} />
+        volume={channel.voiceInput.volume} onVolume={channel.setInputVolume} />
+      <div className="c3-setting-row c3-voice-noise">
+        <span className="c3-setting-name">{t("host.microphone.voiceProcessing")}</span>
+        <SegmentedChoice label={t("host.microphone.voiceProcessing")} describedBy={`${id}-noise`} value={processing}
+          disabled={busy} onChange={processing => configure({ processing })}
+          options={voiceProcessingModes.map(value => ({ value, label: t(`voice.noise.${value}`) }))} />
+        <p id={`${id}-noise`}>{t(`voice.noise.${processing}Hint`)}</p>
       </div>
       <ChannelSettingsError error={error} />
     </section>
-    <ChannelVoiceShortcutSettings pushToTalk={channel.voiceTransmission.mode === "push"} {...shortcuts} />
+    {!shortcuts.hideShortcuts && <ChannelVoiceShortcutSettings pushToTalk={channel.voiceTransmission.mode === "push"} {...shortcuts} />}
   </>;
 }
 
 /** How the shared microphone transmits. Mute still overrides every mode. */
-function MicrophoneModeSettings({ channel, disabled, captured, talk, mac, onChange }: {
-  channel: ChannelController; disabled: boolean; captured: boolean; talk: VoiceShortcutBinding | null; mac: boolean;
+function MicrophoneModeSettings({ channel, disabled, captured, shortcuts, onChange }: {
+  channel: ChannelController; disabled: boolean; captured: boolean; shortcuts: VoiceSettingsProps["shortcuts"];
   onChange: (mode: MicrophoneMode) => void;
 }) {
   const { t } = useCopy();
   const id = useId();
   const { mode } = channel.voiceTransmission;
+  const { bindings: { talk }, mac, hideShortcuts } = shortcuts;
   const hint = mode === "open" ? t("voice.mode.openHint") : mode === "activity" ? t("voice.mode.activityHint")
-    : talk ? t("voice.mode.pushHint", { shortcut: voiceShortcutLabel(talk, mac) }) : t("voice.mode.pushUnbound");
+    : talk ? t("voice.mode.pushHint", { shortcut: voiceShortcutLabel(talk, mac) })
+      : t(hideShortcuts ? "voice.shortcuts.unbound" : "voice.mode.pushUnbound");
   return <section className="c3-voice-mode" aria-labelledby={`${id}-title`}>
     <div className="c3-setting-row">
     <span id={`${id}-title`} className="c3-setting-name">{t("voice.mode")}</span>
     <WrappingSegmentedControl role="radiogroup" aria-labelledby={`${id}-title`} aria-describedby={`${id}-hint`}>
-      {microphoneModes.map(value => <label key={value} className={value === mode ? "is-selected" : undefined}>
-        <input type="radio" name={id} value={value} checked={value === mode} disabled={disabled}
-          onChange={() => onChange(value)} />
+      {microphoneModes.filter(value => value !== "push" || mode === "push" || !hideShortcuts).map(value => <label key={value} className={value === mode ? "is-selected" : undefined}>
+        <input type="radio" name={id} value={value} checked={value === mode} aria-disabled={disabled || undefined}
+          onChange={() => { if (!disabled) onChange(value); }} />
         <span>{t(`voice.mode.${value}`)}</span>
       </label>)}
     </WrappingSegmentedControl>

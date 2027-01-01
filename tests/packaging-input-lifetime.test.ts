@@ -24,7 +24,10 @@ vi.mock("../scripts/package-licenses.mjs", () => ({
   writeAppLicenseNotices: () => undefined, writeServerLicenseNotices: () => undefined, writeChannelWebLicenseNotices: () => undefined,
 }));
 
-it.each(["assemble-app", "package-app-candidate", "package-server-release"])("%s rejects its own Web input before workspace reset", async entry => {
+it.each([
+  ["assemble-app", "web"], ["package-app-candidate", "web"], ["package-server-release", "web"],
+  ["assemble-app", "tunnel"], ["package-app-candidate", "tunnel"],
+])("%s retains its %s input before workspace reset", async (entry, input) => {
   const temporary = mkdtempSync(join(tmpdir(), "piik-retained-input-"));
   source.root = join(temporary, "source"); source.reset.mockClear();
   const web = join(source.root, "build", ...(entry === "package-server-release"
@@ -38,13 +41,15 @@ it.each(["assemble-app", "package-app-candidate", "package-server-release"])("%s
   const fetch = vi.fn(() => { throw new Error("No package dependency may be downloaded"); }); vi.stubGlobal("fetch", fetch);
   try {
     process.argv = [process.execPath, `${entry}.mjs`, ...(entry === "package-app-candidate" ? ["linux-amd64"] : []),
-      join(temporary, "output"), ...(entry === "assemble-app" ? ["--target", "linux-amd64"] : []), "--web", web];
+      join(temporary, "output"), ...(entry === "assemble-app" ? ["--target", "linux-amd64", "--with-tunnel"] : [])];
+    if (input === "web") process.argv.push("--web", web);
+    else vi.stubEnv("PIIK_CLOUDFLARED_ASSET", join(web, "index.html"));
     vi.resetModules();
-    await expect(import(`../scripts/${entry}.mjs`)).rejects.toThrow("Shared Web input overlaps a replaced build directory");
+    await expect(import(`../scripts/${entry}.mjs`)).rejects.toThrow("Build input overlaps a replaced build directory");
     expect(source.reset).not.toHaveBeenCalled(); expect(fetch).not.toHaveBeenCalled();
     expect(readFileSync(join(web, "index.html"), "utf8")).toBe("retained input");
     expect(existsSync(join(temporary, "output"))).toBe(false);
-  } finally { vi.unstubAllGlobals(); originalProcess.argv = previousArguments; rmSync(temporary, { recursive: true, force: true }); }
+  } finally { vi.unstubAllEnvs(); vi.unstubAllGlobals(); originalProcess.argv = previousArguments; rmSync(temporary, { recursive: true, force: true }); }
 });
 
 it("resolves aliases and missing output descendants without rejecting neighboring inputs", () => {

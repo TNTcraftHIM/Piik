@@ -9,7 +9,7 @@ test("the guide sample owns the embedded-source methods used when opening the wa
     const { channel } = useChannelGuideSample();
     const target = { kind: "add", id: "picker" } as const;
     expect(channel.watchPreview("friday", target)).toBeUndefined();
-    expect(channel.prepareWatchEmbed).toBeTypeOf("function");
+    expect(channel.watchTogether).toBeTypeOf("function");
     expect(channel.confirmWatchPreview).toBeTypeOf("function");
     return createElement(WatchSourceDialog, { channel, roomId: "friday", target, onClose() {} });
   }

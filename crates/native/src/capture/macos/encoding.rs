@@ -30,18 +30,22 @@ fn vt_codec(codec: VideoCodec) -> Result<cm::VideoCodec> {
 }
 
 fn specification(execution: EncodingExecution) -> Result<arc::R<cf::Dictionary>> {
-    let hardware = match execution {
-        EncodingExecution::Auto | EncodingExecution::Hardware => cf::Boolean::value_true(),
-        EncodingExecution::Software => cf::Boolean::value_false(),
+    use vt::compression::encoder_spec_keys as keys;
+    let key = match execution {
+        EncodingExecution::HardwareOnly => keys::require_hw_accelerated_video_encoder(),
+        _ => keys::enable_hw_accelerated_video_encoder(),
     };
-    cf::Dictionary::with_keys_values(
-        &[vt::compression::encoder_spec_keys::enable_hw_accelerated_video_encoder()],
-        &[hardware],
-    ).ok_or_else(|| anyhow!("encoder specification allocation failed"))
+    let hardware = if execution == EncodingExecution::Software {
+        cf::Boolean::value_false()
+    } else {
+        cf::Boolean::value_true()
+    };
+    cf::Dictionary::with_keys_values(&[key], &[hardware])
+        .ok_or_else(|| anyhow!("encoder specification allocation failed"))
 }
 
 pub(super) fn available(codec: VideoCodec, execution: EncodingExecution) -> bool {
-    if codec == VideoCodec::Av1 { return true; }
+    if codec == VideoCodec::Av1 { return execution != EncodingExecution::HardwareOnly; }
     let (Ok(kind), Ok(spec)) = (vt_codec(codec), specification(execution)) else { return false };
     let mut id = None;
     let mut properties = None;
@@ -57,7 +61,11 @@ pub fn platform_video_codecs(execution: EncodingExecution) -> Result<Vec<VideoCo
 
 impl Encoding {
     pub fn start(frames: Frames, settings: Settings, codec: VideoCodec, execution: EncodingExecution) -> Result<Self> {
-        if codec != VideoCodec::Av1 { vt_codec(codec)?; }
+        if codec == VideoCodec::Av1 {
+            ensure!(available(codec, execution), "unsupported_encoding_execution");
+        } else {
+            vt_codec(codec)?;
+        }
         settings.validate()?;
         ensure!(settings.fps <= i32::MAX as u32, "invalid encoder FPS");
         let runtime = tokio::runtime::Handle::try_current()?;
@@ -99,7 +107,7 @@ struct Codec {
 impl Codec {
     fn new(settings: Settings, format: VideoCodec, execution: EncodingExecution) -> Result<Self> {
         match Self::start(settings, format, execution) {
-            Err(error) if execution != EncodingExecution::Software => {
+            Err(error) if matches!(execution, EncodingExecution::Auto | EncodingExecution::Hardware) => {
                 log::info!(target: "piik.encoder", "{format:?} VideoToolbox startup failed: {error:#}; trying software");
                 Self::start(settings, format, EncodingExecution::Software)
             }
@@ -521,4 +529,34 @@ fn run(
         .map_or(Ok(()), |codec| match codec { WorkerCodec::VideoToolbox(vt) => checked(vt.session.complete_all()), WorkerCodec::Av1(_) => Ok(()) });
     drop(codec);
     result.and(completed)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn hardware_only_requires_videotoolbox_and_excludes_libaom() -> Result<()> {
+        use vt::compression::encoder_spec_keys as keys;
+        use EncodingExecution::*;
+        let enable = keys::enable_hw_accelerated_video_encoder();
+        let require = keys::require_hw_accelerated_video_encoder();
+        for (execution, key, value) in [
+            (Auto, enable, cf::Boolean::value_true()),
+            (Hardware, enable, cf::Boolean::value_true()),
+            (Software, enable, cf::Boolean::value_false()),
+            (HardwareOnly, require, cf::Boolean::value_true()),
+        ] {
+            let spec = specification(execution)?;
+            assert!(spec.value(key).unwrap().equal(value));
+            assert_eq!(available(VideoCodec::Av1, execution), execution != HardwareOnly);
+        }
+        let settings = Settings {
+            degradation_preference: crate::capture::DegradationPreference::Balanced,
+            width: 320, height: 180, fps: 10, bitrate: 1_000_000,
+        };
+        let result = Encoding::start(Frames::new(FrameTiming::Capture)?, settings, VideoCodec::Av1, HardwareOnly);
+        assert_eq!(result.err().unwrap().to_string(), "unsupported_encoding_execution");
+        Ok(())
+    }
 }

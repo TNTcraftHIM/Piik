@@ -25,21 +25,21 @@ pub async fn request(directory: &Path) -> Result<String> {
     .await?
 }
 
-pub struct Listener(operator_ipc::Listener);
+pub struct Listener(operator_ipc::Listener, url::Url);
 
 impl Listener {
-    pub fn bind(directory: &Path) -> Result<Self> {
-        Ok(Self(operator_ipc::Listener::bind(directory, ENDPOINT)?))
+    pub fn bind(directory: &Path, domain: &Domain) -> Result<Self> {
+        let target = url::Url::parse(domain.origin())?.join("/")?;
+        Ok(Self(operator_ipc::Listener::bind(directory, ENDPOINT)?, target))
     }
 }
 
-pub async fn serve(mut listener: Listener, domain: &Domain) -> Result<()> {
-    let target = url::Url::parse(domain.origin())?.join("/")?;
+pub async fn serve(Listener(mut listener, target): Listener, domain: &Domain) -> ! {
     loop {
-        let mut stream = listener.0.accept().await?;
-        let ticket = domain.launch_ticket();
-        let link = format!("{target}#launch={ticket}\n");
+        let mut stream = listener.accept_with_retry().await;
         let _ = tokio::time::timeout(EXCHANGE_TIMEOUT, async {
+            let ticket = domain.operator_launch_ticket().await;
+            let link = format!("{target}#launch={ticket}\n");
             stream.write_all(link.as_bytes()).await?;
             stream.read_u8().await
         })

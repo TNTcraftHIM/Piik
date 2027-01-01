@@ -9,6 +9,26 @@ use std::{
 };
 use str0m::{net::Protocol, Candidate, CandidateKind};
 
+/// An ICMP response to an earlier datagram does not retire the shared receive socket.
+pub fn peer_datagram_error(error: &std::io::Error) -> bool {
+    use std::io::ErrorKind::{ConnectionRefused, ConnectionReset};
+    // Winsock also reports TTL expiry or an unreachable network as WSAENETRESET.
+    matches!(error.kind(), ConnectionReset | ConnectionRefused)
+        || (cfg!(windows) && error.raw_os_error() == Some(10052))
+}
+
+#[test]
+fn only_peer_errors_leave_datagram_reception_live() {
+    use std::io::{Error, ErrorKind};
+    for kind in [ErrorKind::ConnectionReset, ErrorKind::ConnectionRefused] {
+        assert!(peer_datagram_error(&Error::from(kind)));
+    }
+    assert_eq!(peer_datagram_error(&Error::from_raw_os_error(10052)), cfg!(windows));
+    for kind in [ErrorKind::PermissionDenied, ErrorKind::NotConnected, ErrorKind::AddrNotAvailable] {
+        assert!(!peer_datagram_error(&Error::from(kind)));
+    }
+}
+
 pub struct ServerUdp {
     pub(super) sockets: Vec<Arc<super::transport::UdpIo>>,
     leased: AtomicBool,

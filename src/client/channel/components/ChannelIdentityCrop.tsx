@@ -120,7 +120,7 @@ export function ChannelIdentityCrop({ image, round, disabled, message, actions, 
         <RangeSlider id={zoomId} min={0} max={ZOOM_STEPS} value={zoomStep} aria-valuetext={zoomLabel}
           onChange={event => setSelection({ source, zoomStep: Number(event.currentTarget.value), ...view })} />
       </div>}
-      {failedSource === source && <p className="c3-identity-error" role="alert">{t("channel.identity.imageOpenFailed")}</p>}
+      {failedSource === source && <p className="c3-settings-error" role="alert">{t("channel.identity.imageOpenFailed")}</p>}
     </> : message}
     <ChannelSettingsActions>
       {actions}

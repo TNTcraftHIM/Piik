@@ -1,8 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
-  collectConnectionMetricsFromReport,
   collectTrackConnectionMetrics,
-  createStatsAccumulator,
   mediaSourceRecord,
   type StatsAccumulator,
 } from "../src/client/webrtc/stats.ts";
@@ -37,7 +35,8 @@ describe("sender source statistics", () => {
         { id: "voice", type: "outbound-rtp", kind: "audio", mediaSourceId: "voice-source", bytesSent: timestamp * 6 },
       ];
       const report = new Map(records.map(record => [record.id, { ...record, timestamp }])) as unknown as RTCStatsReport;
-      return collectTrackConnectionMetrics(report, "send", previous, { trackIdentifier: "screen", audioTrackIdentifier: "sound" });
+      return collectTrackConnectionMetrics(report, "send", previous,
+        { kind: "video", trackIdentifier: "screen", audioTrackIdentifier: "sound" });
     };
     expect(sample(1000)).toMatchObject([{ rtpStatsId: "q" }, { rtpStatsId: "h" }]);
     expect(sample(2000)).toMatchObject([
@@ -55,10 +54,10 @@ describe("sender source statistics", () => {
     expect(sample(8000, ["h"], "new-sound")[0]?.audioBitrateKbps).toBe(128);
   });
   it("reads the sole same-kind source without mediaSourceId and resets on replacement", () => {
-    const previous = createStatsAccumulator();
+    const previous = new Map<string, StatsAccumulator>();
     const sample = (timestamp: number, trackIdentifier = "video-track") =>
-      collectConnectionMetricsFromReport(report(timestamp, trackIdentifier), "send", previous,
-        { trackIdentifier, audioTrackIdentifier: "audio-track" });
+      collectTrackConnectionMetrics(report(timestamp, trackIdentifier), "send", previous,
+        { kind: "video", trackIdentifier, audioTrackIdentifier: "audio-track" })[0];
 
     expect(sample(1_000)).toMatchObject({
       trackIdentifier: "video-track", mediaSourceFramesPerSecond: 30,
@@ -73,13 +72,13 @@ describe("sender source statistics", () => {
   });
 
   it("restarts only the codec's observation window on an existing RTP stream", () => {
-    const previous = createStatsAccumulator();
+    const previous = new Map<string, StatsAccumulator>();
     const sample = (timestamp: number, videoCodec: string, audioCodec: string) => {
       const stats = report(timestamp);
       Object.assign(stats.get("video"), { codecId: videoCodec, ssrc: 12 });
       Object.assign(stats.get("audio"), { codecId: audioCodec, ssrc: 34 });
-      return collectConnectionMetricsFromReport(stats, "send", previous,
-        { trackIdentifier: "video-track", audioTrackIdentifier: "audio-track" });
+      return collectTrackConnectionMetrics(stats, "send", previous,
+        { kind: "video", trackIdentifier: "video-track", audioTrackIdentifier: "audio-track" })[0];
     };
 
     sample(1000, "VP8", "opus");

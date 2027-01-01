@@ -146,6 +146,90 @@ async fn within<T>(what: &'static str, future: impl Future<Output = Option<T>>) 
 }
 
 #[tokio::test]
+async fn a_pull_after_remote_bulk_open_waits_for_the_replacement() -> Result<()> {
+    let (mut driver, mut events, _commands, _stop) = super::driver();
+    let peer = Uuid::new_v4();
+    let plan = pair(peer, "watch");
+    let id = plan.id;
+    driver.create_pair(&plan).await?;
+    let pair = driver.pairs.get_mut(&id).unwrap();
+    pair.polite = true;
+    let left = pair.pc.clone();
+    let (right, _remote_events) = support::endpoint(&driver.transport, Uuid::new_v4()).await?;
+    let result = tokio::time::timeout(Duration::from_secs(12), async {
+        let control_lane = right.create_channel("piik-room").await?;
+        let bulk = right.create_channel("piik-file").await?;
+        let offer = right.offer().await?.context("missing offer")?;
+        let answer = left.accept(offer.kind, offer.sdp.unwrap()).await?.context("missing answer")?;
+        right.accept(answer.kind, answer.sdp.unwrap()).await?;
+        while driver.pairs[&id].dc.is_none() || driver.pairs[&id].bulk.is_none() {
+            if let event @ Event::Channel(..) = events.recv().await.context("pair ended")? {
+                driver.event(event).await?;
+            }
+        }
+        for lane in [&control_lane, &bulk] {
+            ensure!(matches!(lane.poll().await, Some(ChannelEvent::Open)));
+        }
+        eventually("initial pair", || driver.pairs[&id].data.senders().open()).await?;
+        let key = WatchKey {
+            activity_id: Uuid::new_v4(), room_id: "watch".into(), resource_id: Uuid::new_v4(),
+        };
+        let watch = WatchBytePlan {
+            room_id: key.room_id.clone(), activity_id: key.activity_id,
+            source: WatchByteSource { session_id: driver.session, resource_id: key.resource_id, format: WatchFormat::File },
+            upstream: None, downstream: vec![peer], receiving: false,
+        };
+        let entered = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        driver.bytes.receiver().register(key.resource_id, Arc::new(Source {
+            calls: Default::default(), entered: entered.clone(), dropped: Default::default(), release: Some(release.clone()),
+        })).await?;
+        driver.bytes.update(vec![], vec![watch], &[plan]).await;
+        bulk.close().await?;
+        eventually("bulk closed", || driver.pairs[&id].data.senders().closed()).await?;
+        // The pump cannot tell which control channel the driver will retain.
+        let duplicate = right.create_channel("piik-room").await?;
+        ensure!(right.offer().await?.is_none());
+        let duplicate_event = loop {
+            if let event @ Event::Channel(..) = events.recv().await.context("pair ended")? {
+                break event;
+            }
+        };
+        ensure!(matches!(duplicate.poll().await, Some(ChannelEvent::Open)));
+        let fresh = right.create_channel("piik-file").await?;
+        ensure!(right.offer().await?.is_none());
+        let replacement = loop {
+            if let event @ Event::Channel(..) = events.recv().await.context("pair ended")? {
+                break event;
+            }
+        };
+        ensure!(matches!(fresh.poll().await, Some(ChannelEvent::Open)));
+        ensure!(matches!(&replacement, Event::Channel(_, _, Some(done)) if done.receiver_count() == 2));
+        driver.event(duplicate_event).await?;
+        ensure!(matches!(duplicate.poll().await, Some(ChannelEvent::Close)));
+        // The remote can already send its next pull. Hold the driver's channel
+        // event while the independent control reader is free to run.
+        let request = Uuid::new_v4();
+        let pull = control(&ByteKey::Watch(key), request, Ask::Pull(GATED_OFFSET, 32));
+        let bytes = piik_core::byte_delivery::encode_control(&pull).map_err(anyhow::Error::msg)?;
+        ensure!(control_lane.write(false, bytes, MessageScope::Bytes(None), false).await?);
+        ensure!(tokio::time::timeout(Duration::from_millis(250), entered.notified()).await.is_err(),
+            "pull overtook bulk replacement");
+        driver.event(replacement).await?;
+        entered.notified().await;
+        release.notify_one();
+        let Some(ChannelEvent::Message(bytes)) = fresh.poll().await else {
+            anyhow::bail!("missing reply on the new bulk lane");
+        };
+        ensure!(request_of(&bytes)? == request && bytes.ends_with(&source_bytes(GATED_OFFSET, 32)));
+        Ok::<_, anyhow::Error>(())
+    }).await;
+    right.close().await?;
+    driver.close().await?;
+    result?
+}
+
+#[tokio::test]
 async fn one_rejected_sctp_reply_settles_without_losing_the_other_request() -> Result<()> {
     use support::endpoint;
     let (mut driver, mut driver_events, _commands, _stop) = super::driver();
@@ -167,7 +251,7 @@ async fn one_rejected_sctp_reply_settles_without_losing_the_other_request() -> R
         left.accept(answer.kind, sdp.replace(maximum, "a=max-message-size:1024")).await?;
         let mut remote = std::collections::HashMap::new();
         while remote.len() < 2 {
-            if let Event::Channel(_, channel) = within("remote channel", events.recv()).await? {
+            if let Event::Channel(_, channel, _) = within("remote channel", events.recv()).await? {
                 remote.insert(channel.label.clone(), channel);
             }
         }
@@ -273,7 +357,7 @@ async fn watch_reader_transfers_ranges_and_cancels_on_authority_retirement() -> 
     }
     let remote_bulk = tokio::time::timeout(Duration::from_secs(5), async {
         while let Some(event) = events.recv().await {
-            if let Event::Channel(_, channel) = event {
+            if let Event::Channel(_, channel, _) = event {
                 return Ok::<_, anyhow::Error>(channel);
             }
         }
@@ -907,32 +991,58 @@ async fn a_full_queue_reports_busy_once_for_a_request() -> Result<()> {
 #[tokio::test]
 async fn a_lane_that_closes_and_opens_again_resumes_a_waiting_read() -> Result<()> {
     let mut relayed = Relayed::new(8).await?;
+    // The control writer queues pulls even before the channel opens.
+    relayed.upstream.control_token = Uuid::new_v4();
+    let control = relayed.upstream.link.bind(
+        Lane::Control,
+        relayed.upstream.control_token,
+        relayed.channel.clone(),
+    );
     let file = relayed.file.clone();
     let request = Uuid::new_v4();
     relayed.ask(&file, request, Ask::Pull(0, 10)).await;
-    within("first pull", relayed.upstream.control.recv()).await?;
+    let first = within("first pull", relayed.upstream.control.recv()).await?;
 
-    // The upstream's bulk lane closes before it answers. The read waits: nothing is
-    // sent to either peer, and a plan does not bring the upstream back.
+    // Bulk closes with a pull still in the reliable control queue.
     relayed.upstream.bulk_ready.set(false);
     relayed
         .receiver
         .closed(relayed.upstream.peer, Lane::Bulk, relayed.upstream.bulk_token)
         .await;
-    relayed.settle().await;
-    ensure!(relayed.upstream.control.try_recv().is_err());
-    ensure!(relayed.consumer.control.try_recv().is_err());
-
-    // The lane opens again: the read is pulled again and answered.
+    // Rebind immediately, before the actor can take another turn.
     relayed.upstream.bulk_token = Uuid::new_v4();
     relayed.upstream.bulk_ready = relayed.upstream.link.bind(
         Lane::Bulk,
         relayed.upstream.bulk_token,
         relayed.channel.clone(),
     );
+    relayed.settle().await;
+    control.set(true);
+    relayed.origin.peer_lost(relayed.session);
+    let first = decode_control(&first.bytes).map_err(anyhow::Error::msg)?;
+    let effects = relayed.origin.control(relayed.session, first);
+    let [ByteEffect::Read { request_id: old, .. }] = effects.as_slice() else {
+        anyhow::bail!("late pull did not start its origin read");
+    };
+    let cancel = relayed.upstream.control.try_recv().context("cancel before repull")?;
+    let cancel = decode_control(&cancel.bytes).map_err(anyhow::Error::msg)?;
+    let cancelled = relayed.origin.control(relayed.session, cancel);
+    ensure!(cancelled.iter().any(|effect| matches!(effect,
+        ByteEffect::CancelRead { request_id } if request_id == old)));
+    ensure!(relayed.upstream.control.try_recv().is_err());
+    ensure!(relayed.consumer.control.try_recv().is_err());
+
+    // The lane opens again: the read is pulled again and answered.
     relayed.upstream.bulk_ready.set(true);
+    relayed.origin.peer_ready(relayed.session);
     relayed.receiver.opened(relayed.upstream.peer).await;
+    // A second caller joining and leaving the same range must not cancel the retry.
+    let other = Uuid::new_v4();
+    relayed.ask(&file, other, Ask::Pull(0, 10)).await;
+    relayed.ask(&file, other, Ask::Cancel).await;
+    relayed.settle().await;
     relayed.serve().await?;
+    ensure!(relayed.upstream.control.try_recv().is_err());
     let resumed = within("the resumed read's reply", relayed.consumer.bulk.recv()).await?;
     ensure!(request_of(&resumed.bytes)? == request);
 
@@ -948,4 +1058,124 @@ async fn a_lane_that_closes_and_opens_again_resumes_a_waiting_read() -> Result<(
     ensure!(request_of(&queued.bytes)? == early);
     ensure!(relayed.consumer.control.try_recv().is_err());
     relayed.close().await
+}
+
+#[tokio::test]
+async fn replacing_a_closed_bulk_lane_retires_its_active_and_queued_frames() -> Result<()> {
+    let mut relayed = Relayed::new(8).await?;
+    for offset in [0, 10] {
+        relayed.ask(&relayed.watch, Uuid::new_v4(), Ask::Pull(offset, 10)).await;
+        relayed.serve().await?;
+    }
+    let active = within("active frame", relayed.consumer.bulk.recv()).await?;
+    relayed.settle().await;
+    ensure!(active.scope.allowed() && relayed.consumer.queue.queued() == 1);
+
+    let lane = &mut relayed.consumer;
+    let old = lane.bulk_token;
+    lane.bulk_ready.set(false);
+    relayed.receiver.closed(lane.peer, Lane::Bulk, old).await;
+    lane.bulk_token = Uuid::new_v4();
+    lane.bulk_ready = lane.link.bind(Lane::Bulk, lane.bulk_token, relayed.channel.clone());
+    lane.bulk_ready.set(true);
+    relayed.receiver.opened(lane.peer).await;
+    relayed.settle().await;
+    ensure!(!active.scope.allowed() && relayed.consumer.queue.queued() == 0);
+
+    let fresh = Uuid::new_v4();
+    relayed.ask(&relayed.watch, fresh, Ask::Pull(20, 10)).await;
+    relayed.serve().await?;
+    relayed.settle().await;
+    relayed.receiver.closed(relayed.consumer.peer, Lane::Bulk, old).await;
+    let frame = within("fresh frame", relayed.consumer.bulk.recv()).await?;
+    ensure!(request_of(&frame.bytes)? == fresh);
+    relayed.close().await
+}
+
+#[tokio::test]
+async fn the_control_fifo_reserves_room_for_cancel() -> Result<()> {
+    use piik_core::byte_delivery::{control_queue_frames, CONTROL_QUEUE};
+    let mut f = Relayed::new(CONTROL_QUEUE).await?;
+    let request = Uuid::new_v4();
+    f.ask(&f.watch, request, Ask::Pull(0, 10)).await;
+    f.ask(&f.watch, Uuid::new_v4(), Ask::Pull(10, 10)).await;
+    for _ in 0..(control_queue_frames(false) - 2) / 2 {
+        let id = Uuid::new_v4();
+        f.ask(&f.file, id, Ask::Pull(0, 10)).await;
+        f.ask(&f.file, id, Ask::Cancel).await;
+    }
+    f.settle().await;
+    ensure!(f.upstream.control.len() == control_queue_frames(false));
+    let refused = Uuid::new_v4();
+    f.ask(&f.watch, refused, Ask::Pull(20, 10)).await;
+    f.ask(&f.watch, request, Ask::Cancel).await;
+    f.settle().await;
+    ensure!(error(&f.consumer.control.try_recv()?.bytes)? == (refused, "busy".into()));
+    ensure!(f.upstream.control.len() == control_queue_frames(false) + 1);
+    let mut tail = f.upstream.control.try_recv()?;
+    while let Ok(next) = f.upstream.control.try_recv() {
+        tail = next;
+    }
+    ensure!(matches!(decode_control(&tail.bytes), Ok(ControlFrame::Watch(ByteControl::Cancel { .. }))));
+    f.close().await
+}
+
+#[tokio::test]
+async fn bulk_loss_does_not_cancel_a_batch_of_unsent_pulls() -> Result<()> {
+    let mut f = Relayed::new(8).await?;
+    f.delivery.update(vec![], vec![f.watch_plan.clone()], &f.pairs).await;
+    f.ask(&f.watch, Uuid::new_v4(), Ask::Pull(0, 10)).await;
+    let sent = within("sent watch pull", f.upstream.control.recv()).await?;
+    let ControlFrame::Watch(ByteControl::Pull { request_id, .. }) =
+        decode_control(&sent.bytes).map_err(anyhow::Error::msg)? else { anyhow::bail!("watch pull") };
+    for offset in [0, 10] {
+        f.ask(&f.file, Uuid::new_v4(), Ask::Pull(offset, 10)).await;
+    }
+    // The next plan admits both pulls before the close event reaches the actor.
+    f.upstream.bulk_ready.set(false);
+    f.settle().await;
+    let cancel = f.upstream.control.try_recv()?;
+    ensure!(matches!(decode_control(&cancel.bytes), Ok(ControlFrame::Watch(
+        ByteControl::Cancel { request_id: id, .. })) if id == request_id));
+    ensure!(f.upstream.control.try_recv().is_err());
+    f.close().await
+}
+
+#[tokio::test]
+async fn a_lost_consumer_withdraws_unsent_pulls_to_other_peers() -> Result<()> {
+    let mut f = Relayed::new(8).await?;
+    // The two peers supply different resources to each other through this relay.
+    f.delivery.update(vec![], vec![], &f.pairs).await;
+    f.file_plan.upstream = Some(f.consumer.peer);
+    f.file_plan.source_id = Some(f.consumer.peer);
+    f.file_plan.downstream = vec![f.upstream.peer];
+    let file = control(&f.file, Uuid::new_v4(), Ask::Pull(0, 10));
+    f.receiver.control(f.upstream.peer, f.upstream.control_token, file).await;
+    f.ask(&f.watch, Uuid::new_v4(), Ask::Pull(0, 10)).await;
+    f.ask(&f.watch, Uuid::new_v4(), Ask::Pull(10, 10)).await;
+
+    // A second downstream still wants the next range from the same upstream.
+    let other = Uuid::new_v4();
+    let link = DataLink::new(Uuid::new_v4(), mpsc::channel(1).0);
+    let token = Uuid::new_v4();
+    link.bind(Lane::Control, token, f.channel.clone()).set(true);
+    f.delivery.attach(other, link.senders()).await;
+    f.pairs.push(pair(other, &f.watch_plan.room_id));
+    f.watch_plan.downstream.push(other);
+    f.delivery.update(vec![], vec![], &f.pairs).await;
+    let shared = control(&f.watch, Uuid::new_v4(), Ask::Pull(10, 10));
+    f.receiver.control(other, token, shared).await;
+
+    // Admitting both together discovers the lost file supplier first. It was
+    // the only consumer of the watch range still waiting in this batch.
+    f.consumer.bulk_ready.set(false);
+    f.settle().await;
+    f.settle().await;
+    let kept = f.upstream.control.try_recv()?;
+    ensure!(matches!(decode_control(&kept.bytes), Ok(ControlFrame::Watch(
+        ByteControl::Pull { offset: 10, .. }))));
+    ensure!(f.upstream.control.try_recv().is_err(), "unexpected upstream control");
+    ensure!(f.consumer.control.try_recv().is_err());
+    link.close().await;
+    f.close().await
 }

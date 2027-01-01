@@ -101,7 +101,7 @@ A person can share a cloud-drive link today. A future bot or integration can cop
 | Evidence available to this reader | Action |
 | --- | --- |
 | A Windows App download completed on this device | **Reveal in folder** selects the saved file in Explorer. The built-in local channel can do this directly; external channels still require confirmation. If the saved copy is missing, clear that action and allow another download when file bytes are available |
-| A Browser accepted a download request | Direct the recipient to browser downloads for its progress and save location |
+| A Browser accepted a download request | Leave the progress and save location to the browser, and keep offering **Download** |
 | The sender can supply the original, or Piik can read a verified local copy | Download or view the original on this device |
 | No original can be fetched or read locally | Show that the original is temporarily unavailable. Keep the filename and thumbnail visible and allow a retry when the sender’s original becomes available |
 | A member published a separate external link | Open the link under its provider's access rules |

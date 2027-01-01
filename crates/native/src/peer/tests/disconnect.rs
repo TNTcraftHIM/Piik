@@ -348,3 +348,122 @@ async fn healthy_ice_restart_keeps_the_established_transport_while_consent_is_re
     runtime.close().await;
     result
 }
+
+#[tokio::test]
+async fn remote_bulk_can_arrive_before_the_old_close_notification() -> Result<()> {
+    let mut f = Fixture::new(vp8()).await?;
+    let result = tokio::time::timeout(Duration::from_secs(15), async {
+        let id = f.sink;
+        f.until(|f| f.driver.pairs[&id].data.senders().open()).await?;
+        let pair = f.driver.pairs.get_mut(&id).unwrap();
+        pair.polite = true;
+        let control = pair.dc.as_ref().unwrap().0;
+        let (old, channel, _) = pair.bulk.as_ref().unwrap();
+        let old = *old;
+        let channel = channel.clone();
+        let remote = f.remote[&id].clone();
+        remote.call(|engine| {
+            let old = engine.channels.values()
+                .find(|c| c.config.label == "piik-file")
+                .and_then(|c| c.id).context("missing remote bulk")?;
+            engine.rtc.direct_api().close_data_channel(old);
+            Ok(())
+        }).await?;
+        while !channel.closed.load(Ordering::Acquire) {
+            tokio::task::yield_now().await;
+        }
+
+        // Deliver the actual DCEP event before the queued close for the old binding.
+        let fresh = remote.create_channel("piik-file").await?;
+        ensure!(remote.offer().await?.is_none());
+        let mut pending = Vec::new();
+        let (replacement, installed) = loop {
+            match f.events.recv().await.context("event stream ended")? {
+                Event::Channel(pair, dc, installed) if pair == id && dc.label == "piik-file" => break (dc, installed),
+                other => pending.push(other),
+            }
+        };
+        f.driver.event(Event::Channel(id, replacement.clone(), installed)).await?;
+        let token = f.driver.pairs[&id].bulk.as_ref().context("missing bulk")?.0;
+        ensure!(token != old && !replacement.closed.load(Ordering::Acquire), "replacement refused");
+        for event in pending {
+            f.driver.event(event).await?;
+        }
+        f.driver.event(Event::Bulk(id, old, true)).await?;
+        ensure!(matches!(fresh.poll().await, Some(ChannelEvent::Open)));
+        f.until(|f| f.driver.pairs[&id].data.senders().open()).await?;
+        let pair = &f.driver.pairs[&id];
+        ensure!(pair.dc.as_ref().unwrap().0 == control);
+        ensure!(pair.bulk.as_ref().unwrap().0 == token);
+        crate::peer::tests::support::exchange(&replacement, &fresh, "replacement").await?;
+        Ok::<_, anyhow::Error>(())
+    }).await;
+    f.close().await;
+    result?
+}
+
+#[tokio::test]
+async fn bulk_after_disconnect_reopens_without_another_plan() -> Result<()> {
+    for case in ["resume", "late control", "polite", "no rooms", "failed", "no control", "never opened"] {
+        bulk_reconnect_case(case).await.with_context(|| case)?;
+    }
+    Ok(())
+}
+
+async fn bulk_reconnect_case(case: &'static str) -> Result<()> {
+    let mut f = Fixture::new(vp8()).await?;
+    let result = async {
+        let id = f.sink;
+        f.until(|f| {
+            let p = &f.driver.pairs[&id];
+            p.connected() && p.data.senders().open()
+        }).await?;
+        let pair = &f.driver.pairs[&id];
+        let state = pair.state.clone();
+        let old = pair.bulk.as_ref().unwrap().0;
+        ensure!(!pair.polite);
+        state.store(PeerState::Disconnected as u8, Ordering::Release);
+        f.driver.event(Event::State(id, PeerState::Disconnected)).await?;
+        let pair = f.driver.pairs.get_mut(&id).unwrap();
+        let (token, dc, _) = pair.dc.as_ref().unwrap();
+        let token = *token;
+        let opening = (case == "late control").then(|| {
+            pair.data.bind(crate::data::Lane::Control, token, dc.clone())
+        });
+        match case {
+            "polite" => pair.polite = true,
+            "no control" => pair.data.unbind(crate::data::Lane::Control),
+            _ => {}
+        }
+        f.driver.event(Event::Bulk(id, old, case != "never opened")).await?;
+        ensure!(f.driver.pairs[&id].bulk.is_none());
+        if case == "no rooms" {
+            let mut plan = f.driver.pairs[&id].plan.clone();
+            plan.rooms.clear();
+            f.driver.apply_pair(plan).await?;
+        } else if case == "failed" {
+            f.driver.fail_room_data(id).await;
+        }
+        state.store(PeerState::Connected as u8, Ordering::Release);
+        f.driver.event(Event::State(id, PeerState::Connected)).await?;
+        if let Some(opening) = opening {
+            ensure!(f.driver.pairs[&id].bulk.is_none());
+            opening.set(true);
+            f.driver.event(Event::Dc(id, Uuid::new_v4(), true)).await?;
+            ensure!(f.driver.pairs[&id].bulk.is_none());
+            f.driver.event(Event::Dc(id, token, true)).await?;
+        } else if case != "resume" {
+            ensure!(f.driver.pairs[&id].bulk.is_none());
+            return Ok(());
+        }
+        let next = f.driver.pairs[&id].bulk.as_ref().context("bulk missing after reconnect")?.0;
+        ensure!(next != old);
+        f.driver.event(Event::Bulk(id, old, true)).await?;
+        f.driver.event(Event::State(id, PeerState::Connected)).await?;
+        ensure!(f.driver.pairs[&id].bulk.as_ref().unwrap().0 == next);
+        f.until(|f| f.driver.pairs[&id].data.senders().open()).await?;
+        Ok(())
+    }.await;
+    f.close().await;
+    result
+}

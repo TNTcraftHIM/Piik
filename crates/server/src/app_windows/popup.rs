@@ -23,14 +23,14 @@ pub(super) fn builder(
 #[derive(Clone, Deserialize)]
 #[serde(tag = "kind", rename_all = "lowercase")]
 pub(super) enum Message {
-    Panel { width: f64, height: f64 },
+    Panel { width: f64, height: f64, scale: f64 },
 }
 
 impl Message {
-    pub(super) fn panel_size(&self) -> Option<LogicalSize<f64>> {
-        let Self::Panel { width, height } = *self;
-        (width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0)
-            .then_some(LogicalSize::new(width, height))
+    pub(super) fn panel_size(&self, controls: &WindowControls) -> Option<tao::dpi::PhysicalSize<u32>> {
+        let Self::Panel { width, height, scale } = *self;
+        (width.is_finite() && height.is_finite() && width > 0.0 && height > 0.0 && scale.is_finite() && scale > 0.0)
+            .then(|| caption::window_size(LogicalSize::new(width, height), controls).to_physical::<u32>(scale))
     }
 }
 
@@ -106,24 +106,27 @@ mod tests {
 
     #[test]
     fn panel_requires_its_explicit_kind_and_valid_content_geometry() {
+        let controls = WindowControls { width: 176., height: 58. };
         let message: Message =
-            serde_json::from_str(r#"{"kind":"panel","width":304,"height":346,"future":true}"#).unwrap();
-        assert_eq!(message.panel_size(), Some(LogicalSize::new(304.0, 346.0)));
+            serde_json::from_str(r#"{"kind":"panel","width":304,"height":346,"scale":1.25,"future":true}"#).unwrap();
+        assert_eq!(message.panel_size(&controls), Some(tao::dpi::PhysicalSize::new(380, 505)));
         assert!(
             serde_json::from_str::<Message>(r#"{"kind":"login","width":304,"height":346}"#)
                 .is_err()
         );
         assert!(Message::Panel {
             width: 0.0,
-            height: 346.0
+            height: 346.0,
+            scale: 1.0,
         }
-        .panel_size()
+        .panel_size(&controls)
         .is_none());
         assert!(Message::Panel {
             width: f64::NAN,
-            height: 346.0
+            height: 346.0,
+            scale: 1.0,
         }
-        .panel_size()
+        .panel_size(&controls)
         .is_none());
     }
 }

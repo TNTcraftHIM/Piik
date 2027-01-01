@@ -6,8 +6,64 @@ import { githubSlug } from "../scripts/markdown-slug.mjs";
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { THEME_STORAGE_KEY } from "../src/client/ui/theme";
+import { resolve } from "node:path";
+import { sectionAnchors } from "../site/docs/section-anchors.mjs";
+import { diagnosisGuide, diagnosisGuideLabel, guideSections, type ChannelHelpTopic } from "../src/client/ui/diagnosis";
+import { t } from "../src/client/ui/copy";
 
 describe("reader documentation publication", () => {
+  it("aligns every diagnosis topic with site/docs/section-anchors.mjs, real headings in both EN/ZH guides, and bilingual guide labels", () => {
+    const repoRoot = resolve(import.meta.dirname, "..");
+    const headingAnchors = (source: string, anchors: ReadonlyMap<string, string>) => {
+      let fence: string | null = null;
+      const counts = new Map<string, number>();
+      const resolved = new Set<string>();
+      for (const line of readFileSync(resolve(repoRoot, source), "utf8").split(/\r?\n/u)) {
+        const marker = /^\s*(`{3,}|~{3,})/u.exec(line)?.[1] ?? null;
+        if (fence) {
+          if (marker && marker[0] === fence[0] && marker.length >= fence.length) fence = null;
+          continue;
+        }
+        if (marker) { fence = marker; continue; }
+        const heading = /^(#{1,6})\s+(.+?)\s*#*\s*$/u.exec(line)?.[2];
+        if (!heading) continue;
+        const base = githubSlug(heading);
+        if (!base) continue;
+        const count = counts.get(base) ?? 0;
+        counts.set(base, count + 1);
+        const slug = count === 0 ? base : `${base}-${count}`;
+        const id = anchors.get(slug);
+        if (id) resolved.add(id);
+      }
+      return resolved;
+    };
+    const cache = new Map<string, Set<string>>();
+    for (const [topic, [page, anchor]] of Object.entries(guideSections) as [ChannelHelpTopic, readonly [string, string]][]) {
+      const entries = sectionAnchors[`${page}.md` as keyof typeof sectionAnchors];
+      expect(entries, `${topic}: page ${page}.md`).toBeDefined();
+      if (anchor) {
+        expect(entries.some(([id]) => id === anchor), `${topic}: ${page}.md#${anchor}`).toBe(true);
+        for (const docPath of [`${page}.md`, `zh/${page}.md`]) {
+          const docPage = pages.find(candidate => candidate.path === docPath);
+          expect(docPage, `${topic}: published page ${docPath}`).toBeDefined();
+          let resolved = cache.get(docPath);
+          if (!resolved) {
+            resolved = headingAnchors(docPage!.source, docPage!.anchors);
+            cache.set(docPath, resolved);
+          }
+          expect(resolved.has(anchor), `${topic}: missing real heading for #${anchor} in ${docPage!.source}`).toBe(true);
+        }
+      }
+      const labelKey = diagnosisGuideLabel(topic);
+      expect(t("zh", labelKey).trim(), `zh ${topic}`).not.toBe("");
+      expect(t("en", labelKey).trim(), `en ${topic}`).not.toBe("");
+      for (const lang of ["zh", "zh-Hant", "en", "ja", "ko"]) {
+        const prefix = lang === "zh" || lang === "zh-Hant" ? "zh/" : "";
+        expect(diagnosisGuide(topic, lang)).toBe(`https://piik.tv/docs/${prefix}${page}.html${anchor && `#${anchor}`}`);
+      }
+    }
+  });
+
   it("omits the repository language row while keeping ordinary linked instructions", () => {
     const title = "# Join a room\n\n";
     const navigation = "English · [简体中文](./joining.zh-CN.md)";
@@ -55,6 +111,14 @@ describe("reader documentation publication", () => {
     const homepage = readFileSync(new URL("../site/index.html", import.meta.url), "utf8");
     const footer = homepage.match(/<footer\b[^>]*>[\s\S]*?<\/footer>/)?.[0];
     expect(footer).toContain('data-doc-page="privacy.html"');
+  });
+
+  it("lets the website theme button take its name from the visible target caption", () => {
+    const main = readFileSync(new URL("../site/main.js", import.meta.url), "utf8");
+    const build = readFileSync(new URL("../scripts/build-website.mjs", import.meta.url), "utf8");
+    expect(build).toContain('locale.copy[`theme.${target}.short`]');
+    expect(main).not.toMatch(/theme\.setAttribute\(['"]aria-label['"]/);
+    expect(build).not.toContain('locale.copy[`theme.${target}`]');
   });
 
   it("uses the shared appearance key before the native documentation runtime starts", () => {

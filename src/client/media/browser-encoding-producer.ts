@@ -1,12 +1,12 @@
 import { parse, write } from "sdp-transform";
 import { debugError, debugEvent } from "../lib/debug";
-import { debugRemoteTrickle, debugRtcFailure, debugRtcStats, debugTrack, debugTrackSample, observeDebugConnection, receiveRemoteDescription } from "../lib/debug-webrtc";
+import { debugRemoteTrickle, debugRtcFailure, debugRtcStats, debugTrack, debugTrackSample, observeDebugConnection, readRtcSample, receiveRemoteDescription } from "../lib/debug-webrtc";
 import { addRemoteIceCandidate } from "../webrtc/remote-ice-candidate";
 import { normalizeVideoOfferSdp, withoutVideoOrientation } from "../webrtc/video-codec";
-import { encodedStreams } from "./browser-encoding-output";
+import { encodedStreams, endEncodedStream } from "./browser-encoding-output";
 import {
   applyVideoCaptureProfile, configureVideoSender, needsStartupVideoProfile,
-  screenContentHint, senderCaptureScale, STARTUP_VIDEO_ENCODED_FRAMES,
+  sameCaptureCeiling, screenContentHint, senderCaptureScale, STARTUP_VIDEO_ENCODED_FRAMES,
   videoQualitySettingsEqual, type VideoSenderProfile,
 } from "./quality";
 import { cloneSenderVideoTrack, senderCaptureTrack, stopSenderVideoTrack } from "./sender-video-track";
@@ -27,13 +27,16 @@ export class BrowserEncodingProducer {
   private readonly streamAbort = new AbortController();
   private streamWriter: WritableStreamDefaultWriter<RTCEncodedVideoFrame> | null = null;
   private parameterTail = Promise.resolve();
+  private queuedKey?: Promise<void>;
+  private deliveredKeys = 0;
   private disposed = false;
   private paused: boolean;
   private budget: number;
   private startupPending: boolean;
   private startupFrames: number | undefined;
   private startupTimer: ReturnType<typeof setTimeout> | undefined;
-  private applied: { capture: VideoSenderProfile; sender: VideoSenderProfile; scale: number; startup: boolean } | null = null;
+  private captured?: VideoSenderProfile;
+  private applied?: { sender: VideoSenderProfile; scale: number; startup: boolean };
 
   constructor(
     readonly source: MediaStreamTrack,
@@ -74,6 +77,10 @@ export class BrowserEncodingProducer {
           this.startupFrames = Math.min(STARTUP_VIDEO_ENCODED_FRAMES, this.startupFrames + 1);
         }
         // Outputs clone synchronously before the local decoder consumes the original.
+        if (frame.type === "key" && frame.data.byteLength) {
+          this.deliveredKeys++;
+          this.queuedKey = undefined;
+        }
         this.onFrame(frame);
         await writer.write(frame);
       } }), { signal: this.streamAbort.signal }).then(this.fail, this.fail).finally(() => {
@@ -89,12 +96,17 @@ export class BrowserEncodingProducer {
         video.srcObject = new MediaStream([received]);
         void video.play().catch(this.fail);
       };
+      // ICE can connect on an earlier candidate while start still awaits another.
+      let setupComplete = false;
+      const checkConnected = () => {
+        if (setupComplete && send.connectionState === "connected" && receive.connectionState === "connected") {
+          this.clearStartupTimer();
+        }
+      };
       for (const connection of [send, receive]) {
         connection.onconnectionstatechange = () => {
           if (connection.connectionState === "failed") this.fail();
-          else if (send.connectionState === "connected" && receive.connectionState === "connected") {
-            this.clearStartupTimer();
-          }
+          else checkConnected();
         };
       }
       const signal = this.streamAbort.signal;
@@ -128,6 +140,8 @@ export class BrowserEncodingProducer {
       await waitForConnectionOperation(signal, () => receiveRemoteDescription(send, receive.localDescription!)());
       await flushSend();
       this.checkAlive();
+      setupComplete = true;
+      checkConnected();
     } catch (error) {
       const retired = this.disposed;
       this.dispose();
@@ -144,15 +158,28 @@ export class BrowserEncodingProducer {
   }
 
   requestKey(): Promise<void> {
-    return this.serialize(async () => {
+    // Several outputs can select this producer together. Share only the last
+    // queued request, never one already sent or followed by a settings change.
+    if (this.queuedKey === this.parameterTail) return this.queuedKey.catch(this.fail);
+    const before = this.deliveredKeys, settings = this.applied;
+    const key = this.serialize(async () => {
+      if (this.queuedKey === key) this.queuedKey = undefined;
+      // All readers may have paused while an earlier parameter write was pending.
+      if (this.paused) return;
+      // An earlier request can supply all waiting outputs before this turn.
+      if (this.applied === settings && this.deliveredKeys !== before) return;
       const sender = this.requireSender();
       // Chromium's supported keyframe option is not yet in TypeScript's DOM declarations.
       const request = sender.setParameters as (parameters: RTCRtpSendParameters,
         options: { encodingOptions: Array<{ keyFrame: boolean }> }) => Promise<void>;
-      await request.call(sender, sender.getParameters(), { encodingOptions: [{ keyFrame: true }] });
+      const sent = this.deliveredKeys;
+      try { await request.call(sender, sender.getParameters(), { encodingOptions: [{ keyFrame: true }] }); }
+      catch (error) { if (this.deliveredKeys === sent) throw error; }
+    });
+    this.queuedKey = key;
     // Producer failure falls back to ordinary encoding on the same connection.
     // Its retired keyframe requests must not fail that outgoing connection.
-    }).catch(this.fail);
+    return key.catch(this.fail);
   }
 
   beginOutput(): void {
@@ -165,7 +192,7 @@ export class BrowserEncodingProducer {
     this.requireSender();
     const connection = this.send!;
     const input = this.input!;
-    const report = await waitForConnectionOperation(this.streamAbort.signal, () => connection.getStats()).catch((error) => {
+    const report = await waitForConnectionOperation(this.streamAbort.signal, () => readRtcSample(connection)).catch((error) => {
       if (!this.disposed) debugRtcFailure(connection, error);
       throw error;
     });
@@ -197,7 +224,7 @@ export class BrowserEncodingProducer {
     this.input?.removeEventListener("ended", this.fail);
     stopSenderVideoTrack(this.input);
     this.streamAbort.abort();
-    void this.streamWriter?.abort().catch(() => undefined);
+    if (this.streamWriter) endEncodedStream(this.streamWriter);
     this.streamWriter = null;
     for (const connection of [this.send, this.receive]) {
       if (!connection) continue;
@@ -254,23 +281,25 @@ export class BrowserEncodingProducer {
     const previous = this.applied;
     const startup = this.startupPending;
     const parameters = { ...profile, maxBitrate: Math.min(profile.maxBitrate, this.budget) };
-    const captureChanged = !previous || !videoQualitySettingsEqual(previous.capture, profile);
-    let scale = senderCaptureScale(profile, track);
-    const senderChanged = !previous || previous.scale !== scale || previous.startup !== startup || !videoQualitySettingsEqual(previous.sender, parameters);
-    if (!captureChanged && !senderChanged) return;
+    if (previous && previous.startup === startup && videoQualitySettingsEqual(previous.sender, parameters)
+      && previous.scale === senderCaptureScale(profile, track)) return;
+    const captureChanged = !this.captured || !sameCaptureCeiling(this.captured, profile);
     try {
-      if (captureChanged) await applyVideoCaptureProfile(track, profile);
-      this.checkAlive();
-      if (senderChanged) {
-        const applied = await configureVideoSender(sender, parameters, undefined, startup);
-        scale = applied.requested.scaleResolutionDownBy ?? 1;
-        if (applied.mismatches.length) throw new Error("capture_quality_unsupported");
+      if (captureChanged) {
+        await applyVideoCaptureProfile(track, profile);
+        this.captured = profile;
       }
       this.checkAlive();
-      this.applied = { capture: profile, sender: parameters, scale, startup };
+      const applied = await configureVideoSender(sender, parameters, undefined, startup);
+      if (applied.mismatches.length) throw new Error("capture_quality_unsupported");
+      this.checkAlive();
+      this.applied = { sender: parameters, scale: applied.requested.scaleResolutionDownBy ?? 1, startup };
       debugEvent("encoding-pool", "producer-configured", { producerId: this.id, profile, parameters, startup });
       if (captureChanged) debugTrack(track, { producerId: this.id });
     } catch (error) {
+      // A partial sender write invalidates its readback. The last successful
+      // capture ceiling still belongs to the input track.
+      this.applied = undefined;
       debugError("encoding-pool", "producer-settings-failed", error, { producerId: this.id, requested: profile, parameters, startup });
       throw error;
     }

@@ -47,7 +47,7 @@
         var lang = navigator.language || "en";
         try { lang = localStorage.getItem("piik:ui-lang") || lang; } catch (e) {}
         var copy = /^zh-(Hant|TW|HK|MO)/i.test(lang) ? ["zh-Hant", "頁面無法載入", "重新整理頁面", "返回啟動頁", "在瀏覽器中開啟", "疑難排解"]
-          : /^zh/i.test(lang) ? ["zh", "页面没能加载", "刷新页面", "返回启动页", "在浏览器中打开", "问题排查"]
+          : /^zh/i.test(lang) ? ["zh", "页面加载失败", "刷新页面", "返回启动页", "在浏览器中打开", "问题排查"]
           : /^ja/i.test(lang) ? ["ja", "ページを読み込めませんでした", "ページを再読み込み", "起動ページに戻る", "ブラウザーで開く", "トラブルシューティング"]
           : /^ko/i.test(lang) ? ["ko", "페이지를 불러오지 못했어요", "페이지 새로고침", "시작 페이지로 돌아가기", "브라우저에서 열기", "문제 해결"]
           : ["en", "Page couldn’t load", "Reload page", "Return to launcher", "Open in browser", "Troubleshooting"];

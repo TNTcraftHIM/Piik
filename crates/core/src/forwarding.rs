@@ -206,6 +206,17 @@ impl ForwardingBudget {
         Self { service, ..Self::default() }
     }
 
+    /// A requested screen can share a busy voice path before it has a send grant.
+    pub fn granted_screen_reference(
+        &self,
+        snapshot: &Snapshot,
+        rates: &SenderRates,
+        publication: Option<Uuid>,
+    ) -> Option<Uuid> {
+        rates.screen_reference(snapshot, publication, |pair, flow| self.screen_copies.contains(&(pair, flow)))
+            .map(|(pair, _)| pair)
+    }
+
     pub fn pending_screen_copy(&self) -> Option<PendingScreenCopy> {
         match self.screen_check {
             Some(ScreenCheck::Candidate(pending, None)) => Some(pending),
@@ -311,7 +322,7 @@ impl ForwardingBudget {
         limit: Option<u32>,
         snapshot: &mut Snapshot,
     ) -> Vec<Command> {
-        self.apply_snapshot(None, limit, None, snapshot, true)
+        self.apply_snapshot(limit, None, snapshot, true)
     }
 
     /// Apply all room grants together with an optional local App forwarding
@@ -323,7 +334,7 @@ impl ForwardingBudget {
         local_app: Option<&LocalAppForwarding>,
         snapshot: &mut Snapshot,
     ) -> Vec<Command> {
-        self.apply_snapshot(Some(session), limit, local_app, snapshot, true)
+        self.apply_snapshot(limit, local_app.map(|local| (session, local)), snapshot, true)
     }
 
     /// While signaling is recovering, only withdraw from the existing grants.
@@ -332,7 +343,7 @@ impl ForwardingBudget {
         limit: Option<u32>,
         snapshot: &mut Snapshot,
     ) {
-        self.apply_snapshot(None, limit, None, snapshot, false);
+        self.apply_snapshot(limit, None, snapshot, false);
     }
 
     /// Withdraw existing grants under a local App decision while signaling is
@@ -344,14 +355,13 @@ impl ForwardingBudget {
         local_app: Option<&LocalAppForwarding>,
         snapshot: &mut Snapshot,
     ) {
-        self.apply_snapshot(Some(session), limit, local_app, snapshot, false);
+        self.apply_snapshot(limit, local_app.map(|local| (session, local)), snapshot, false);
     }
 
     fn apply_snapshot(
         &mut self,
-        self_session: Option<Uuid>,
         limit: Option<u32>,
-        local_app: Option<&LocalAppForwarding>,
+        local_app: Option<(Uuid, &LocalAppForwarding)>,
         snapshot: &mut Snapshot,
         current: bool,
     ) -> Vec<Command> {
@@ -363,14 +373,12 @@ impl ForwardingBudget {
                 || snapshot.watch_bytes.iter().any(|w| &w.room_id == room)
         });
         let shared = snapshot.linked_forwarding.as_ref();
-        let matching_local = shared.and_then(|decision| {
-            local_app.filter(|local| local.app_session_id == decision.app_session_id)
+        let pending = shared.and_then(|decision| {
+            local_app.filter(|(_, local)| local.app_session_id == decision.app_session_id && decision.limit_seq < local.seq)
         });
-        let local_pending = shared
-            .zip(matching_local)
-            .is_some_and(|(decision, local)| decision.limit_seq < local.seq);
-        let limit = if local_pending {
-            match (self.previous_limit, matching_local.unwrap().limit) {
+        let local_pending = pending.is_some();
+        let limit = if let Some((_, local)) = pending {
+            match (self.previous_limit, local.limit) {
                 (Some(old), Some(new)) => Some(old.min(new)),
                 (Some(old), None) => Some(old),
                 (None, Some(new)) => Some(new),
@@ -394,26 +402,36 @@ impl ForwardingBudget {
         if (current && !local_pending) || lowering {
             self.previous_limit = limit;
         }
-        let kinds: BTreeMap<_, _> = snapshot.publications.iter()
-            .map(|p| (p.id, ForwardingKind::media(p.kind))).collect();
+        let publications: BTreeMap<_, _> = snapshot.publications.iter().map(|p| (p.id, p)).collect();
         let linked = &snapshot.linked_outputs;
         let media_contributes = |flow: &crate::wire::FlowBinding| {
             media_is_contribution(flow.input_flow_id, flow.presentation, flow.id, linked)
         };
         let mut requested = BTreeSet::new();
         let mut selected = BTreeSet::new();
-        for pair in &snapshot.pairs {
-            for flow in &pair.outgoing {
+        // The writer may still be processing a standalone refusal. Keep the lease
+        // out of both slot accounting and the send plan. A linked group owns its
+        // own checks and grants, even if the physical flow did not change.
+        let declined = std::mem::take(&mut self.declined_screen);
+        for pair in &mut snapshot.pairs {
+            pair.outgoing.retain(|flow| {
+                let Some(publication) = publications.get(&flow.publication_id) else { return true };
+                let key = (pair.id, flow.id);
+                if shared.is_none() && declined.contains(&key) && !publication.paused && !flow.presentation
+                    && !linked.local_media.contains(&flow.id)
+                {
+                    self.declined_screen.insert(key);
+                    return false;
+                }
                 if media_contributes(flow) {
-                    if let Some(kind) = kinds.get(&flow.publication_id) {
-                        let slot = (*kind, pair.peer_id);
-                        requested.insert(slot);
-                        if lowering && flow.selected {
-                            selected.insert(slot);
-                        }
+                    let slot = (ForwardingKind::media(publication.kind), pair.peer_id);
+                    requested.insert(slot);
+                    if lowering && flow.selected {
+                        selected.insert(slot);
                     }
                 }
-            }
+                true
+            });
         }
         for plan in &snapshot.files {
             if let Some(target) = file_contribution(plan) {
@@ -465,9 +483,7 @@ impl ForwardingBudget {
                 true
             }
         });
-        if current && !local_pending {
-            self.previous_link = link;
-        } else if local_pending && !same_app {
+        if (current && !local_pending) || (local_pending && !same_app) {
             self.previous_link = link;
         }
 
@@ -475,8 +491,7 @@ impl ForwardingBudget {
             if decision.limit.is_some() {
                 requested.retain(|slot| decision.admitted.contains(slot));
             }
-            if local_pending {
-                let local = matching_local.unwrap();
+            if let Some((sender, local)) = pending {
                 if decision.limit_seq < local.min_valid_seq {
                     // This endpoint missed a withdrawal that invalidated older
                     // physical assignments; retire contributing sends until its
@@ -487,13 +502,9 @@ impl ForwardingBudget {
                         requested.retain(|slot| self.admitted.contains(slot));
                     }
                     if let Some(retained) = &local.retained {
-                        if let Some(sender) = self_session {
-                            requested.retain(|&(kind, peer)| {
-                                retained.contains(&(sender, kind, recipient(peer)))
-                            });
-                        } else {
-                            requested.clear();
-                        }
+                        requested.retain(|&(kind, peer)| {
+                            retained.contains(&(sender, kind, recipient(peer)))
+                        });
                     } else if same_app {
                         if local.limit.is_some() {
                             requested.clear();
@@ -511,19 +522,14 @@ impl ForwardingBudget {
         let mut refused = BTreeSet::new();
         for pair in &mut snapshot.pairs {
             pair.outgoing.retain(|flow| {
-                let allowed = !media_contributes(flow)
-                    || kinds
-                        .get(&flow.publication_id)
-                        .is_some_and(|kind| admitted.contains(&(*kind, pair.peer_id)));
+                let publication = publications.get(&flow.publication_id);
+                let allowed = !media_contributes(flow) || publication
+                    .is_some_and(|p| admitted.contains(&(ForwardingKind::media(p.kind), pair.peer_id)));
                 if current && !allowed {
                     refused.insert((pair.id, flow.id));
-                    if let Some(publication) = snapshot
-                        .publications
-                        .iter()
-                        .find(|p| p.id == flow.publication_id)
-                    {
-                        self.limited_rooms
-                            .entry((publication.room_id.clone(), kinds[&publication.id])).or_default().insert(pair.peer_id);
+                    if let Some(p) = publication {
+                        self.limited_rooms.entry((p.room_id.clone(), ForwardingKind::media(p.kind)))
+                            .or_default().insert(pair.peer_id);
                     }
                 }
                 allowed
@@ -710,8 +716,11 @@ impl ForwardingBudget {
         // A paused screen sends nothing to measure and its room takes no capacity report:
         // it holds neither a check nor a refusal until it resumes.
         let paused = |key: &(Uuid, Uuid)| proposed.get(key).is_some_and(|request| request.3);
-        self.declined_screen.retain(|key| proposed.contains_key(key) && !paused(key));
         self.previous_standalone_extra = self.previous_standalone_extra.filter(|id| self.screen_copies.iter().any(|(_, flow)| flow == id));
+        // Keep the grant across pause, but require RTP proof only while that copy can send.
+        let previous = |budget: &Self| budget.previous_standalone_extra.filter(|id| {
+            budget.screen_copies.iter().any(|key| key.1 == *id && !paused(key))
+        });
         if current {
             self.screen_copies.extend(proposed.iter().filter_map(|(&key, (_, _, manual, _, contributes))| {
                 (*manual && (!local_pending || !*contributes)).then_some(key)
@@ -731,8 +740,8 @@ impl ForwardingBudget {
             let key = (pending.pair_id, pending.flow_id);
             if !current || local_pending || !proposed.contains_key(&key) || paused(&key) || self.screen_copies.contains(&key) {
                 self.screen_check = None;
-            } else if pending.previous_flow_id != self.previous_standalone_extra {
-                let pending = PendingScreenCopy { previous_flow_id: self.previous_standalone_extra, ..pending };
+            } else if pending.previous_flow_id != previous(self) {
+                let pending = PendingScreenCopy { previous_flow_id: previous(self), ..pending };
                 self.screen_check = Some(ScreenCheck::Candidate(pending, None));
             } else if let Some(CandidateResult::Measured(fits)) = result {
                 self.screen_check = None;
@@ -748,8 +757,10 @@ impl ForwardingBudget {
             }
         }
         if current && !local_pending {
-            for (&key, &(publication_id, _, _, _, _)) in &proposed {
-                if self.screen_copies.contains(&key) || self.declined_screen.contains(&key) {
+            // Resuming an existing copy keeps its grant. A new paused copy
+            // has no traffic and must not take a live screen's startup slot.
+            for (&key, &(publication_id, _, _, paused, _)) in &proposed {
+                if paused || self.screen_copies.contains(&key) || self.declined_screen.contains(&key) {
                     continue;
                 }
                 if self.screen_copies.len() < AUTO_SCREEN_STARTUP_COPIES {
@@ -759,9 +770,9 @@ impl ForwardingBudget {
                     {
                         self.screen_check = None;
                     }
-                } else if self.screen_check.is_none() && !paused(&key) {
+                } else if self.screen_check.is_none() {
                     let pending = PendingScreenCopy {
-                        pair_id: key.0, flow_id: key.1, publication_id, previous_flow_id: self.previous_standalone_extra, check_id: None,
+                        pair_id: key.0, flow_id: key.1, publication_id, previous_flow_id: previous(self), check_id: None,
                     };
                     self.screen_check = Some(ScreenCheck::Candidate(pending, None));
                 }
@@ -835,6 +846,163 @@ mod tests {
         assert!(budget.pending_screen_copy().is_none());
         assert!(budget.pending_screen_reference().is_none());
         assert!(budget.reported_candidate.is_none());
+    }
+
+    fn four_copies() -> crate::wire::Snapshot {
+        use crate::wire::{FlowBinding, PairInfo, PublicationInfo};
+        let id = Uuid::from_u128;
+        let mut state = crate::channel::Channel::new("owner".into(), vec![]).snapshot(id(1));
+        state.publications.push(PublicationInfo {
+            screen: None, id: id(2), room_id: "r".into(), session_id: id(1), user_id: id(1),
+            kind: Kind::Screen, paused: false, audience: vec![], video_settings: None,
+        });
+        state.pairs.extend((0..4).map(|offset| PairInfo {
+            id: id(10 + offset), peer_id: id(20 + offset), udp_preparation: None,
+            can_receive_large_h264: false,
+            can_receive_video_layers: false, rooms: vec!["r".into()], incoming: vec![],
+            outgoing: vec![FlowBinding {
+                id: id(30 + offset), publication_id: id(2), input_flow_id: None,
+                selected: true, presentation: false,
+            }],
+        }));
+        let host = crate::room::RoomRuntime::new(crate::RoomState::new(
+            "r".into(), "Room".into(), Default::default(), id(1),
+            crate::wire::RoomAccess::Public, false, None,
+        ).unwrap());
+        state.channel.rooms.push(host.snapshot(crate::identity::Member { user_id: id(1) }, id(1)).unwrap().room);
+        state
+    }
+
+    fn four_screens() -> crate::wire::Snapshot {
+        let mut state = four_copies();
+        for i in 1..4 {
+            let mut other = state.publications[0].clone();
+            other.id = Uuid::from_u128(2 + i as u128);
+            state.pairs[i].outgoing[0].publication_id = other.id;
+            state.publications.push(other);
+        }
+        state
+    }
+
+    #[test]
+    fn paused_requests_do_not_take_auto_startup_slots_before_their_first_grant() {
+        let mut state = four_screens();
+        let mut budget = ForwardingBudget::default();
+        state.publications[0].paused = true;
+        state.publications[1].paused = true;
+        for size in 1..=4 {
+            let mut next = state.clone();
+            next.pairs.truncate(size);
+            assert!(budget.apply(None, &mut next).is_empty());
+            let sent: Vec<_> = next.pairs.iter().flat_map(|p| &p.outgoing).map(|f| f.id).collect();
+            let expected: Vec<_> = state.pairs.iter().take(size).skip(2).map(|p| p.outgoing[0].id).collect();
+            assert_eq!(sent, expected);
+            assert!(budget.pending_screen_copy().is_none());
+        }
+        state.publications[0].paused = false;
+        state.publications[1].paused = false;
+        let mut resumed = state.clone();
+        assert!(budget.apply(None, &mut resumed).is_empty());
+        assert_eq!(resumed.pairs.iter().flat_map(|p| &p.outgoing).count(), 2);
+        let first = budget.pending_screen_copy().unwrap();
+        assert_eq!(first.flow_id, Uuid::from_u128(30));
+        assert!(budget.resolve_screen_copy(first, false));
+        assert_eq!(budget.apply(None, &mut state.clone()).len(), 1);
+        assert_eq!(budget.pending_screen_copy().unwrap().flow_id, Uuid::from_u128(31));
+    }
+
+    #[test]
+    fn granted_paused_copies_still_reserve_their_slots_on_resume() {
+        let mut state = four_screens();
+        let mut budget = ForwardingBudget::default();
+        let mut first = state.clone();
+        first.pairs.truncate(2);
+        assert!(budget.apply(None, &mut first).is_empty());
+        state.publications[0].paused = true;
+        state.publications[1].paused = true;
+        assert!(budget.apply(None, &mut state.clone()).is_empty());
+        let check = budget.pending_screen_copy().unwrap();
+        assert_eq!(check.flow_id, Uuid::from_u128(32));
+        assert!(budget.resolve_screen_copy(check, false));
+        assert_eq!(budget.apply(None, &mut state.clone()).len(), 1);
+        assert_eq!(budget.pending_screen_copy().unwrap().flow_id, Uuid::from_u128(33));
+        state.publications[0].paused = false;
+        state.publications[1].paused = false;
+        budget.apply(None, &mut state);
+        let sent: Vec<_> = state.pairs.iter().flat_map(|p| &p.outgoing).map(|f| f.id).collect();
+        assert_eq!(sent, [Uuid::from_u128(30), Uuid::from_u128(31)]);
+    }
+
+    #[test]
+    fn a_paused_extra_is_not_a_send_proof_for_another_live_screen() {
+        let id = Uuid::from_u128;
+        let mut state = four_copies();
+        let mut budget = ForwardingBudget::default();
+        let mut other = state.publications[0].clone();
+        other.id = id(3);
+        state.publications.push(other);
+        state.pairs[2].outgoing[0].publication_id = id(3);
+        assert!(budget.apply(None, &mut state.clone()).is_empty());
+        let third = budget.pending_screen_copy().unwrap();
+        assert!(budget.resolve_screen_copy(third, true));
+        assert!(budget.apply(None, &mut state.clone()).is_empty());
+        let active = budget.pending_screen_copy().unwrap();
+        assert_eq!(active.previous_flow_id, Some(third.flow_id));
+        let rates = SenderRates {
+            paths: [(id(10), PathRate { available_bps: Some(300), sent_bps: Some(100) })].into(),
+            outputs: [(id(30), 100)].into(),
+            sent_outputs: [id(30), id(31)].into(),
+            ..Default::default()
+        };
+        assert_eq!(rates.screen_copy_fits(&state, active, id(10)), None);
+        state.publications[1].paused = true;
+        assert!(budget.apply(None, &mut state.clone()).is_empty());
+        let paused = budget.pending_screen_copy().unwrap();
+        assert_eq!(rates.screen_copy_fits(&state, paused, id(10)), Some(true));
+        assert!(!budget.resolve_screen_copy(active, false));
+        state.publications[1].paused = false;
+        assert!(budget.apply(None, &mut state.clone()).is_empty());
+        assert!(!budget.resolve_screen_copy(paused, true));
+        assert_eq!(budget.pending_screen_copy(), Some(active));
+    }
+
+    #[test]
+    fn a_linked_screen_check_supersedes_a_standalone_refusal() {
+        use crate::wire::{LinkedForwarding, LinkedScreenAdmission};
+        let id = Uuid::from_u128;
+        let mut state = four_copies();
+        state.pairs.truncate(3);
+        let mut budget = ForwardingBudget::default();
+        budget.apply(None, &mut state.clone());
+        let old = budget.pending_screen_copy().unwrap();
+        assert!(budget.resolve_screen_copy(old, false));
+        assert!(matches!(budget.apply(None, &mut state.clone()).as_slice(),
+            [Command::FlowState { state: FlowState::CapacityUnavailable, .. }]));
+
+        // An App now owns admission, including the check on the unchanged third output.
+        let check_id = id(91);
+        state.linked_forwarding = Some(LinkedForwarding {
+            app_session_id: id(4), limit_seq: 0, limit: None, admitted: BTreeSet::new(),
+            group_admitted: BTreeSet::new(), group_selected: BTreeSet::new(), wake: BTreeMap::new(),
+            screen: Some(LinkedScreenAdmission {
+                granted: [id(30), id(31)].into(),
+                checking: Some(ScreenCopyCheck::Candidate { flow_id: old.flow_id, check_id }),
+            }),
+        });
+        let mut checking = state.clone();
+        budget.apply(None, &mut checking);
+        assert!(checking.pairs[2].outgoing.is_empty());
+        let next = budget.pending_screen_copy().expect("the group still needs its own check");
+        assert_eq!(next.check_id, Some(check_id));
+        assert!(!budget.resolve_screen_copy(old, true));
+        assert!(budget.resolve_screen_copy(next, true));
+        assert!(matches!(budget.apply(None, &mut state.clone()).as_slice(),
+            [Command::ScreenCopyChecked { check_id: check, .. }] if *check == check_id));
+        let group = state.linked_forwarding.as_mut().unwrap().screen.as_mut().unwrap();
+        group.checking = None;
+        group.granted.insert(next.flow_id);
+        budget.apply(None, &mut state);
+        assert_eq!(state.pairs[2].outgoing[0].id, old.flow_id);
     }
 
     #[test]

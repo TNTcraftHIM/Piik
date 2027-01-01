@@ -1,6 +1,6 @@
 import { afterEach, expect, it, vi } from "vitest";
 import { DEFAULT_ROOM_LAYOUT, readRoomPreferences, saveRoomPreferences } from "../src/client/lib/room-preferences";
-import { RoomInteractionSession } from "../src/client/lib/room-interactions";
+import { chatOverlay, setChatOverlay } from "../src/client/lib/chat-overlay";
 import { validateCustomFeedbackClip } from "../src/client/channel/feedback-clip";
 import { voiceShortcutsWithDefaults } from "../src/client/channel/voice-shortcut-binding";
 
@@ -8,10 +8,10 @@ afterEach(() => vi.unstubAllGlobals());
 
 function storage() {
   const values = new Map<string, string>();
-  vi.stubGlobal("window", { localStorage: {
+  vi.stubGlobal("window", Object.assign(new EventTarget(), { localStorage: {
     getItem: (key: string) => values.get(key) ?? null,
     setItem: (key: string, value: string) => values.set(key, value),
-  } });
+  } }));
   return values;
 }
 
@@ -21,11 +21,11 @@ it("keeps independent room-tool choices across reads without storing private run
   expect(readRoomPreferences().roomLayout).toBeUndefined();
   expect(readRoomPreferences().remoteTouchMode).toBe("direct");
   saveRoomPreferences({ roomLayout: "minimal", pictureFit: "cover", previewAutoPause: false, keyboardPage: "text", combineKeys: true });
-  saveRoomPreferences({ remoteControlMode: "password", remoteReleaseKey: 9, remoteStopKey: 8, remoteTouchMode: "trackpad",
-    voiceListeningVolume: 1.5, voiceInput: { deviceId: "", volume: 2, voiceProcessing: true } });
+  saveRoomPreferences({ remoteReleaseKey: 9, remoteStopKey: 8, remoteTouchMode: "trackpad",
+    voiceListeningVolume: 1.5, voiceInput: { deviceId: "", volume: 2, processing: "enhanced" } });
   expect(readRoomPreferences()).toMatchObject({ roomLayout: "minimal", pictureFit: "cover", previewAutoPause: false, keyboardPage: "text",
-    combineKeys: true, remoteControlMode: "password", remoteReleaseKey: 9, remoteStopKey: 8, remoteTouchMode: "trackpad",
-    voiceListeningVolume: 1.5, voiceInput: { deviceId: "", volume: 2, voiceProcessing: true } });
+    combineKeys: true, remoteReleaseKey: 9, remoteStopKey: 8, remoteTouchMode: "trackpad",
+    voiceListeningVolume: 1.5, voiceInput: { deviceId: "", volume: 2, processing: "enhanced" } });
 
   // Storage accepts only the preference contract, even if a caller supplies a
   // room snapshot with credentials, text or actual held input by mistake.
@@ -34,7 +34,7 @@ it("keeps independent room-tool choices across reads without storing private run
   }));
   const saved = JSON.parse([...values.values()][0]);
   expect(saved.overlayEnabled).toBe(true);
-  expect(saved.remoteControlMode).toBe("password");
+  expect(saved.remoteTouchMode).toBe("trackpad");
   for (const field of ["password", "grant", "text", "modifiers", "controller"]) expect(saved).not.toHaveProperty(field);
   expect([...values.values()][0]).not.toContain("private");
   expect(readRoomPreferences().pictureFit).toBe("cover");
@@ -78,6 +78,16 @@ it("defaults to Minimal without saving a choice until the viewer selects a layou
   }
 });
 
+it("stores only what someone chose, so a later default still arrives", () => {
+  const values = storage();
+  const written = () => JSON.parse(values.get("piik:room-preferences:v1")!);
+  expect(saveRoomPreferences({ pictureFit: "contain" })).toBe(true);
+  expect(written()).toEqual({ pictureFit: "contain" });
+  expect(saveRoomPreferences(({ voiceListeningVolume }) => ({ voiceListeningVolume: voiceListeningVolume / 2 }))).toBe(true);
+  expect(written()).toEqual({ pictureFit: "contain", voiceListeningVolume: .5 });
+  expect(readRoomPreferences()).toMatchObject({ pictureFit: "contain", voiceListeningVolume: .5, previewAutoPause: true });
+});
+
 it.each(["workspace", "quick"])("retires the %s layout while retaining independent preferences", retired => {
   const values = storage();
   const key = "piik:room-preferences:v1";
@@ -92,59 +102,54 @@ it.each(["workspace", "quick"])("retires the %s layout while retaining independe
   expect(written).not.toHaveProperty("sharingView");
 });
 
-it("adds stick defaults to existing preferences and persists only normalized positions", () => {
+it("keeps a person's on-screen gamepad and leaves a damaged one to its defaults", () => {
   const values = storage();
   const previous = { roomLayout: "minimal", pictureFit: "cover", remoteTouchMode: "trackpad" };
   values.set("piik:room-preferences:v1", JSON.stringify(previous));
   expect(readRoomPreferences()).toMatchObject({
-    ...previous, virtualSticksEnabled: true, stickPositions: {}, touchOnlySticks: false,
+    ...previous, remotePad: { shown: false, mode: "gamepad", layouts: {} },
   });
 
-  const sticks = {
-    virtualSticksEnabled: false,
-    stickPositions: { left: { x: 0, y: .25 }, right: { x: 1, y: .75 } },
-    touchOnlySticks: true,
-  };
-  expect(saveRoomPreferences(sticks)).toBe(true);
-  expect(saveRoomPreferences({ stickPositions: { left: { x: 1.1, y: 0 } } })).toBe(false);
-  expect(saveRoomPreferences({ stickPositions: { right: { x: 1, y: -.1 } } })).toBe(false);
-  expect(readRoomPreferences()).toMatchObject({ ...previous, ...sticks });
+  const control = { id: "KeyE", side: "right" as const, x: 1.2, y: 3, size: 1.2 };
+  const remotePad = { shown: true, mode: "keyboard" as const, opacity: .5, layouts: { "keyboard-wide": [control] } };
+  expect(saveRoomPreferences({ remotePad })).toBe(true);
+  expect(saveRoomPreferences({ remotePad: { ...remotePad, opacity: 0 } })).toBe(false);
+  expect(saveRoomPreferences({ remotePad: { ...remotePad, layouts: { "keyboard-wide": [control, control] } } })).toBe(false);
+  expect(readRoomPreferences()).toMatchObject({ ...previous, remotePad });
+
+  values.set("piik:room-preferences:v1", JSON.stringify({ ...previous, remotePad: { shown: "yes" } }));
+  expect(readRoomPreferences()).toMatchObject({ ...previous, remotePad: { shown: false } });
 });
 
 it("rejects malformed saved data and invalid patches while retaining useful defaults", () => {
   const values = storage();
   const defaults = readRoomPreferences();
-  saveRoomPreferences({ remoteControlMode: "room" });
+  saveRoomPreferences({ remoteTouchMode: "trackpad" });
   const [key] = [...values.keys()];
-  saveRoomPreferences(JSON.parse('{"remoteControlMode":"off"}'));
-  expect(readRoomPreferences().remoteControlMode).toBe("room");
+  saveRoomPreferences(JSON.parse('{"remoteTouchMode":"off"}'));
+  expect(readRoomPreferences().remoteTouchMode).toBe("trackpad");
   for (const raw of ["{", "null", JSON.stringify({ overlayAppearance: { scale: 100, opacity: 0 } }), JSON.stringify({ remoteTouchMode: "unknown" })]) {
     values.set(key, raw);
     expect(readRoomPreferences()).toEqual(defaults);
   }
 });
 
-it("restores overlay choices in a new room without restoring messages or room authority", () => {
+it("restores the on-screen chat choice when the page loads again", async () => {
   storage();
-  const first = new RoomInteractionSession(() => true);
-  first.setOverlayEnabled(true);
-  first.setOverlayAppearance({ scale: 1.3, opacity: .4, speed: .8, colorBySender: true });
-  first.close();
-  const next = new RoomInteractionSession(() => true);
-  expect(next.getSnapshot()).toMatchObject({ overlayEnabled: true, overlayAppearance: { scale: 1.3, opacity: .4, speed: .8, colorBySender: true },
-    ready: false, peerId: null, messages: [], overlayMessages: [], reactions: [], pending: null });
-  next.close();
+  const chosen = { enabled: true, scale: 1.3, opacity: .4, speed: .8, colorBySender: true };
+  setChatOverlay(chosen);
+  vi.resetModules();
+  const reloaded = await import("../src/client/lib/chat-overlay");
+  expect(reloaded.chatOverlay).not.toBe(chatOverlay);
+  expect(reloaded.chatOverlay()).toEqual(chosen);
 });
 
 it("keeps room tools working when Browser storage is unavailable", () => {
   vi.stubGlobal("window", { get localStorage() { throw new Error("storage denied"); } });
-  expect(readRoomPreferences()).toMatchObject({ pictureFit: "contain", remoteControlMode: "ask", remoteTouchMode: "direct" });
+  expect(readRoomPreferences()).toMatchObject({ pictureFit: "contain", remoteTouchMode: "direct" });
   expect(() => saveRoomPreferences({ keyboardPage: "symbols" })).not.toThrow();
-  const session = new RoomInteractionSession(() => true);
-  session.setOverlayEnabled(true);
-  session.setOverlayAppearance({ scale: 1.2, opacity: .5 });
-  expect(session.getSnapshot()).toMatchObject({ overlayEnabled: true, overlayAppearance: { scale: 1.2, opacity: .5 } });
-  session.close();
+  setChatOverlay({ enabled: true, scale: 1.2, opacity: .5 });
+  expect(chatOverlay()).toMatchObject({ enabled: true, scale: 1.2, opacity: .5 });
 });
 
 it("stores a decoded custom sound and keeps it when a persistent write fails", async () => {
@@ -191,7 +196,7 @@ it("defaults feedback sounds on at 70% volume and supports all four cue groups c
 it("adds the microphone mode to stored preferences that predate it, as open microphone", () => {
   const values = storage();
   const key = "piik:room-preferences:v1";
-  const previous = { voiceInput: { deviceId: "saved", volume: .8, voiceProcessing: false }, voiceListeningVolume: 1.4, pictureFit: "cover" };
+  const previous = { voiceInput: { deviceId: "saved", volume: .8, processing: "off" }, voiceListeningVolume: 1.4, pictureFit: "cover" };
   values.set(key, JSON.stringify(previous));
   expect(readRoomPreferences()).toMatchObject({ ...previous, voiceTransmission: { mode: "open", activationThreshold: -40 } });
   expect(saveRoomPreferences({ voiceTransmission: { mode: "activity", activationThreshold: -52 } })).toBe(true);
@@ -199,6 +204,15 @@ it("adds the microphone mode to stored preferences that predate it, as open micr
   // A value this version cannot use falls back on its own, keeping the other choices.
   values.set(key, JSON.stringify({ ...previous, voiceTransmission: { mode: "whisper", activationThreshold: -52 } }));
   expect(readRoomPreferences()).toMatchObject({ ...previous, voiceTransmission: { mode: "open", activationThreshold: -40 } });
+});
+
+it.each([
+  [{ voiceProcessing: true }, "standard"],
+  [{ voiceProcessing: true, strongerSuppression: true }, "enhanced"],
+  [{ voiceProcessing: false, strongerSuppression: true }, "off"],
+])("reads the two stored noise reduction switches %o as %s", (switches, processing) => {
+  storage().set("piik:room-preferences:v1", JSON.stringify({ voiceInput: { deviceId: "saved", volume: .8, ...switches } }));
+  expect(readRoomPreferences("voiceInput")).toEqual({ deviceId: "saved", volume: .8, processing });
 });
 
 it("keeps voice shortcuts stored before the talk binding existed, and stores it once chosen", () => {
@@ -264,4 +278,46 @@ it("keeps another window's imported clip when a mounted session changes volume",
   oldWindow.start();
   expect(oldWindow.getSnapshot().feedbackSound.volume).toBe(.2);
   oldWindow.close();
+});
+
+it("saves only the edited voice field and keeps what another window chose", async () => {
+  storage();
+  vi.stubGlobal("location", Object.assign(window, { location: new URL("https://channel.test/") }).location);
+  vi.stubGlobal("history", { state: null });
+  const { ChannelSession } = await import("../src/client/channel/session");
+  const session = new ChannelSession();
+  saveRoomPreferences({ voiceInput: { deviceId: "headset", volume: 1, processing: "enhanced" }, voiceTransmission: { mode: "push", activationThreshold: -40 } });
+  session.setInputVolume(.8);
+  session.setActivationThreshold(-52);
+  expect(readRoomPreferences()).toMatchObject({ voiceInput: { deviceId: "headset", volume: .8, processing: "enhanced" },
+    voiceTransmission: { mode: "push", activationThreshold: -52 } });
+  // This page keeps showing what its own microphone does.
+  expect(session.getSnapshot()).toMatchObject({ voiceInput: { deviceId: "", volume: .8, processing: "standard" },
+    voiceTransmission: { mode: "open", activationThreshold: -52 } });
+  await session.configureVoiceInput({ processing: "off" });
+  expect(readRoomPreferences("voiceInput")).toEqual({ deviceId: "headset", volume: .8, processing: "off" });
+  session.close();
+});
+
+it("keeps page-local input choices while the next session restores each field's latest completed write", async () => {
+  storage();
+  vi.stubGlobal("location", Object.assign(window, { location: new URL("https://channel.test/") }).location);
+  vi.stubGlobal("history", { state: null });
+  const { ChannelSession } = await import("../src/client/channel/session");
+  const left = new ChannelSession(), right = new ChannelSession();
+  try {
+    await right.configureVoiceInput({ processing: "enhanced" });
+    await left.configureVoiceInput({ deviceId: "usb" });
+    left.setInputVolume(.45);
+    right.setInputVolume(.8);
+    await left.setMicrophoneMode("push");
+    right.setActivationThreshold(-48);
+    expect(left.getSnapshot().voiceInput).toEqual({ deviceId: "usb", processing: "standard", volume: .45 });
+    expect(right.getSnapshot().voiceInput).toEqual({ deviceId: "", processing: "enhanced", volume: .8 });
+    const restored = new ChannelSession();
+    try {
+      expect(restored.getSnapshot()).toMatchObject({ voiceInput: { deviceId: "usb", processing: "enhanced", volume: .8 },
+        voiceTransmission: { mode: "push", activationThreshold: -48 } });
+    } finally { restored.close(); }
+  } finally { left.close(); right.close(); }
 });

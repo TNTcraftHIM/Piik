@@ -6,11 +6,11 @@ import { mountReactDOM } from "./fixtures/react-dom";
 
 afterEach(() => { vi.unstubAllGlobals(); });
 
-function Host({ channel, picker, report }: {
-  channel: Pick<ChannelController, "appConnected" | "nativeSources">; picker: boolean;
+function Host({ channel, picker, settings = false, report }: {
+  channel: Pick<ChannelController, "appConnected" | "nativeSources">; picker: boolean; settings?: boolean;
   report(sources: NativeSources, refresh: () => void): void;
 }) {
-  const { sources, refresh } = useNativeSources(channel, picker, false);
+  const { sources, refresh } = useNativeSources(channel, picker, settings);
   report(sources, refresh);
   return null;
 }
@@ -69,6 +69,28 @@ it("keeps no answer across an App disconnect, so the App that comes back is aske
   } finally {
     await act(() => root.unmount());
   }
+});
+
+it("keeps the list a share's settings stand on while the App is asked again, and says when it did not answer", async () => {
+  const { root } = mountReactDOM();
+  const answers: { resolve(value: unknown): void; reject(error: Error): void }[] = [];
+  const channel = { appConnected: true, nativeSources: () => new Promise((resolve, reject) => { answers.push({ resolve, reject }); }) };
+  const list = (id: string) => ({ sources: [], renderEndpoints: [{ id, label: id }] });
+  let shown: NativeSources | undefined, refresh = () => {};
+  try {
+    await act(async () => { root.render(createElement(Host, { channel: channel as unknown as Pick<ChannelController, "appConnected" | "nativeSources">,
+      picker: false, settings: true, report: (value, ask) => { shown = value; refresh = ask; } })); });
+    expect(shown?.kind).toBe("loading");
+    await act(async () => { answers[0].resolve(list("speakers")); });
+    expect(shown).toEqual({ kind: "ready", ...list("speakers") });
+    await act(async () => { refresh(); });
+    expect(shown).toEqual({ kind: "ready", refresh: "running", ...list("speakers") });
+    await act(async () => { answers[1].reject(new Error("portal_failed")); });
+    expect(shown).toEqual({ kind: "ready", refresh: "failed", ...list("speakers") });
+    await act(async () => { refresh(); });
+    await act(async () => { answers[2].resolve(list("headset")); });
+    expect(shown).toEqual({ kind: "ready", ...list("headset") });
+  } finally { await act(() => root.unmount()); }
 });
 
 it("offers the browser's own sources to a picker opened without the App, and reports only a connection it lost", async () => {

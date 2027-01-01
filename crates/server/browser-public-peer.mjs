@@ -88,12 +88,13 @@ function installObserver() {
       const current = find();
       if (!current) return { attached: false };
       const value = current.getSnapshot(), room = value.state?.channel.rooms.find(room => room.id === config.roomId);
-      for (const peer of current.media.peers.values()) {
+      const peers = [...current.media.peers.values()].filter(Boolean);
+      for (const peer of peers) {
         if (!seen.some(entry => entry.pc === peer.transport.pc)) seen.push({ pc: peer.transport.pc, peerId: peer.plan.peerId });
       }
       // The existing observer samples live peers; Native logs own the full attempt timeline.
       const first = seen.find(entry => entry.peerId === config.hostSessionId);
-      const active = [...current.media.peers.values()].find(peer => peer.plan.peerId === config.hostSessionId && peer.plan.rooms.includes(config.roomId));
+      const active = peers.find(peer => peer.plan.peerId === config.hostSessionId && peer.plan.rooms.includes(config.roomId));
       const messages = value.messagesByRoom[config.roomId] ?? [];
       const confirmation = messages.find(message => message.text === nonce && message.userId === value.self?.id);
       const publication = value.state?.publications.find(publication => publication.id === config.publicationId);
@@ -111,7 +112,7 @@ function installObserver() {
           current: active?.transport.pc === first.pc, selected: await selected(first.pc) },
         observedNativePcs: seen.filter(entry => entry.peerId === config.hostSessionId).length,
         historyComplete: !!value.historyByRoom[config.roomId] && !value.pending.has(`history:${config.roomId}`),
-        confirmationSeq: !value.pending.has(`chat:${config.roomId}`) ? confirmation?.seq : null,
+        confirmationSeq: ![...value.pending].some(key => key.startsWith(`chat:${config.roomId}:`)) ? confirmation?.seq : null,
         chatDraftCleared: document.querySelector(".c3-composer textarea")?.value === "",
         publicationExists: !!publication,
         sourceMatches: publication?.kind === "screen" && publication.roomId === config.roomId && publication.sessionId === config.sourceSessionId,
@@ -122,16 +123,31 @@ function installObserver() {
           width: video.videoWidth, height: video.videoHeight, paused: video.paused, composited: video.dataset.composited === "true" } };
     },
     async latestHistory(roomId, nonce, seq) {
-      const current = find(), previous = current.getSnapshot().historyByRoom[roomId];
-      const loading = current.loadLatestHistory(roomId);
-      // request() awaits the already-ready reading before registering this request.
-      await Promise.resolve();
-      const response = [...current.requests.values()].find(request => request.roomId === roomId && request.history)?.history;
-      await loading;
-      const value = current.getSnapshot();
-      return { replaced: !!previous && previous !== value.historyByRoom[roomId],
-        completed: !value.pending.has(`history:${roomId}`),
-        received: !!response && [...response.entries.values()].some(entry => entry.message?.text === nonce && entry.message.seq === seq) };
+      const current = find(), requests = current.requests, original = requests.request;
+      const before = current.getSnapshot(), bindingId = requests.binding(roomId);
+      const previous = before.historyByRoom[roomId], author = before.self?.id;
+      const target = before.messagesByRoom[roomId]?.find(row => row.seq === seq && row.text === nonce && row.userId === author);
+      let reads = 0, received = false;
+      // Inspect the writer's response itself. Either the cache or a live event could supply the same row.
+      requests.request = function (command, options) {
+        if (command.type !== "history" || command.roomId !== roomId || command.before !== undefined ||
+            !bindingId || options?.bindingId !== bindingId) return original.call(this, command, options);
+        reads++;
+        return original.call(this, command, { ...options, receive(record) {
+          options.receive(record);
+          received = record.type === "history_page" && record.before === null && !!author && !!target &&
+            record.messages.some(row => row.id === target.id && row.seq === seq && row.text === nonce && row.userId === author);
+        } });
+      };
+      try {
+        await current.loadLatestHistory(roomId, "public-peer");
+      } finally {
+        requests.request = original;
+      }
+      const value = current.getSnapshot(), history = value.historyByRoom[roomId];
+      return { replaced: !!previous && !!history && previous !== history,
+        completed: !value.pending.has(`history:${roomId}`) && history?.atLatest === true && !history.refreshFailed,
+        received: reads === 1 && received && requests.binding(roomId) === bindingId && value.self?.id === author };
     },
     picture(publicationId) {
       const stream = find().getSnapshot().screenInputs.get(publicationId)?.find(input => input.selected)?.stream;

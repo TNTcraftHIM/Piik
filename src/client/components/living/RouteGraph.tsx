@@ -1,6 +1,6 @@
-import { memo, useId, useMemo, useState, type KeyboardEvent } from "react";
+import { memo, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent } from "react";
 import { useElementWidth } from "../../lib/use-element-size";
-import { useCopy, type CopyKey } from "../../ui/copy";
+import { joinItems, joinSentences, useCopy, type Copy, type CopyKey } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
 import { PawnSvg } from "./Pawn";
 import { participantColor } from "./participant-color";
@@ -8,55 +8,84 @@ import { routeGraphDrawing, tracePath } from "./route-graph-drawing";
 import { RADIUS, mergeRouteEdges, type RouteGraphNode, type RouteGraphEdge } from "./route-tree-layout";
 export type { RouteGraphNode, RouteGraphEdge } from "./route-tree-layout";
 
-function fullLabel(node: RouteGraphNode): string {
-  return node.endpointLabel ? `${node.label} (${node.endpointLabel})` : node.label;
-}
-
-function describeNode(
-  node: RouteGraphNode,
-  role: string,
-  drawable: readonly RouteGraphEdge[],
-  byId: ReadonlyMap<string, RouteGraphNode>,
-  undirected: boolean,
-  includeOutgoing: boolean,
-  t: (key: CopyKey) => string,
-): string {
-  const head = `${node.endpointLabel ?? node.label}${role}${node.you ? ` · ${t("channel.user.you")}` : ""}`;
-  const routes = drawable
-    .filter(edge => edge.to === node.id || ((undirected || includeOutgoing) && edge.from === node.id))
-    .map(edge => {
-      const arrow = undirected ? "↔" : edge.to === node.id ? "←" : "→";
-      const peer = fullLabel(byId.get(edge.to === node.id ? edge.from : edge.to)!);
-      const route = undirected ? (edge.ready ? ` · ${t("state.peer.connected")}` : "")
-        : edge.route === "sfu" ? "" : ` · ${t("state.route.p2p")}`;
-      const pending = edge.selected && edge.ready ? "" : ` · ${t("host.topology.pending")}`;
-      return `${arrow} ${peer}${route}${pending}`;
-    });
-  return routes.length ? `${head} ${routes.join(", ")}` : head;
-}
-
 function describeParticipant(
   members: readonly RouteGraphNode[],
   drawable: readonly RouteGraphEdge[],
   byId: ReadonlyMap<string, RouteGraphNode>,
   undirected: boolean,
-  t: (key: CopyKey) => string,
+  includeOutgoing: boolean,
+  { lang, t }: Copy,
+  list: Intl.ListFormat | null,
 ): string {
   const [person] = members;
-  const role = person.owner ? ` · ${t("channel.user.roomOwner")}` : "";
-  return members.length > 1 || person.endpointLabel
-    ? `${person.label}${role} · ${members.map(node => describeNode(node, "", drawable, byId, undirected, true, t)).join("; ")}`
-    : describeNode(person, role, drawable, byId, undirected, true, t);
+  const clauses = (parts: string[]) => lang === "ja" ? parts.join("。") : joinSentences(lang, parts);
+  const qualify = (name: string, detail: string) => detail ? t("host.topology.qualify", { detail, name }) : name;
+  const label = (node: RouteGraphNode) => !undirected && node.kind === "sfu" ? t("host.topology.relay") : node.label;
+  const role = person.owner ? t("channel.user.roomOwner") : "";
+  const connections = members.map(node => {
+    const details = [role, node.you ? t("channel.user.you") : ""].filter(Boolean);
+    const subject = node.endpointLabel
+      ? node.you ? t("host.topology.mine", { endpoint: node.endpointLabel }) : node.endpointLabel
+      : qualify(label(node), joinItems(lang, details));
+    const groups = new Map<CopyKey, string[]>();
+    for (const edge of drawable) {
+      const incoming = edge.to === node.id;
+      if (!incoming && (edge.from !== node.id || !(undirected || includeOutgoing))) continue;
+      const peer = byId.get(incoming ? edge.from : edge.to)!;
+      const ready = edge.selected && edge.ready;
+      let key: CopyKey;
+      if (undirected) key = ready ? "host.topology.connected" : "host.topology.connecting";
+      else if (edge.route === "sfu") key = incoming
+        ? ready ? "host.topology.receiving" : "host.topology.pendingFrom"
+        : ready ? "host.topology.sending" : "host.topology.pendingTo";
+      else key = incoming
+        ? ready ? "host.topology.receivingDirect" : "host.topology.pendingDirectFrom"
+        : ready ? "host.topology.sendingDirect" : "host.topology.pendingDirectTo";
+      const peers = groups.get(key) ?? [];
+      peers.push(qualify(label(peer), peer.endpointLabel ?? ""));
+      groups.set(key, peers);
+    }
+    const routes = Array.from(groups, ([key, peers]) => t(key, { peers: list?.format(peers) ?? joinItems(lang, peers) }));
+    if (!routes.length && undirected) routes.push(t("host.topology.isolated"));
+    return routes.length ? t("host.topology.summary", { subject, routes: clauses(routes) }) : subject;
+  });
+  const summary = clauses(connections);
+  const text = person.endpointLabel
+    ? t("host.topology.endpoints", { name: qualify(person.label, role), connections: summary }) : summary;
+  return t("host.topology.sentence", { text });
 }
 
-export const RouteGraph = memo(function RouteGraph({ nodes, rootId, edges, emptyLabel, label }: {
+function routeEdgeKey(edge: RouteGraphEdge, undirected: boolean): string {
+  return undirected
+    ? (edge.from < edge.to ? `${edge.from}--${edge.to}` : `${edge.to}--${edge.from}`)
+    : `${edge.from}->${edge.to}`;
+}
+
+/** How many hands a picture has been through before each end that has it. */
+function picturePasses(rootId: string | undefined, edges: readonly RouteGraphEdge[]): ReadonlyMap<string, number> {
+  const passes = new Map(rootId === undefined ? [] : [[rootId, 0]]);
+  for (const [id, count] of passes) for (const edge of edges)
+    if (edge.from === id && edge.selected && edge.ready && !passes.has(edge.to)) passes.set(edge.to, count + 1);
+  return passes;
+}
+
+/** One clock for every line, so a friend who joins later receives the picture as it leaves the one before them. */
+function keepPictureBeat(path: SVGPathElement | null) {
+  for (const animation of path?.getAnimations() ?? []) animation.startTime = 0;
+}
+
+export const RouteGraph = memo(function RouteGraph({ nodes, rootId, edges, flowing = false, emptyLabel, label }: {
   nodes: readonly RouteGraphNode[];
   rootId: string | null;
   edges: readonly RouteGraphEdge[];
+  /** The shared picture is on its way along the connected lines: neither paused nor a graph of room links. */
+  flowing?: boolean;
   emptyLabel?: string;
   label?: string;
 }) {
-  const { t } = useCopy();
+  const copy = useCopy();
+  const { t, lang } = copy;
+  const list = useMemo(() => lang === "zh" || lang === "zh-Hant" ? null : new Intl.ListFormat(lang), [lang]);
   const titleId = useId();
   const arrowId = useId();
   const [routeRef, containerWidth] = useElementWidth(640);
@@ -85,10 +114,40 @@ export const RouteGraph = memo(function RouteGraph({ nodes, rootId, edges, empty
     // Keep confirmed links in front at crossings.
     const paintOrder = visible.map((edge, index) => ({ edge, index, confirmed: edge.selected && edge.ready }))
       .sort((a, b) => Number(a.confirmed) - Number(b.confirmed) || a.index - b.index);
-    return { byId, people, drawable, visible, width, height, cards, paths, paintOrder };
+    const passes = picturePasses(rootId ? owner.get(rootId) : undefined, visible);
+    return { byId, people, drawable, visible, width, height, cards, paths, paintOrder, passes };
   }, [nodes, rootId, edges, undirected, containerWidth]);
 
-  const { byId, people, drawable, visible, width, height, cards, paths, paintOrder } = geometry;
+  const { byId, people, drawable, visible, width, height, cards, paths, paintOrder, passes } = geometry;
+  const previousPending = useRef(new Set<string>());
+  const [settled, setSettled] = useState<ReadonlySet<string>>(() => new Set());
+  useEffect(() => {
+    const nextPending = new Set<string>();
+    const confirmedKeys = new Set<string>();
+    const newlySettled: string[] = [];
+    for (const edge of visible) {
+      const key = routeEdgeKey(edge, undirected);
+      if (edge.selected && edge.ready) {
+        confirmedKeys.add(key);
+        if (previousPending.current.has(key)) newlySettled.push(key);
+      } else {
+        nextPending.add(key);
+      }
+    }
+    previousPending.current = nextPending;
+    setSettled(current => {
+      if (!current.size && !newlySettled.length) return current;
+      let changed = false;
+      const next = new Set(current);
+      for (const key of current) {
+        if (!confirmedKeys.has(key)) { next.delete(key); changed = true; }
+      }
+      for (const key of newlySettled) {
+        if (!next.has(key)) { next.add(key); changed = true; }
+      }
+      return changed ? next : current;
+    });
+  }, [visible, undirected]);
   const activeEmphasis = emphasis && cards.some(card => card.person.id === emphasis.id) ? emphasis : null;
   const activeId = activeEmphasis?.id ?? null;
   const relatedNodes = useMemo(() => activeId
@@ -98,7 +157,7 @@ export const RouteGraph = memo(function RouteGraph({ nodes, rootId, edges, empty
     ? people.find(([first]) => first.id === activeId)
     : undefined;
   const description = activeMembers
-    ? describeParticipant(activeMembers, drawable, byId, undirected, t)
+    ? describeParticipant(activeMembers, drawable, byId, undirected, true, copy, list)
     : "";
 
   const onGraphKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -131,7 +190,7 @@ export const RouteGraph = memo(function RouteGraph({ nodes, rootId, edges, empty
           <path d="M1.2 1.8 L9 5 L1.2 8.2 L3.1 5 Z" fill="context-stroke" />
         </marker>
       </defs>}
-      <g className="c3-route-nodes">
+      <g>
         {cards.map(({ person, x, y, box, label, labelSide }) => <g key={person.id} className="c3-route-node"
           data-you={person.you || undefined}
           data-service={person.kind === "sfu" || undefined}
@@ -161,26 +220,31 @@ export const RouteGraph = memo(function RouteGraph({ nodes, rootId, edges, empty
       </g>
       <g className="c3-route-edges">
         {paintOrder.map(({ edge, index, confirmed }) => {
+          const key = routeEdgeKey(edge, undirected);
+          const isSettled = confirmed && settled.has(key);
           const related = activeId ? edge.from === activeId || edge.to === activeId : undefined;
           return <g key={index} className="c3-route-edge-item" data-related={related ? "true" : undefined}>
             {confirmed && <path d={paths[index]} className="lr-route-bridge" />}
             <path d={paths[index]}
-              className={`lr-route-edge is-${edge.route ?? "p2p"}${confirmed ? "" : " is-pending"}`}
-              markerEnd={undirected ? undefined : `url(#${arrowId})`} />
+              className={`lr-route-edge is-${edge.route ?? "p2p"}${confirmed ? (isSettled ? " is-settled" : "") : " is-pending"}`}
+              markerEnd={undirected ? undefined : `url(#${arrowId})`}
+              onAnimationEnd={isSettled ? () => setSettled(current => {
+                if (!current.has(key)) return current;
+                const next = new Set(current);
+                next.delete(key);
+                return next;
+              }) : undefined} />
+            {flowing && confirmed && passes.has(edge.from) && <path ref={keepPictureBeat} d={paths[index]} pathLength={1}
+              className={`lr-route-picture is-${edge.route ?? "p2p"}`} style={{ "--passes": passes.get(edge.from) } as CSSProperties} />}
           </g>;
         })}
       </g>
     </svg>}
     {description && <p className="c3-route-description" aria-hidden="true">{description}</p>}
     {!!people.length && <ul className="visually-hidden">
-      {people.map(members => {
-        const [person] = members;
-        // Ownership is the person's: read once, beside the name, however many connections follow.
-        const role = person.owner ? ` · ${t("channel.user.roomOwner")}` : "";
-        return <li key={person.id}>{members.length > 1 || person.endpointLabel
-          ? <>{person.label}{role}<ul>{members.map(node => <li key={node.id}>{describeNode(node, "", drawable, byId, undirected, false, t)}</li>)}</ul></>
-          : describeNode(person, role, drawable, byId, undirected, false, t)}</li>;
-      })}
+      {people.map(members => <li key={members[0].id}>
+        {describeParticipant(members, drawable, byId, undirected, false, copy, list)}
+      </li>)}
     </ul>}
   </div>;
 });

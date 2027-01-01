@@ -177,7 +177,7 @@ fn losing_the_only_file_pair_withdraws_the_grant_before_host_ack() {
 }
 
 #[test]
-fn confirmation_during_scope_change_wakes_the_host_after_ack() {
+fn confirmation_during_departure_reaches_the_host_before_ack() {
     each_standby_scope(check_scope_change);
 }
 
@@ -209,10 +209,13 @@ fn check_scope_change(mut net: RoomNetwork) {
     let effects = net
         .authority
         .handle(viewer, Request::parse(&report.to_string()).unwrap(), 102);
-    assert!(!effects
-        .events
-        .iter()
-        .any(|(_, event)| matches!(event, Event::HostInput { .. })));
+    let mut updates = effects.events.into_iter().filter_map(|(_, event)| match event {
+        Event::HostInput { room_id, input } if room_id == room => Some(input),
+        _ => None,
+    });
+    let update = updates.next().expect("an existing attempt completed");
+    assert!(update.confirmed_pairs.contains(&edge));
+    assert!(updates.next().is_none());
 
     let acknowledge = |net: &mut RoomNetwork, input| {
         let output = net.host_turn(&room, input);
@@ -229,21 +232,222 @@ fn check_scope_change(mut net: RoomNetwork) {
         )
     };
     let effects = acknowledge(&mut net, input);
-    let mut updates = effects
-        .events
-        .into_iter()
-        .filter_map(|(_, event)| match event {
-            Event::HostInput { room_id, input } if room_id == room => Some(input),
-            _ => None,
-        });
-    let update = updates
-        .next()
-        .expect("host receives current graph after acknowledging scope");
-    assert!(update.confirmed_pairs.contains(&edge));
-    assert!(updates.next().is_none());
+    assert!(!effects.events.iter().any(|(_, event)| matches!(event,
+        Event::HostInput { .. } | Event::Error { .. } | Event::Reply { result: ReplyResult::Error { .. }, .. })));
     let effects = acknowledge(&mut net, update);
     assert!(!effects
         .events
         .iter()
         .any(|(_, event)| matches!(event, Event::HostInput { .. } | Event::Error { .. } | Event::Reply { result: ReplyResult::Error { .. }, .. })));
+}
+
+#[test]
+fn a_departure_keeps_unproved_inputs_and_disconnection_reports_in_the_same_turn() {
+    each_standby_scope(|mut net| {
+        let [host, viewer, observer] = [(); 3].map(|_| Uuid::new_v4());
+        let source = join(&mut net, host, "Host");
+        let receiver = join(&mut net, viewer, "Viewer");
+        let retired = join(&mut net, observer, "Observer");
+        let room = net.create(host, RoomAccess::Public, false);
+        let screen = publish_screen(&mut net, host, &room);
+        command(&mut net, viewer, subscribe(screen, true));
+        let link = pair(&net, viewer, source).id;
+        link_connected(&mut net, host, link);
+        link_connected(&mut net, viewer, link);
+        let lease = input(pair(&net, viewer, source), screen).unwrap().id;
+        command(&mut net, viewer, json!({"type":"link_state","pairId":link,"state":"disconnected"}));
+        let effects = net.authority.handle(observer, Request::parse(r#"{"type":"leave"}"#).unwrap(), 101);
+        let turn = effects.events.iter().find_map(|(_, event)| match event {
+            Event::HostInput { room_id, input } if room_id == &room => Some(input),
+            _ => None,
+        }).expect("cover the retirement");
+        assert!(!turn.endpoints.contains_key(&retired));
+        assert!(turn.confirmed_pairs.contains(&(source.min(receiver), source.max(receiver))));
+        assert!(turn.disconnected_pairs.contains(&(receiver, source)));
+        net.deliver(effects);
+        assert_eq!(pair(&net, viewer, source).id, link);
+        assert_eq!(input(pair(&net, viewer, source), screen).unwrap().id, lease);
+    });
+}
+
+#[test]
+fn an_unrelated_departure_preserves_all_pending_direct_attempts() {
+    each_standby_scope(|mut net| {
+        let host = Uuid::new_v4();
+        let source = join(&mut net, host, "Host");
+        let observer = Uuid::new_v4();
+        join(&mut net, observer, "Observer");
+        let room = net.create(host, RoomAccess::Public, false);
+        let screen = publish_screen(&mut net, host, &room);
+        let viewers = [(); 4].map(|_| {
+            let socket = Uuid::new_v4();
+            join(&mut net, socket, "Viewer");
+            command(&mut net, socket, subscribe(screen, true));
+            socket
+        });
+        let attempts = viewers.map(|viewer| pair(&net, viewer, source).id);
+        command(&mut net, observer, json!({"type":"leave"}));
+        for (viewer, attempt) in viewers.into_iter().zip(attempts) {
+            assert_eq!(pair(&net, viewer, source).id, attempt);
+            link_connected(&mut net, host, attempt);
+            link_connected(&mut net, viewer, attempt);
+            assert!(input(pair(&net, viewer, source), screen).unwrap().selected);
+        }
+    });
+}
+
+#[test]
+fn busy_departure_preserves_pending_pairs_and_a_playing_viewer() {
+    each_standby_scope(|mut net| {
+        let [host, active] = [(); 2].map(|_| Uuid::new_v4());
+        let source = join(&mut net, host, "Host");
+        let healthy = join(&mut net, active, "Active");
+        let room = net.create(host, RoomAccess::Public, false);
+        let pic = publish_screen(&mut net, host, &room);
+        command(&mut net, active, subscribe(pic, true));
+        let live = pair(&net, active, source).id;
+        link_connected(&mut net, host, live);
+        link_connected(&mut net, active, live);
+        let watching = input(pair(&net, active, source), pic).unwrap().id;
+        command(&mut net, active, json!({"type":"flow_state","state":"decoded","pairId":live,"flowId":watching}));
+        let pending = [(); 8].map(|_| {
+            let socket = Uuid::new_v4();
+            join(&mut net, socket, "Claimant");
+            command(&mut net, socket, subscribe(pic, true));
+            (socket, pair(&net, socket, source).id)
+        });
+        for &(socket, link) in &pending[..4] { link_connected(&mut net, socket, link); }
+        for _ in 0..3 {
+            let newcomer = Uuid::new_v4();
+            let who = join(&mut net, newcomer, "Visitor");
+            command(&mut net, newcomer, json!({"type":"browse","roomId":room,"active":true}));
+            let effects = net.authority.handle(newcomer, Request::parse(r#"{"type":"leave"}"#).unwrap(), 100);
+            let turns: Vec<_> = effects.events.iter().filter_map(|(_, e)| match e {
+                Event::HostInput { room_id, input } if room_id == &room => Some(input),
+                _ => None,
+            }).collect();
+            assert_eq!(turns.len(), 1);
+            assert!(!turns[0].endpoints.contains_key(&who));
+            assert!(turns[0].confirmed_pairs.contains(&(source.min(healthy), source.max(healthy))));
+            let delivered = net.deliver(effects);
+            assert!(!delivered.events.iter().any(|(_, e)| matches!(e, Event::Error { .. })));
+            for (socket, link) in pending {
+                assert_eq!(pair(&net, socket, source).id, link);
+                assert!(input(pair(&net, socket, source), pic).is_none());
+            }
+            assert_eq!(pair(&net, active, source).id, live);
+            assert_eq!(input(pair(&net, active, source), pic).unwrap().id, watching);
+        }
+        for (i, &(socket, link)) in pending.iter().enumerate().rev() {
+            link_connected(&mut net, host, link);
+            if i >= 4 { link_connected(&mut net, socket, link); }
+            assert!(input(pair(&net, socket, source), pic).unwrap().selected);
+        }
+    });
+}
+
+#[test]
+fn relay_confirmation_survives_a_browsers_departure() {
+    let mut net = RoomNetwork::new();
+    net.authority.set_standby_scope(StandbyScope::Activity);
+    let [host, playing, viewer, visitor] = [(); 4].map(|_| Uuid::new_v4());
+    let source = join(&mut net, host, "Host");
+    let relay = join(&mut net, playing, "Relay");
+    join(&mut net, viewer, "Viewer");
+    let room = net.create(host, RoomAccess::Public, false);
+    let pic = publish_screen(&mut net, host, &room);
+    for socket in [playing, viewer] {
+        command(&mut net, socket, subscribe(pic, true));
+        let id = pair(&net, socket, source).id;
+        link_connected(&mut net, host, id);
+        link_connected(&mut net, socket, id);
+        let flow = input(pair(&net, socket, source), pic).unwrap().id;
+        if socket == playing {
+            command(&mut net, socket, json!({"type":"flow_state","state":"decoded","pairId":id,"flowId":flow}));
+        } else {
+            command(&mut net, host, json!({"type":"flow_state","state":"capacity_unavailable","pairId":id,"flowId":flow}));
+        }
+    }
+    let stable = input(pair(&net, playing, source), pic).unwrap().id;
+    let trial = pair(&net, viewer, relay).id;
+    link_connected(&mut net, playing, trial);
+    join(&mut net, visitor, "Visitor");
+    command(&mut net, visitor, json!({"type":"browse","roomId":room,"active":true}));
+    command(&mut net, visitor, json!({"type":"leave"}));
+    assert_eq!(pair(&net, viewer, relay).id, trial);
+    link_connected(&mut net, viewer, trial);
+    assert!(input(pair(&net, viewer, relay), pic).unwrap().selected);
+    assert_eq!(input(pair(&net, playing, source), pic).unwrap().id, stable);
+}
+
+#[test]
+fn pending_private_revocation_blocks_old_graph_and_cannot_revive_a_retired_grant() {
+    for proved in [true, false] {
+        check_private_retirement(proved);
+    }
+}
+
+fn check_private_retirement(proved: bool) {
+    let mut net = RoomNetwork::new();
+    net.authority.set_standby_scope(StandbyScope::Activity);
+    let [owner, viewer, survivor, outsider] = [(); 4].map(|_| Uuid::new_v4());
+    let source = join(&mut net, owner, "Owner");
+    let target = join(&mut net, viewer, "Former member");
+    let other = join(&mut net, survivor, "Other member");
+    join(&mut net, outsider, "Outsider");
+    let room = net.create(owner, RoomAccess::Private, false);
+    let pic = publish_screen(&mut net, owner, &room);
+    for socket in [survivor, viewer] {
+        let key = net.command(owner, json!({"type":"room_invite","roomId":room,"requestId":"invite"}))
+            .events.into_iter().find_map(|(_, event)| match event {
+                Event::Reply { result: ReplyResult::Invite { key }, .. } => Some(key),
+                _ => None,
+            }).unwrap();
+        command(&mut net, socket, json!({"type":"enter_room","roomId":room,"inviteKey":key}));
+        command(&mut net, socket, subscribe(pic, true));
+        let link = pair(&net, socket, source).id;
+        link_connected(&mut net, owner, link);
+        link_connected(&mut net, socket, link);
+        let flow = input(pair(&net, socket, source), pic).unwrap().id;
+        if socket == viewer || proved {
+            command(&mut net, socket, json!({"type":"flow_state","state":"decoded","pairId":link,"flowId":flow}));
+        }
+    }
+    let stable = input(pair(&net, survivor, source), pic).unwrap().id;
+    let user = net.state(viewer).sessions.iter().find(|s| s.id == target).unwrap().user_id;
+    let request = Request::parse(&json!({"type":"revoke_room_access","roomId":room,"userId":user}).to_string()).unwrap();
+    let turn = net.authority.handle(owner, request, 101).events.into_iter().find_map(|(_, event)| match event {
+        Event::HostInput { input, .. } => Some(input), _ => None,
+    }).unwrap();
+    let output = net.host_turn(&room, turn);
+    assert!(!output.projection.views[&target].reads());
+    let cover = net.authority.handle(outsider, Request::parse(r#"{"type":"leave"}"#).unwrap(), 102);
+    let update = cover.events.iter().find_map(|(_, event)| match event {
+        Event::HostInput { input, .. } => Some(input), _ => None,
+    }).unwrap();
+    assert!(update.confirmed_pairs.contains(&(source.min(other), source.max(other))));
+    for (socket, event) in &cover.events {
+        if let Event::State { state } = event {
+            if *socket == viewer {
+                assert!(!state.subscriptions.contains(&pic));
+                assert!(state.channel.rooms.iter().all(|r| r.id != room || !r.reads()));
+                assert!(state.pairs.iter().all(|p| input(p, pic).is_none()));
+            }
+        }
+    }
+    for &(a, b) in update.confirmed_pairs.iter().chain(&update.disconnected_pairs) {
+        assert_ne!(a, target);
+        assert_ne!(b, target);
+    }
+    let topo = net.authority.handle(viewer, Request::parse(&json!({"type":"room_topology","roomId":room,"requestId":"probe"}).to_string()).unwrap(), 103);
+    assert!(!topo.events.iter().any(|(_, e)| matches!(e, Event::Reply { result: ReplyResult::Topology { .. }, .. })));
+    let stale = net.authority.handle(owner, Request {
+        request_id: None,
+        command: piik_core::wire::Command::HostOutput { room_id: room.clone(), output },
+    }, 104);
+    assert!(!stale.events.iter().any(|(_, e)| matches!(e, Event::Error { .. })));
+    net.deliver(cover);
+    assert!(!net.state(viewer).subscriptions.contains(&pic));
+    assert!(net.state(viewer).pairs.iter().all(|p| input(p, pic).is_none()));
+    assert_eq!(input(pair(&net, survivor, source), pic).unwrap().id, stable);
 }

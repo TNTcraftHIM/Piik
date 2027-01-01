@@ -1,8 +1,8 @@
 import Hls, { type ErrorData } from "hls.js";
 import { watchReaderFailures } from "./watch-resource";
-export { default as Hls, M3U8Parser, PlaylistLevelType } from "hls.js";
-/** A reader's timeout reaches hls.js as its loader's timeout of a fragment, playlist or manifest. */
-const readerTimeouts: ReadonlySet<string> = new Set([Hls.ErrorDetails.FRAG_LOAD_TIMEOUT, Hls.ErrorDetails.LEVEL_LOAD_TIMEOUT,
+export { default as Hls } from "hls.js";
+/** A reader's timeout reaches hls.js as its loader's timeout of a fragment, key, playlist or manifest. */
+const readerTimeouts: ReadonlySet<string> = new Set([Hls.ErrorDetails.FRAG_LOAD_TIMEOUT, Hls.ErrorDetails.KEY_LOAD_TIMEOUT, Hls.ErrorDetails.LEVEL_LOAD_TIMEOUT,
   Hls.ErrorDetails.AUDIO_TRACK_LOAD_TIMEOUT, Hls.ErrorDetails.SUBTITLE_TRACK_LOAD_TIMEOUT, Hls.ErrorDetails.MANIFEST_LOAD_TIMEOUT]);
 export function watchHlsFailure(error: Pick<ErrorData, "type" | "details" | "response">, fromReader = false): string {
   // Once the load policy's retries are spent, the person reads the reader's outcome.

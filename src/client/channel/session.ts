@@ -1,14 +1,13 @@
 import { hasPeerTransport } from "../webrtc/availability";
-import { canMoveWatchEmbed, watchEmbed } from "./watch-embed-source";
 import { ByteDelivery } from "./byte-delivery";
-import { directWatchFormat } from "../../shared/watch-format";
-import { can, watchEntryURL } from "./protocol";
+import { can, watchEntryURL, type ChannelRequest } from "./protocol";
 import { PRODUCT_VERSION } from "./product-version";
 import { ChannelMedia } from "./media";
 import { ForwardingPlan } from "./forwarding-plan";
 import { RoomRecovery } from "./room-recovery";
 import { RoomStages } from "./room-stages";
 import { RoomArchives, type ArchivedIdentity } from "./room-archives";
+import { watchEntry } from "./watch-plan";
 import { SourceViewing } from "./source-viewing";
 import { ScreenSharing } from "./screen-sharing";
 import { WatchSharing } from "./watch-sharing";
@@ -16,20 +15,21 @@ import { ChannelInput } from "./input";
 import { ChannelConversation } from "./conversation";
 import { roomHash, selectedRoom } from "./navigation";
 import { historyProfileIds } from "./message-history";
-import { userProfile } from "./presentation";
-import { type ProfileUpdate, type ChannelCommand, type ChannelEvent, type ChannelSnapshot, type ChannelTopology, type DomainSettings, type RoomInvitationState, type RoomSettings } from "./protocol";
+import { otherViewerCounts, userProfile } from "./presentation";
+import { type ProfileUpdate, type RemovableRoomPage, type ChannelCommand, type ChannelEvent, type ChannelPublication, type ChannelSnapshot, type ChannelTopology, type DomainSettings, type RoomInvitationState, type RoomSettings, type WatchActivity } from "./protocol";
 import { ChannelAttachments } from "./attachments";
-import { type SourceTarget, messageRemoved, type ChannelAccount, type ChannelActions, type CaptureOptions, type ChannelView, type OwnerBootstrap } from "./types";
+import { type SourceTarget, messageRemoved, type ChannelAccount, type CaptureOptions, type ChannelView, type OwnerBootstrap } from "./types";
 import { BrowserHosting } from "./browser-hosting";
-import type { ChannelApp, readAppDefaultProfile } from "./app-link";
+import type { AppHealth, ChannelApp, readAppDefaultProfile } from "./app-link";
 import { AppSession } from "./app-session";
 import { RoomAdmission, type InvitationRefusal } from "./room-admission";
+import { actionFailureCode } from "../lib/action-failure";
 import { clientRuntimePort } from "../lib/app-launch";
 import type { EncodingExecution } from "../native/wire";
 import { readRoomPreferences, saveRoomPreferences } from "../lib/room-preferences";
 import { playbackOutput } from "../media/playback-output";
 import { VoiceParticipation, type VoicePreferences } from "./voice-participation";
-import { debugError, debugSample, registerDebugCollector } from "../lib/debug";
+import { debugError, debugEvent, debugSample, registerDebugCollector } from "../lib/debug";
 import { readPreferredQuality, savePreferredQuality, supportsCaptureProfile, type QualityProfile } from "../media/quality";
 import { browserCaptureDevices } from "../media/capture-devices";
 import { RoomReading } from "./room-reading";
@@ -38,6 +38,7 @@ import { ChannelFeedback } from "./channel-feedback";
 import { ChannelProfiles } from "./channel-profiles";
 import { ChannelRequests, roomRequestTimeout } from "./channel-requests";
 import { ChannelConnection, type JoinAttempt } from "./channel-connection";
+import { listedRoom, roomsById, withoutRoomPictures } from "./routing-snapshot";
 import type { BrowserVideoCodecMode } from "../webrtc/video-codec";
 
 const credentialKey = "piik.channel.credential";
@@ -58,14 +59,14 @@ function ownerBootstrapFromLocation(): OwnerBootstrap | undefined {
   return owner === null ? undefined : { key: owner, parameter: "owner" };
 }
 
-function withoutRoomPictures(state: ChannelSnapshot): ChannelSnapshot {
-  if (!state.channel.rooms.some(room => room.picture)) return state;
-  const rooms = state.channel.rooms.map(room => {
-    if (!room.picture) return room;
-    const { picture: _picture, ...rest } = room;
-    return rest;
-  });
-  return { ...state, channel: { ...state.channel, rooms } };
+function removeOwnerParameter({ parameter, key }: OwnerBootstrap): void {
+  const parameters = new URLSearchParams(location.hash.slice(1));
+  if (!parameter || parameters.get(parameter) !== key) return;
+  const remaining = [...parameters].filter(([name, value]) => name !== parameter || value !== key);
+  const hash = new URLSearchParams(remaining).toString();
+  try {
+    history.replaceState(history.state, "", location.pathname + location.search + (hash ? `#${hash}` : ""));
+  } catch { /* The credential owns reconnect even if URL editing is unavailable. */ }
 }
 
 /** The live browser endpoint owns captures and reconnects; browsing owns neither. */
@@ -75,22 +76,24 @@ export class ChannelSession {
       this.credential = account.credential;
       this.ownerBootstrap = account.ownerBootstrap;
       this.roomId = account.roomId;
-    }
+    } else if (clientRuntimePort() !== null) this.appLink.rememberLaunch();
   }
 
   account(): ChannelAccount {
     return { credential: this.credential, ownerBootstrap: this.ownerBootstrap, roomId: this.roomId };
   }
 
+  /** The one entry through which every owner sends a request. It stands above the owners it is handed to. */
+  private request: ChannelRequest = (command, options) => this.requests.request(command, options);
   private readonly voice = new VoiceParticipation({
     view: () => this.view,
     snapshot: () => this.roomSnapshot,
     lifetime: () => this.captureLifetime.signal,
-    action: (key, work, reportError) => this.action(key, work, reportError),
-    request: (command, signal) => this.request(command, undefined, "roomId" in command ? command.roomId : undefined, { signal }),
+    action: (key, work) => this.action(key, work),
+    background: (key, work, stillWanted) => this.background(key, work, stillWanted),
+    request: this.request,
     send: command => this.connection.send(command),
     write: command => this.connection.write(command),
-    unpublishMissing: (state, scope) => this.unpublishMissing(state, scope),
     media: () => this.media,
     retained: (roomId, id) => this.recovery.retained(roomId, id, "voice"),
     withdrawLost: (error, roomId, id, keepOnFailure) => this.withdrawLostPublication(error, roomId, id, "voice", keepOnFailure),
@@ -98,7 +101,10 @@ export class ChannelSession {
     levels: roomId => this.media.voiceActivity(roomId),
     changed: () => this.patch({}),
     feedback: sound => this.feedback.voice(sound),
-    report: error => this.patch({ error }),
+    microphoneFailure: error => {
+      if (error !== null) this.patch({ error }, "voice-microphone");
+      else this.retireFailure("voice-microphone");
+    },
   });
   private readonly viewing: SourceViewing = new SourceViewing({
     view: () => this.view,
@@ -107,9 +113,12 @@ export class ChannelSession {
     app: () => this.appLink.current,
     connectApp: signal => this.connectApp(signal),
     stages: () => this.stages,
-    action: (key, work, reportError) => this.action(key, work, reportError),
+    subscribe: listener => this.subscribe(listener),
+    settling: roomId => this.recovery.settling(roomId),
+    action: (key, work) => this.action(key, work),
+    background: (key, work, stillWanted) => this.background(key, work, stillWanted),
     pending: key => this.pendingActions.has(key),
-    request: (command, roomId, signal, result) => this.request(command, result, roomId, { signal }),
+    request: this.request,
     write: command => this.connection.write(command),
     input: () => this.input,
     media: () => this.media,
@@ -151,30 +160,29 @@ export class ChannelSession {
     localScreens: new Set(),
     state: null, sessionId: null, self: null, profiles: new Map(), connection: "connecting", messagesByRoom: {}, sendingByRoom: {}, historyChangesByRoom: {}, historyByRoom: {}, readByRoom: {},
     streams: new Map(), screenInputs: new Map(), inputChannels: new Map(), remoteControls: new Map(), error: null, roomOpenFailures: new Map(), siteURL: null, pending: new Set(),
-    waitingForScreen: this.viewing.waitingForScreen,
     screenUnwatchPending: this.viewing.screenUnwatchPending,
     receiveStage: this.viewing.receiveStage,
   };
   private listeners = new Set<() => void>();
   private readonly profiles = new ChannelProfiles({
     view: () => this.view,
-    request: (command, result, signal) => this.request(command, result, undefined, { signal }),
+    request: this.request,
     socket: () => this.connection.socket,
-    historyIds: () => [...this.reading.histories()].flatMap(history => historyProfileIds(history.messages ?? [])),
+    historyIds: () => [...this.reading.histories()].flatMap(history => historyProfileIds(history.loaded)),
     patch: patch => this.patch(patch),
   });
   private readonly connection: ChannelConnection = new ChannelConnection({
     view: () => this.view,
     closed: () => this.closed,
     media: () => this.media,
-    request: (command, options) => this.request(command, undefined, undefined, options),
+    request: this.request,
     canReplaceAttempt: () => this.canReplaceAttempt(),
     connect: () => this.connect(),
     lost: () => {
       this.appLink.retireDefaultAdoption(false);
       this.rejectRequests("disconnected");
-      const state = this.view.state;
-      this.patch({ connection: "reconnecting", state: state ? withoutRoomPictures(state) : null });
+      if (this.roomSnapshot) this.roomSnapshot = withoutRoomPictures(this.roomSnapshot);
+      this.patch({ connection: "reconnecting", state: this.projectState() });
       this.beginRecovery();
     },
     replaced: () => {
@@ -189,6 +197,7 @@ export class ChannelSession {
     snapshot: () => this.roomSnapshot,
     app: () => this.appLink.current,
     closed: () => this.closed,
+    settling: roomId => this.recovery.settling(roomId),
     forwardingBudget: () => this.conversation.forwardingBudget(),
     limitedCopies: () => this.conversation.limitedCopies(),
     media: () => this.media,
@@ -196,22 +205,35 @@ export class ChannelSession {
     attachments: () => this.attachments,
     send: command => this.connection.send(command),
     write: command => this.connection.write(command),
-    action: (key, work, reportError) => this.action(key, work, reportError),
+    action: (key, work) => this.action(key, work),
     planned: () => this.screens.restorePreviews(),
     patch: patch => this.patch(patch),
   });
+  /** The authority's last state as it came. What the page shows is always worked out from it. */
   private roomSnapshot: ChannelSnapshot | undefined;
   private readonly recovery = new RoomRecovery({
     view: () => this.view,
+    downloads: () => this.attachments,
     snapshot: () => this.roomSnapshot,
     socket: () => this.connection.socket,
     subscribe: listener => this.subscribe(listener),
     expired: ids => {
-      this.viewing.expireRoomRecovery(ids);
+      this.retireReadmissions(ids);
+      this.forwarding.reapply();
       // The room page derives its waiting tiles from the projected state.
-      return this.view.state && this.projectActivity(this.view.state);
+      return this.projectState();
     },
-    patch: patch => this.patch(patch),
+    patch: patch => {
+      const state = patch.state;
+      if (!state) return this.patch(patch);
+      // A missing room can leave the page on the recovery timer without another channel snapshot.
+      const readable = new Set(state.channel.rooms.filter(room => can(room, "read")).map(room => room.id));
+      const canRead = (id: string) => readable.has(id);
+      const dropped = this.reading.dropReaders(id => !canRead(id));
+      this.chat.update(state, canRead);
+      this.patch({ ...patch, ...this.chat.historyView(dropped),
+        readByRoom: Object.fromEntries(Object.entries(this.view.readByRoom).filter(([id]) => canRead(id))) });
+    },
   });
   /** A restored identity's admission, which every attempt to connect carries until a Welcome settles it. */
   private admission?: (event: Extract<ChannelEvent, { type: "welcome" }>) => string | undefined;
@@ -223,7 +245,10 @@ export class ChannelSession {
     closed: () => this.closed,
     roomId: () => this.roomId,
     voiceJoined: roomId => this.voice.joined(roomId),
-    messageAuthor: (roomId, target) => this.reading.history(roomId)?.messages?.find(message => message.seq === target.messageSeq && message.id === target.messageId)?.userId,
+    messageAuthor: (roomId, target) => {
+      const message = this.reading.history(roomId)?.find(target.messageSeq);
+      return message?.id === target.messageId ? message?.userId : undefined;
+    },
     reactionUser: (source, roomId) => this.chat.reactionSource(source, roomId)?.userId,
     patch: patch => this.patch(patch),
   });
@@ -240,9 +265,10 @@ export class ChannelSession {
     write: command => this.connection.write(command),
   });
   private readonly hosting = new BrowserHosting({
-    view: () => this.view,
+    // The channel's own list decides what may be hosted. The page can still show a room that is no longer on it.
+    view: () => ({ ...this.view, state: this.roomSnapshot ?? null }),
     socket: () => this.connection.socket,
-    request: command => this.request(command),
+    request: this.request,
     write: command => this.connection.write(command),
     report: error => this.patch({ error }),
     restoreChanged: () => this.patch({}),
@@ -254,16 +280,16 @@ export class ChannelSession {
     socket: () => this.connection.socket,
     credential: () => this.credential,
     closed: () => this.closed,
-    connectApp: (signal, verifiedHealth) => this.connectApp(signal, verifiedHealth),
+    connectApp: (signal, verified) => this.connectApp(signal, verified),
     forwarding: () => this.forwarding,
     screens: () => this.screens,
     stages: () => this.stages,
     voiceJoined: () => this.voice.joined(),
     media: () => this.media,
-    action: (key, work, reportError) => this.action(key, work, reportError),
+    action: (key, work) => this.action(key, work),
     pending: key => this.pendingActions.has(key),
     until: (ready, signal) => this.waitForState(ready, signal),
-    request: (command, signal) => this.request(command, undefined, undefined, { signal }),
+    request: this.request,
     context: () => this.sessionContext(),
     connectionContext: (roomId, publicationId) => this.connectionContext(roomId, publicationId),
     patch: patch => this.patch(patch),
@@ -277,10 +303,11 @@ export class ChannelSession {
     credentialStored: () => !!this.credential && stored(credentialKey) === this.credential,
     recovery: () => this.recovery,
     hosting: () => this.hosting,
-    action: (key, work, reportError) => this.action(key, work, reportError),
+    action: (key, work) => this.action(key, work),
+    background: (key, work, stillWanted) => this.background(key, work, stillWanted),
     pending: key => this.pendingActions.has(key),
     until: ready => this.waitForState(ready),
-    request: (command, result, begin) => this.request(command, result, undefined, { begin }),
+    request: this.request,
     write: command => this.connection.write(command),
     context: () => this.sessionContext(),
     stopUnwantedBrowse: roomId => this.reading.stopUnwanted(roomId),
@@ -296,15 +323,17 @@ export class ChannelSession {
     stages: () => this.stages,
     viewing: () => this.viewing,
     voiceJoined: roomId => this.voice.joined(roomId),
-    action: (key, work, reportError, options) => this.action(key, work, reportError, options),
+    action: (key, work) => this.action(key, work),
+    background: (key, work, stillWanted) => this.background(key, work, stillWanted),
     pending: key => this.pendingActions.has(key),
-    request: (command, result, roomId, options) => this.request(command, result, roomId, options),
+    request: this.request,
     requests: () => this.requests,
     write: command => this.connection.write(command),
     conversation: () => this.conversation,
     feedback: (roomId, event) => this.feedback.interaction(roomId, event),
     applyPage: (roomId, history, page) => this.chat.applyPage(roomId, history, page),
     sourceReactions: (roomId, snapshot) => this.chat.applySourceReactions(roomId, snapshot),
+    pictures: roomId => this.attachments.pictures(roomId),
     historyView: roomIds => this.chat.historyView(roomIds),
     patch: patch => this.patch(patch),
   });
@@ -314,9 +343,9 @@ export class ChannelSession {
     closed: () => this.closed,
     reading: () => this.reading,
     attachments: () => this.attachments,
-    action: (key, work, reportError, options) => this.action(key, work, reportError, options),
-    pending: key => this.pendingActions.has(key),
-    request: (command, result, roomId, options) => this.request(command, result, roomId, options),
+    action: (key, work) => this.action(key, work),
+    background: (key, work, stillWanted) => this.background(key, work, stillWanted),
+    request: this.request,
     requests: () => this.requests,
     stale: check => this.abortWhenStale(check),
     loadProfiles: ids => this.loadProfiles(ids),
@@ -333,9 +362,10 @@ export class ChannelSession {
     viewing: () => this.viewing,
     watch: (id, roomId, signal) => this.watch(id, roomId, signal),
     retirePlayer: (id, reason) => this.retireWatchPlayer(id, reason),
-    action: (key, work, reportError) => this.action(key, work, reportError),
+    action: (key, work) => this.action(key, work),
+    background: (key, work, stillWanted) => this.background(key, work, stillWanted),
     pending: key => this.pendingActions.has(key),
-    request: (command, roomId, signal) => this.request(command, undefined, roomId, { signal }),
+    request: this.request,
     send: command => this.connection.send(command),
     subscribe: listener => this.subscribe(listener),
     lifetime: () => this.captureLifetime.signal,
@@ -355,25 +385,28 @@ export class ChannelSession {
     viewing: () => this.viewing,
     screens: () => this.screens,
     recovery: () => this.recovery,
-    action: (key, work, reportError) => this.action(key, work, reportError),
+    action: (key, work) => this.action(key, work),
     pending: key => this.pendingActions.has(key),
     until: (ready, signal) => this.waitForState(ready, signal),
-    request: (command, result, roomId, options) => this.request(command, result, roomId, options),
+    request: this.request,
     send: command => this.connection.send(command),
     subscribe: listener => this.subscribe(listener),
     retirePlayer: (id, reason) => this.retireWatchPlayer(id, reason),
     refreshActivity: () => this.refreshActivity(),
     browseRooms: () => this.reading.browseRooms(),
-    report: error => this.reportActionError(error),
+    report: error => this.reportFailure(error),
     changed: () => this.patch({}),
   });
   private captureLifetime = new AbortController();
   private readonly pendingActions = new Set<string>();
+  private restoringRooms?: { current(): boolean; timer: ReturnType<typeof setTimeout> };
   private readonly stages = new RoomStages({
     view: () => this.view,
+    snapshot: () => this.roomSnapshot,
+    socket: () => this.connection.socket,
     app: () => this.appLink.current,
     media: () => this.media,
-    request: (command, signal, roomId) => this.request(command, undefined, roomId, { signal }),
+    request: this.request,
     remember: edit => this.setQuality("picture" in edit
       ? { ...edit.picture, maxAudioBitrate: this.view.quality.maxAudioBitrate }
       : { ...this.view.quality, maxAudioBitrate: edit.audioBitrate }),
@@ -381,13 +414,22 @@ export class ChannelSession {
     changed: () => this.patch({}),
   });
   private conversation = new ChannelConversation({
-    context: () => ({ sessionId: this.view.sessionId, state: this.view.state, connected: this.view.connection === "connected" }),
+    context: () => ({ sessionId: this.view.sessionId, state: this.view.state, connected: this.view.connection === "connected", socket: this.connection.socket }),
     host: roomId => this.hosting.host(roomId),
+    loaded: () => {
+      this.forwarding.rulesLoaded();
+      if (this.view.pending.has("chat")) this.patch({});
+    },
+    failed: error => {
+      debugError("channel", "room-runtime-failed", error);
+      const unsupported = typeof WebAssembly === "undefined" || error instanceof WebAssembly.CompileError;
+      this.closeConnection(unsupported ? "webassembly_unavailable" : "room_runtime_unavailable");
+    },
     pending: (requestId, bindingId) => this.requests.waiting(requestId)?.bindingId === bindingId
       || this.reading.awaitsInteraction(requestId, bindingId),
-    send: (packet, requestId) => {
+    send: (packet, requestId, recipients) => {
       if (this.view.connection !== "connected" || this.connection.socket?.readyState !== WebSocket.OPEN) throw new Error("disconnected");
-      this.connection.write({ type: "conversation", packet, requestId });
+      this.connection.write(recipients ? { type: "conversation_fanout", packet, recipients } : { type: "conversation", packet, requestId });
     },
     reply: reply => this.chat.receive(reply),
     projection: (roomId, output) => this.connection.write({ type: "host_output", roomId, output }),
@@ -407,28 +449,30 @@ export class ChannelSession {
     this.patch({ streams, screenInputs });
   },
     (peer, kind, data) => kind === "chunk" ? this.delivery.chunk(peer, data as Uint8Array) : this.delivery.control(peer, data as string),
-    (peer, ready) => { this.delivery.lane(peer, ready); this.attachments.peerState(peer); },
+    (peer, ready, canCancel) => { this.delivery.lane(peer, ready, canCancel); this.attachments.peerState(peer); },
     (pair, channel) => this.input.setChannel(pair, channel), { target: () => this.view.screenBufferTargetMs,
       isLocalScreen: id => this.view.localScreens.has(id),
       changed: screenBufferStatus => { if (screenBufferStatus !== this.view.screenBufferStatus) this.patch({ screenBufferStatus }); } },
     () => this.appLink.current?.connected ? this.appLink.current : undefined);
   voicePlaybackObservation = this.media.voicePlaybackObservation.bind(this.media);
   private delivery: ByteDelivery = new ByteDelivery({
-    send: (peer, kind, data, labels) => this.media.sendData(peer, kind, data, labels),
+    send: (peer, kind, data, labels, control) => this.media.sendData(peer, kind, data, labels, control),
     drop: (peer, label) => this.media.cancelChunks(peer, label),
   }, {
+    watchFile: (roomId, id, resourceId) => this.watchSharing.file(roomId, id, resourceId),
     read: (key, offset, length) => this.attachments.read(key, offset, length),
     write: (key, offset, bytes) => this.attachments.write(key, offset, bytes),
     complete: key => this.attachments.complete(key),
     failed: (key, code) => this.attachments.failed(key, code),
   });
   readonly attachments = new ChannelAttachments(command => this.request(command).catch(error => {
-    if (command.type === "observe_files" && error instanceof Error && error.message === "control_frame_too_large") this.reportActionError(error);
+    if (command.type === "observe_files" && error instanceof Error && error.message === "control_frame_too_large") this.reportFailure(error);
     throw error;
   }), this.delivery,
     key => messageRemoved(this.reading.history(key.roomId)?.changes, key.messageSeq),
-    key => this.reading.history(key.roomId)?.messages?.find(message => message.seq === key.messageSeq),
-    (peer, roomId) => this.media.fileDataReady(peer, roomId));
+    key => this.reading.history(key.roomId)?.find(key.messageSeq),
+    (peer, roomId) => this.media.fileDataReady(peer, roomId),
+    (roomId, seq, signal) => this.reading.readPictures(roomId, seq, signal));
   /** Not private: a restore as the room's creator installs the room through the next session's archives. */
   readonly archives = new RoomArchives({
     view: () => this.view,
@@ -437,8 +481,8 @@ export class ChannelSession {
     context: () => this.sessionContext(),
     stale: check => this.abortWhenStale(check),
     until: ready => this.waitForState(ready),
-    action: (key, work, reportError) => this.action(key, work, reportError),
-    request: command => this.request(command),
+    action: (key, work) => this.action(key, work),
+    request: this.request,
     hosting: () => this.hosting,
     attachments: () => this.attachments,
     conversation: () => this.conversation,
@@ -453,12 +497,25 @@ export class ChannelSession {
   subscribe = (listener: () => void): (() => void) => { this.listeners.add(listener); return () => this.listeners.delete(listener); };
   setScreenBufferTarget = (target: number | null): void => {
     saveRoomPreferences({ screenBufferTargetMs: target });
+    if (target !== this.view.screenBufferTargetMs) {
+      debugEvent("channel", "screen-buffer-target-changed", { sessionId: this.view.sessionId, targetMs: target });
+    }
     this.patch({ screenBufferTargetMs: target });
     this.media.refreshScreenBufferTarget();
+  };
+  loadRemovableRooms = async (after?: string, signal?: AbortSignal): Promise<RemovableRoomPage> => {
+    const current = this.sessionContext();
+    if (this.view.state?.channel.removableRoomCount === undefined) throw new Error("forbidden");
+    const { type: _type, roomId: _room, ...page } = await this.request({ type: "removable_rooms", after }, { signal });
+    current();
+    if (this.view.state?.channel.removableRoomCount === undefined) throw new Error("forbidden");
+    return page;
   };
   queryProfiles = this.profiles.query;
   loadProfiles = this.profiles.load;
   screenPlaybackError = this.viewing.playbackError;
+  sourceSound = this.viewing.sound;
+  setSourceSound = this.viewing.setSound;
   screenPreviewFailure = this.screens.previewFailure;
   clearScreenPreviewFailure = this.screens.clearPreviewFailure;
   screenPresentation = this.viewing.presentation;
@@ -467,17 +524,28 @@ export class ChannelSession {
     savePreferredQuality(profile);
     this.patch({ quality: profile });
   };
-  setEncodingExecution = (encodingExecution: EncodingExecution): void => { this.patch({ encodingExecution }); };
+  setEncodingExecution = (encodingExecution: EncodingExecution): void => {
+    if (this.view.videoCodecMode !== "auto") this.patch({ encodingExecution });
+  };
   setCaptureOptions = (change: CaptureOptions): void => { this.patch({ captureOptions: { ...this.view.captureOptions, ...change } }); };
 
   setVideoCodecMode = (videoCodecMode: BrowserVideoCodecMode): void => {
-    this.patch({ videoCodecMode });
+    if (videoCodecMode !== this.view.videoCodecMode) this.patch({ videoCodecMode, encodingExecution: "auto" });
   };
 
-  private patch(patch: Partial<Omit<ChannelView, keyof VoicePreferences>>): void {
-    const { browserScreenActive, ownedScreens: stageScreens, pending: stagePending } = this.stages.viewSlice();
+  private patch(patch: Partial<Omit<ChannelView, keyof VoicePreferences>>, failedWork?: string): void {
+    if ("error" in patch) this.failedWork = failedWork;
+    const { browserScreenActive, recoveringShares, endedShareRooms, ownedScreens: stageScreens, pending: stagePending } = this.stages.viewSlice();
     const ownedScreens = new Set([...this.appLink.current?.screens ?? [], ...stageScreens]);
     const nextPending = new Set([...this.pendingActions, ...stagePending]);
+    if (this.restoringRooms?.current()) {
+      const channel = this.roomSnapshot?.channel;
+      if (channel?.hostingMode === "lightweight") for (const room of channel.rooms) {
+        if (!room.available && room.creatorId === this.view.self?.id) nextPending.add(`reopen:${room.id}`);
+      }
+    }
+    // While the runtime loads, keep the next draft in its composer until the first send can leave.
+    if (this.conversation.loading && this.chat.hasSends) nextPending.add("chat");
     const pending = nextPending.size === this.view.pending.size && [...nextPending].every(key => this.view.pending.has(key))
       ? this.view.pending : nextPending;
     const localScreens = new Set(ownedScreens);
@@ -485,19 +553,23 @@ export class ChannelSession {
       if (publication.kind === "screen" && this.appLink.isLocalEndpoint(publication.sessionId)) localScreens.add(publication.id);
     }
     this.viewing.clearPlaybackErrors(localScreens);
+    const previousRemoteControls = this.view.remoteControls;
     const remoteControls = new Map([...(patch.remoteControls ?? this.view.remoteControls)].filter(([id]) => ownedScreens.has(id)));
-    const errorRoomId = "error" in patch ? patch.errorRoomId : this.view.errorRoomId;
     const state = "state" in patch ? patch.state : this.view.state;
     this.view = { ...this.view, ...patch, ...this.voice.preferences(),
       ...this.screens.viewSlice(),
-      ...this.viewing.viewSlice(),
-      hostingRestoreFailure: this.hosting.restoreFailure, pending, ...this.chat.viewSlice(), errorRoomId, watchPlayers: new Map(this.stages.players()), pendingOwnedWatches: this.watchSharing.pendingOwned(),
-      ...this.appLink.viewSlice(state), browserScreenActive, ownedScreens, localScreens, remoteControls };
+      ...this.viewing.viewSlice(state),
+      hostingRestoreFailure: this.hosting.restoreFailure, pending, ...this.chat.viewSlice(), watchPlayers: new Map(this.stages.players()), pendingOwnedWatches: this.watchSharing.pendingOwned(),
+      ...this.appLink.viewSlice(state), browserScreenActive, recoveringShares, endedShareRooms,
+      endedVoiceRooms: new Set(this.voice.endedRooms), ownedScreens, localScreens, remoteControls };
+    if (patch.remoteControls || remoteControls.size !== previousRemoteControls.size) {
+      this.feedback.remoteControlsDelta(previousRemoteControls, remoteControls);
+    }
     for (const listener of this.listeners) listener();
   }
 
-  start = (): Promise<void> | void => {
-    if (this.closed) return this.connect();
+  start = (): void => {
+    if (this.closed) this.connect();
   };
 
   setFeedbackSound = this.feedback.setSound;
@@ -505,7 +577,11 @@ export class ChannelSession {
   setFeedbackClip = this.feedback.setClip;
   setConversationPopout = this.feedback.setPopout;
 
-  private connect(): Promise<void> | void {
+  private connect(): void {
+    if (this.ownerBootstrap?.launch === "sent") {
+      this.refuseLaunch(this.ownerBootstrap);
+      return;
+    }
     const firstConnection = this.closed;
     if (firstConnection) {
       this.closed = false;
@@ -515,7 +591,7 @@ export class ChannelSession {
     this.releaseDebug ??= registerDebugCollector("channel", () => {
       const { state, sessionId } = this.view;
       debugSample("channel", "session-snapshot", () => ({
-        sessionId, connection: this.view.connection, receivedProjection: !!state,
+        sessionId, connection: this.view.connection, error: this.view.error, receivedProjection: !!state,
         socketBufferedBytes: this.connection.socket?.bufferedAmount,
         retainedWatchPlayers: [...this.stages.players()].flatMap(([activityId, player]) => {
           if (!this.stages.get(player.roomId)?.watchReadmission(player)
@@ -528,7 +604,9 @@ export class ChannelSession {
         requests: this.requests.diagnosticState(),
       }));
       if (!state || !sessionId) return;
+      const endpoints = new Map(state.sessions.map(session => [session.id, session.userId]));
       debugSample("channel", "media-snapshot", () => ({ sessionId, connection: this.view.connection,
+        screenBufferTargetMs: this.view.screenBufferTargetMs, screenBufferStatus: this.view.screenBufferStatus,
         ...this.appLink.diagnosticState(),
         sessions: state.sessions.map(({ id, userId, online, helperSessionId }) => ({ id, userId, online, helperSessionId: helperSessionId ?? null })),
         input: this.input.diagnosticState(),
@@ -539,7 +617,7 @@ export class ChannelSession {
         })),
         voiceIntent: this.voice.diagnosticState(),
         voiceInput: { deviceSelection: this.view.voiceInput.deviceId ? "explicit" : "default",
-          processingRequested: this.view.voiceInput.voiceProcessing, strongerSuppressionRequested: !!this.view.voiceInput.strongerSuppression,
+          processing: this.view.voiceInput.processing,
           transmission: this.view.voiceTransmission.mode, listeningVolume: this.view.listeningVolume,
           outputSelection: playbackOutput.selected ? "explicit" : "default", outputFailed: playbackOutput.failed },
         browserCaptures: this.stages.diagnosticState(),
@@ -564,19 +642,26 @@ export class ChannelSession {
         publications: state.publications.map(publication => ({
           id: publication.id, roomId: publication.roomId, sessionId: publication.sessionId, kind: publication.kind, paused: publication.paused,
           ...(publication.kind === "screen" && { sourceKind: publication.source.kind, requestedVideo: publication.videoSettings,
-            localSource: this.view.localScreens.has(publication.id) }),
+            localSource: this.view.localScreens.has(publication.id), otherViewers: otherViewerCounts(endpoints, publication) }),
         })),
         rooms: state.channel.rooms.filter(room => can(room, "read")).map(room => ({ roomId: room.id, bindingId: room.delivery?.bindingId ?? null, writerSessionId: room.delivery?.hostSessionId ?? null })),
         pairs: state.pairs.map(({ id, peerId, rooms, incoming, outgoing }) => ({ pairId: id, peerId, rooms, incoming, outgoing })),
       }));
     });
-    // Load WASM before opening the socket and starting the Domain's first-frame deadline.
-    const pending = this.conversation.initialize();
-    // Overlap the first App profile read with WASM and the socket handshake.
+    // A page joins at once; whatever needs the runtime waits for the runtime before its own clock starts.
+    this.conversation.initialize();
+    // Overlap the first App profile read with the socket handshake.
     // A retry skips it so a slow App cannot exhaust another first-frame deadline.
     const port = firstConnection && !this.credential && !this.view.sessionId && !stored(nameKey) ? clientRuntimePort() : null;
     const profile = port === null ? undefined : this.appLink.joinProfile(port);
-    return this.connection.open(pending, () => this.joinAttempt(profile));
+    this.connection.open(() => this.joinAttempt(profile));
+  }
+
+  /** A failed launch can recover a saved identity, never create a guest.
+   *  Keep the link until Welcome so a reload retains the same constraint. */
+  private refuseLaunch(bootstrap: OwnerBootstrap): void {
+    if (this.credential) bootstrap.launch = "recovering";
+    this.closeConnection("launch_unconfirmed");
   }
 
   /** The join a new socket sends, from the identity this page holds as the socket is created, and the gate its
@@ -591,10 +676,11 @@ export class ChannelSession {
           const defaults = profile && !credential && !savedName ? await profile : null;
           if (!current()) return;
           const joinName = defaults?.name ?? savedName, joinAvatar = defaults?.avatar ?? undefined;
-          sentBootstrap = this.ownerBootstrap;
+          sentBootstrap = this.ownerBootstrap?.launch === "recovering" ? undefined : this.ownerBootstrap;
           this.appLink.joining(!credential && !sentBootstrap && !this.view.sessionId && !joinName && !joinAvatar);
-          this.connection.write({ type: "join", ...PRODUCT_VERSION, canUsePeerTransport: hasPeerTransport(), canPatchState: true,
+          const sent = this.connection.write({ type: "join", ...PRODUCT_VERSION, canUsePeerTransport: hasPeerTransport(), canForwardStrictVideo: true, canPatchState: true, canPageRoomRemovals: true,
             name: joinName, ...(joinAvatar ? { avatar: joinAvatar } : {}), credential, ownerKey: sentBootstrap?.key, sessionId: this.view.sessionId ?? undefined });
+          if (sent && sentBootstrap?.parameter === "launch") sentBootstrap.launch = "sent";
         } catch (error) {
           if (current()) {
             debugError("channel", "join-initialization-failed", error);
@@ -605,6 +691,12 @@ export class ChannelSession {
       receive: (event, wireBytes) => {
         if (event.type === "error" && event.code === "invalid_credential" && credential !== undefined
           && this.view.connection !== "connected" && !this.admission) {
+          if (this.ownerBootstrap?.launch) {
+            this.credential = undefined;
+            this.ownerBootstrap.launch = "sent";
+            this.closeConnection("launch_unconfirmed");
+            return false;
+          }
           this.close();
           this.rejectedCredential = credential;
           this.credential = undefined;
@@ -622,6 +714,10 @@ export class ChannelSession {
           const admission = this.admission;
           this.admission = undefined;
           const skipRoom = admission?.(event);
+          if (this.ownerBootstrap?.launch === "recovering") {
+            removeOwnerParameter(this.ownerBootstrap);
+            this.ownerBootstrap = undefined;
+          }
           const bootstrap = sentBootstrap;
           sentBootstrap = undefined;
           this.receive(event, wireBytes, skipRoom, bootstrap);
@@ -636,11 +732,11 @@ export class ChannelSession {
   private receive(event: ChannelEvent, wireBytes: number, skipRestoreRoom?: string, bootstrap?: OwnerBootstrap): void {
     if (event.type === "welcome") {
       const resumed = this.view.sessionId === event.sessionId;
+      debugEvent("channel", "connected", { sessionId: event.sessionId, resumed });
       const identityKey = JSON.stringify([event.state.channel.id, event.selfProfile.id]);
       const readmit = !!this.view.sessionId && !resumed && this.historyOwner === identityKey;
-      // A fresh session can arrive before the private room writer registers.
-      // Keep only the ids we were allowed to read, never a previous grant or binding.
-      const previousRooms = readmit ? this.roomSnapshot?.channel.rooms : undefined;
+      // A fresh session can arrive before a private room's writer registers, so the page goes on showing the rooms it could read.
+      const previousView = readmit ? this.view.state : null;
       if (this.view.sessionId && !resumed) this.releaseSessionResources(readmit);
       if (this.historyOwner !== undefined && this.historyOwner !== identityKey) this.appLink.release();
       if (!resumed) this.hosting.release();
@@ -652,18 +748,8 @@ export class ChannelSession {
       const saved = !this.provisionalCreator && replace && stored(credentialKey, event.credential) === event.credential;
       if (bootstrap && owner) {
         this.ownerBootstrap = undefined;
-        const parameter = bootstrap.parameter;
         // A manual Server link still provides admission on reload if storage failed.
-        if (parameter && (saved || parameter === "launch")) {
-          const parameters = new URLSearchParams(location.hash.slice(1));
-          if (parameters.get(parameter) === bootstrap.key) {
-            const remaining = [...parameters].filter(([name, value]) => name !== parameter || value !== bootstrap.key);
-            const hash = new URLSearchParams(remaining).toString();
-            try {
-              history.replaceState(history.state, "", location.pathname + location.search + (hash ? `#${hash}` : ""));
-            } catch { /* The welcome credential owns reconnect even if URL editing is unavailable. */ }
-          }
-        }
+        if (saved || bootstrap.parameter === "launch") removeOwnerParameter(bootstrap);
       }
       const restoredProfiles = this.profiles.welcome(event.selfProfile, event.state.users, this.historyOwner === identityKey);
       const forwardingLimit = this.forwarding.admit(identityKey, resumed);
@@ -671,7 +757,10 @@ export class ChannelSession {
         this.roomAdmission.identityChanged();
         this.chat.discardRetries();
         const removed = this.reading.identityChanged();
-        this.patch({ ...this.chat.historyView(removed), readByRoom: {}, voicePlaybackByUser: new Map(), sourceReactions: new Map() });
+        this.patch({ ...this.chat.historyView(removed), readByRoom: {}, sourceReactions: new Map() });
+      }
+      if (this.historyOwner !== identityKey) {
+        this.patch({ voicePlaybackByUser: new Map(Object.entries(readRoomPreferences("voicePlaybackByIdentity")[identityKey] ?? {})) });
       }
       this.historyOwner = identityKey;
       this.reading.restoreLastRoom(identityKey);
@@ -682,17 +771,30 @@ export class ChannelSession {
         error: null, siteURL: this.siteURL(event.state), forwardingLimit });
       for (const room of event.state.channel.rooms) if (room.reading) this.reading.browsing(room.id);
       this.stages.retireJoiningCandidates();
-      this.applyState(event.state, true, previousRooms);
-      if (readmit) {
-        this.stages.readmit((roomId, signal, attempt) => this.recovery.admit(roomId, signal, attempt),
-          (roomId, id) => this.recovery.retained(roomId, id, "screen"), this.reportActionError);
-        this.watchSharing.readmit();
-        this.voice.readmitParticipation((roomId, signal, attempt) => this.recovery.admit(roomId, signal, attempt), this.reportActionError);
-      }
+      this.applyState(event.state, true, previousView);
+      if (readmit) this.readmit();
       this.appLink.syncHelper();
       void this.resumeWatches();
       const socket = this.connection.socket, current = () => this.connection.socket === socket && this.view.sessionId === event.sessionId && !this.closed;
-      void this.hosting.restore(event.sessionId, current, skipRestoreRoom, this.reading.prioritizedHostRooms());
+      const restored = this.hosting.restore(event.sessionId, current, skipRestoreRoom, this.reading.prioritizedHostRooms());
+      // One directory scan, one opening state. Only a bound writer can still need its first online snapshot.
+      if (event.state.channel.hostingMode === "lightweight") {
+        // A slow sibling must not hide manual entry. Only the opening indicator expires, never the scan.
+        clearTimeout(this.restoringRooms?.timer);
+        const finish = () => {
+          if (this.restoringRooms?.current !== current) return;
+          this.endRestoreWait();
+          if (!current()) return;
+          for (const room of this.roomSnapshot?.channel.rooms ?? []) {
+            if (room.available || room.creatorId !== this.view.self?.id || !this.hosting.syncRemaining(room.id)) continue;
+            void this.action(`reopen:${room.id}`, () => this.online(room.id, current)).catch(() => {});
+          }
+          this.patch({});
+        };
+        this.restoringRooms = { current, timer: setTimeout(finish, roomRequestTimeout) };
+        this.patch({});
+        void restored.then(finish, finish);
+      }
       if (resumed) {
         this.connection.resync();
         this.attachments.resume();
@@ -703,7 +805,12 @@ export class ChannelSession {
       if (!skipRestoreRoom) void this.roomAdmission.accept().catch(() => {});
       if (bootstrap?.restoredOwner && !saved) this.patch({ error: "backup_identity_not_saved" });
     } else if (event.type === "conversation") {
-      void this.conversation.receive(event.packet).catch(() => {});
+      void this.conversation.receive(event.packet).catch((error: unknown) => {
+        // The connection went while the packet was handled: ordinary at a reconnect.
+        if (error instanceof Error && error.message === "disconnected") return;
+        const { requestId, roomId, bindingId } = event.packet;
+        debugError("channel", "conversation-receive-failed", error, { requestId, roomId, bindingId });
+      });
     } else if (event.type === "host_bound") this.hosting.bound(event.roomId, event.bindingId);
     else if (event.type === "host_input") this.hosting.input(event.roomId, event.input);
     else if (event.type === "reply") {
@@ -717,68 +824,76 @@ export class ChannelSession {
       }
     } else if (event.type === "state") this.applyState(event.state);
     else if (event.type === "signal") {
+      if (event.payload?.resync) this.connection.peerResumed(event.pairId);
       if (event.payload !== null) this.media.signal(event.pairId, event.payload, wireBytes);
     } else if (event.type === "error") {
-      if (event.roomId !== undefined && event.roomId !== this.roomId) return;
-      if (this.view.connection !== "connected" || event.code === "invalid_credential") {
-        this.closeConnection();
-      }
-      this.patch({ error: event.code });
+      if (event.code === "invalid_owner_key" && this.ownerBootstrap?.launch === "sent") this.refuseLaunch(this.ownerBootstrap);
+      else if (this.view.connection !== "connected" || event.code === "invalid_credential") {
+        this.closeConnection(event.code);
+      } else if (event.code === "directory_storage_failed") this.patch({ error: event.code });
+      // Tracked actions have their own replies. A background refusal cannot diagnose the page.
+      else debugEvent("channel", "background-refusal", { code: event.code });
     }
   }
 
-  private applyState(state: ChannelSnapshot, restoring = false, priorRooms?: ChannelSnapshot["channel"]["rooms"]): void {
+  private applyState(state: ChannelSnapshot, restoring = false, priorView: ChannelSnapshot | null = null): void {
     const sessionId = this.view.sessionId;
     if (!sessionId) return;
     const previous = this.roomSnapshot;
+    const sameChannel = !previous || previous.channel.id === state.channel.id;
+    const priorRooms = priorView?.channel.rooms;
+    const shownView = previous && sameChannel ? this.view.state : priorView, shown = shownView?.channel.rooms;
     this.forwarding.forgetDeselected(previous, state);
-    // Keep room facts independently of the current view.
-    this.roomSnapshot = withoutRoomPictures(state);
+    this.roomSnapshot = state;
+    const rooms = roomsById(state.channel.rooms);
+    const prior = previous && roomsById(previous.channel.rooms);
+    const { lost, retired, recoveringRooms, answered } = this.recovery.update(rooms, prior, sessionId, priorRooms);
+    if (lost.size) this.keepLocal(previous, sessionId, lost);
+    if (retired.size) {
+      const stopped = this.retireReadmissions(retired);
+      if (stopped.some(id => rooms.get(id)?.available && !rooms.get(id)?.unanswered && !can(rooms.get(id), "read")))
+        this.reportFailure(new Error("room_access_lost"));
+    }
     this.screens.update(state);
     this.stages.reconcileAvailability(state);
     const refreshHelper = this.appLink.update(state, previous, restoring);
-    const previousRooms = previous?.channel.rooms;
     this.viewing.withdrawUnplayed(state, previous, restoring, sessionId);
     const own = state.sessions.find(session => session.id === sessionId);
     const userId = own?.userId;
-    const readByRoom = this.reading.projectMarkers(state, userId);
     this.stages.reconcileBrowsers(state.publications);
     this.voice.update(state);
     if (!restoring && previous && previous.channel.id === state.channel.id) {
       this.feedback.voiceDelta(previous, state, sessionId);
     }
     const successors = this.viewing.update(state, previous, restoring);
-    this.stages.reconcileWatches(this.roomSnapshot, previous, restoring);
-    const visible = this.projectActivity(state);
+    this.stages.reconcileWatches(state, previous, restoring, (id, player) => this.viewing.keeps(id, player, state));
+    const visible = this.projectActivity(state, shownView, previous);
+    const readByRoom = this.reading.projectMarkers(visible, userId);
     // The channel can route an unpublish only once the writer has projected its ID.
-    if (!restoring && previous && visible.publications.length !== state.publications.length) {
+    if (!restoring && previous) {
       for (const { id, sessionId: owner } of state.publications) {
         if (owner === sessionId && !visible.publications.some(p => p.id === id) && !previous.publications.some(p => p.id === id))
           this.connection.write({ type: "unpublish", publicationId: id });
       }
     }
-    const sameChannel = !previous || previous.channel.id === state.channel.id;
-    const canRead = (id: string) => sameChannel && state.channel.rooms.some(room => room.id === id && can(room, "read"));
-    this.reading.update(previousRooms, sameChannel, restoring, canRead);
-    const recoveringRooms = this.recovery.update(state, priorRooms);
-    this.roomAdmission.update(state, previousRooms, recoveringRooms, sameChannel, restoring);
-    const freshBindings = this.reading.rebind(state, previousRooms);
+    const listed = visible.channel.rooms;
+    const readable = listed === state.channel.rooms && rooms.size === listed.length ? undefined
+      : new Set(listed.filter(room => can(room, "read")).map(room => room.id));
+    const canRead = (id: string) => sameChannel && (readable ? readable.has(id) : can(rooms.get(id), "read"));
+    this.reading.update(state.channel.rooms, sameChannel);
+    this.roomAdmission.update(state.channel.rooms, previous?.channel.rooms, sameChannel, restoring);
+    const freshBindings = this.reading.rebind(state, prior);
     this.requests.update(state);
-    const dropped = this.reading.dropReaders(id => !canRead(id) || freshBindings.has(id));
+    const replaced = this.reading.replaced(rooms);
+    for (const id of replaced) this.attachments.retirePictures(id);
+    const dropped = this.reading.dropReaders(id => !canRead(id) || replaced.has(id));
     this.chat.update(state, canRead);
-    const revokedRoom = !restoring && sameChannel && previousRooms?.some(prior => can(prior, "read") && !canRead(prior.id));
+    const revokedRoom = !restoring && sameChannel && shown?.some(room => can(room, "read") && !canRead(room.id));
     const updatedProfiles = this.profiles.update(state, revokedRoom, userId);
     const profiles = updatedProfiles ?? this.view.profiles;
-    const prevVoicePlayback = this.view.voicePlaybackByUser;
-    const voicePlaybackByUser = !sameChannel
-      ? (prevVoicePlayback.size ? new Map() : prevVoicePlayback)
-      : [...prevVoicePlayback.keys()].every(id => state.users.some(user => user.id === id))
-        ? prevVoicePlayback
-        : new Map([...prevVoicePlayback].filter(([id]) => state.users.some(user => user.id === id)));
     this.patch({ state: visible, profiles, self: userId ? userProfile(state, profiles, userId) ?? null : null, readByRoom,
       recoveringRooms,
       siteURL: this.siteURL(state),
-      voicePlaybackByUser,
       ...this.chat.historyView(dropped),
       sourceReactions: this.chat.liveSourceReactions(state, canRead, freshBindings),
     });
@@ -787,35 +902,77 @@ export class ChannelSession {
     if (refreshHelper) this.appLink.syncHelper();
     this.hosting.update(state);
     if (this.view.connection === "connected") for (const room of state.channel.rooms) {
-      if (!restoring && room.available && previousRooms?.some(previous => previous.id === room.id && !previous.available)) this.voice.resumed(state, room.id);
-      if (room.id !== this.roomId && room.reading && can(room, "read") && room.available
-        && previousRooms?.some(previous => previous.id === room.id && !previous.available)) {
-        this.reading.browsing(room.id);
+      if (!room.available || prior?.get(room.id)?.available !== false) continue;
+      // Its writer refused what this person changed while it was away. An own Welcome corrects every room at once.
+      if (!restoring) {
+        this.reconcileLocalMedia(state, room.id);
+        this.viewing.resumed(state, room.id);
+        // An owner states its clock only when it changes.
+        for (const [, player] of this.stages.players())
+          if (player.owner && player.roomId === room.id) void player.publish().catch(() => {});
       }
+      if (room.id !== this.roomId && room.reading && can(room, "read")) this.reading.browsing(room.id);
     }
-    this.forwarding.apply(sessionId, this.roomSnapshot, userId);
+    this.forwarding.apply(sessionId, state, userId, lost);
+    this.recovery.trackDownloads(answered);
+    this.connection.updatePeers(state, restoring);
     this.input.update();
     this.reading.browseRooms();
+    if (lost.size) this.readmit(lost);
   }
 
-  private reconcileLocalMedia(state: ChannelSnapshot): void {
-    this.unpublishMissing(state);
+  private retireReadmissions(rooms: ReadonlySet<string>): string[] {
+    this.attachments.expireRoomRecovery(rooms);
+    this.viewing.expireRoomRecovery(rooms);
+    const stopped = this.voice.cancelReadmissions(rooms);
+    for (const id of rooms) {
+      if (this.stages.get(id)?.cancelReadmission()) stopped.push(id);
+      // A missing row on a fresh Welcome is still pending until recovery retires it.
+      const room = listedRoom(this.roomSnapshot, id);
+      if (!room || room.available && !room.unanswered && !can(room, "read")) {
+        this.voice.endedRooms.delete(id);
+        this.stages.forgetEnded(id);
+      }
+    }
+    return stopped;
+  }
+
+  /** Keeps what this page shares, says and watches, in these rooms or in every one, until their writers can admit it again. */
+  private keepLocal(previous: ChannelSnapshot | undefined, sessionId: string, rooms?: ReadonlySet<string>): void {
+    this.stages.keep(previous, sessionId, rooms);
+    this.voice.keepParticipation(previous, sessionId, id => this.media.takeLocal(id), rooms);
+    if (rooms) this.viewing.awaitRooms(rooms);
+  }
+
+  /** Publishes again what this page kept, once the rooms' writers can admit it. */
+  private readmit(rooms?: ReadonlySet<string>): void {
+    const admit: RoomRecovery["admit"] = (roomId, signal, attempt) => this.recovery.admit(roomId, signal, attempt);
+    const failure = (error: unknown) => this.reportFailure(error);
+    this.stages.readmit(admit, (roomId, id) => this.recovery.retained(roomId, id, "screen"), failure, rooms);
+    this.watchSharing.readmit(rooms);
+    this.voice.readmitParticipation(admit, failure, rooms);
+  }
+
+  /** Tells the rooms, or one of them, what this page still sends and says wherever their record differs. */
+  private reconcileLocalMedia(state: ChannelSnapshot, roomId?: string): void {
+    this.unpublishMissing(state, roomId);
     for (const publication of state.publications) {
-      if (publication.sessionId !== this.view.sessionId || publication.kind !== "screen") continue;
+      if (publication.sessionId !== this.view.sessionId || publication.kind !== "screen"
+        || roomId !== undefined && publication.roomId !== roomId) continue;
       const share = this.stages.get(publication.roomId)?.screens.get(publication.id);
       if (share?.browser && share.paused !== undefined && share.paused !== publication.paused)
         this.connection.write({ type: "set_paused", publicationId: publication.id, paused: share.paused });
     }
-    this.voice.reconcile(state);
+    this.voice.reconcile(state, roomId);
   }
 
-  /** Withdraws this session's publications that no local capture carries, only in one room and kind when given. */
-  private unpublishMissing(state: ChannelSnapshot, scope?: { roomId: string; kind: "screen" | "voice" }): void {
+  /** Withdraws this session's publications that no local capture carries, only in one room when given. */
+  private unpublishMissing(state: ChannelSnapshot, roomId?: string): void {
     for (const publication of state.publications) {
       const local = publication.kind === "voice" ? this.voice.hasCapture(publication.id)
         : this.stages.get(publication.roomId)?.screens.get(publication.id)?.browser;
       if (publication.sessionId !== this.view.sessionId || local
-        || scope && (publication.roomId !== scope.roomId || publication.kind !== scope.kind)) continue;
+        || roomId !== undefined && publication.roomId !== roomId) continue;
       this.connection.write({ type: "unpublish", publicationId: publication.id });
     }
   }
@@ -825,14 +982,9 @@ export class ChannelSession {
     return state?.invitationOrigin ? new URL(location.pathname, state.invitationOrigin).href : null;
   }
 
-  /** The one entry through which every owner sends a request. */
-  private request(...request: Parameters<ChannelRequests["request"]>): Promise<void> {
-    return this.requests.request(...request);
-  }
-
   /** The one entry through which every owner links the App. */
-  private connectApp(signal: AbortSignal | undefined, verifiedHealth?: unknown): Promise<ChannelApp> {
-    return this.appLink.connect(signal, verifiedHealth);
+  private connectApp(signal: AbortSignal | undefined, verified?: AppHealth): Promise<ChannelApp> {
+    return this.appLink.connect(signal, verified);
   }
 
   temporaryAddressAction = this.appLink.temporaryAddressAction;
@@ -843,45 +995,70 @@ export class ChannelSession {
   inputSimultaneous = this.appLink.inputSimultaneous;
   inputShortcut = this.appLink.inputShortcut;
 
-  private async action<T>(key: string, work: () => Promise<T>, reportError: boolean | (() => boolean) = true, options: { clearError?: boolean } = {}): Promise<T> {
+  /** Runs one operation at a time for a key. Its failure belongs to the surface that started it. */
+  private async action<T>(key: string, work: () => Promise<T>): Promise<T> {
     if (this.pendingActions.has(key)) throw new Error("operation_pending");
     this.pendingActions.add(key);
-    const failed = this.beginActionFeedback(reportError, options.clearError);
+    this.retireFailure(key);
     try { return await work(); }
-    catch (error) { failed(error); throw error; }
     finally { this.pendingActions.delete(key); this.patch({}); }
   }
 
-  private beginActionFeedback(reportError: boolean | (() => boolean), clearError = true): (error: unknown) => void {
+  /** The work whose failure the page shows. Any other fact in its place leaves none. */
+  private failedWork?: string;
+  private retireFailure(key: string): void { this.patch(this.failedWork === key ? { error: null } : {}); }
+
+  /** Work no surface waits for: the page shows its failure until the same work starts again. */
+  private background(key: string, work: Promise<unknown>, stillWanted = () => true): void {
     const socket = this.connection.socket;
-    const ownsError = () => typeof reportError === "function" ? reportError() : reportError;
-    this.patch(ownsError() && clearError ? { error: null } : {});
-    return error => {
-      if (this.connection.socket === socket && ownsError()) this.reportActionError(error);
-    };
+    this.retireFailure(key);
+    void work.catch(error => {
+      // Work that has started again answers for itself.
+      if (this.connection.socket === socket && !this.pendingActions.has(key) && stillWanted()) this.reportFailure(error, key);
+    });
   }
 
-  private reportActionError = (error: unknown): void => {
-    const code = error instanceof DOMException ? error.name : error instanceof Error ? error.message : "operation_failed";
-    if (code !== "AbortError") this.patch({ error: code });
-  };
+  private reportFailure(error: unknown, work?: string): void {
+    const code = actionFailureCode(error);
+    if (code) this.patch({ error: code }, work);
+  }
 
   browse = (roomId: string): void => {
     this.roomId = roomId;
     this.reading.browse(roomId);
+    // The room that ended a share or a voice said so while it was away; back on screen, it speaks for itself.
+    const room = listedRoom(this.view.state, roomId);
+    if (room?.available && !room.unanswered && can(room, "read")) this.dismissEnded(roomId);
   };
 
+  dismissEnded = (roomId: string): void => {
+    if (!this.view.endedShareRooms?.has(roomId) && !this.view.endedVoiceRooms?.has(roomId)) return;
+    this.voice.endedRooms.delete(roomId);
+    this.stages.forgetEnded(roomId);
+    this.patch({});
+  };
+
+  /** Whether this person's own room is offline, so that a copy in this browser may bring it back. */
+  private ownOffline(roomId: string): boolean {
+    const { self, connection } = this.view, state = this.roomSnapshot;
+    const room = listedRoom(state, roomId);
+    return connection === "connected" && !!self && state?.channel.hostingMode === "lightweight"
+      && room?.creatorId === self.id && !room.available;
+  }
+
+  /** A registered room counts as opening until the first snapshot that shows it online. */
+  private online(roomId: string, current: () => boolean): Promise<void> {
+    const remaining = this.hosting.syncRemaining(roomId);
+    return this.waitForState(() => !current() || !this.hosting.syncRemaining(roomId) || !this.ownOffline(roomId), undefined, remaining);
+  }
+
   reopenRoom = async (roomId: string): Promise<void> => {
-    const { state, self, sessionId, connection } = this.view;
-    if (connection !== "connected" || !self || state?.channel.hostingMode !== "lightweight"
-      || !state.channel.rooms.some(room => room.id === roomId && room.creatorId === self.id && !room.available)
-      || this.pendingActions.has(`reopen:${roomId}`)) return;
-    const socket = this.connection.socket;
+    if (!this.ownOffline(roomId) || this.pendingActions.has(`reopen:${roomId}`)) return;
+    const { sessionId } = this.view, socket = this.connection.socket;
     const current = () => !this.closed && this.connection.socket === socket && this.view.connection === "connected" && this.view.sessionId === sessionId;
-    await this.action(`reopen:${roomId}`, () => this.hosting.reopen(roomId, current, (ready, started) => {
-      const remaining = roomRequestTimeout - (performance.now() - started);
-      if (remaining > 0) return this.waitForState(ready, undefined, remaining);
-    }), () => this.roomId === roomId);
+    const reopening = this.action(`reopen:${roomId}`, () => this.hosting.reopen(roomId, current).then(() => this.online(roomId, current)));
+    this.background(`reopen:${roomId}`, reopening, () => this.roomId === roomId);
+    await reopening;
   };
 
   acceptInvitation = this.roomAdmission.accept;
@@ -893,6 +1070,7 @@ export class ChannelSession {
   clearLocalRoomCache = this.chat.clearLocalCache;
   loadHistory = this.chat.loadHistory;
   loadLatestHistory = this.chat.loadLatestHistory;
+  leaveHistory = this.chat.leaveHistory;
   loadMessage = this.chat.loadMessage;
   findUnreadMessage = this.chat.findUnread;
 
@@ -904,15 +1082,15 @@ export class ChannelSession {
     return this.action("profile", async () => {
       await this.request({ type: "set_profile", name, avatar });
       if (name !== undefined) stored(nameKey, name.trim());
-    }, false);
+    });
   };
   hideOfflineMember = (userId: string): Promise<void> =>
-    this.action(`hide-offline:${userId}`, () => this.request({ type: "hide_offline_member", userId }), false);
-  updateDomain = (settings: Partial<DomainSettings>): Promise<void> => this.action("domain", () => this.request({ type: "update_domain", ...settings }), false);
+    this.action(`hide-offline:${userId}`, () => this.request({ type: "hide_offline_member", userId }));
+  updateDomain = (settings: Partial<DomainSettings>): Promise<void> => this.action("domain", () => this.request({ type: "update_domain", ...settings }));
   setRoomCreationPolicy = (policy: Extract<ChannelCommand, { type: "set_room_creation_policy" }>["policy"]): Promise<void> =>
-    this.action("domain", () => this.request({ type: "set_room_creation_policy", policy }), false);
+    this.action("domain", () => this.request({ type: "set_room_creation_policy", policy }));
   setHostingMode = (mode: Extract<ChannelCommand, { type: "set_hosting_mode" }>["mode"]): Promise<void> =>
-    this.action("domain", () => this.request({ type: "set_hosting_mode", mode }), false);
+    this.action("domain", () => this.request({ type: "set_hosting_mode", mode }));
   createRoom = this.roomAdmission.create;
   private sessionContext(): () => void {
     const { sessionId, self, state } = this.view, socket = this.connection.socket;
@@ -952,20 +1130,16 @@ export class ChannelSession {
   roomTopology = async (roomId: string, publicationId?: string, signal?: AbortSignal): Promise<ChannelTopology> => {
     signal?.throwIfAborted();
     const current = this.sessionContext(), context = this.connectionContext(roomId, publicationId);
-    let topology: ChannelTopology | undefined;
-    await this.request({ type: "room_topology", roomId, publicationId }, event => {
-      if (event.type !== "topology") throw new Error("invalid_response");
-      topology = event.topology;
-    }, roomId, { signal });
+    const { topology } = await this.request({ type: "room_topology", roomId, publicationId }, { signal });
     current(); signal?.throwIfAborted();
     context.current();
-    if (!topology || topology.bindingId !== context.bindingId || (publicationId
+    if (topology.bindingId !== context.bindingId || (publicationId
       ? topology.screen?.publicationId !== publicationId || topology.screen.sourceSessionId !== context.sourceSessionId
       : topology.screen !== null)) throw new Error("invalid_response");
     return topology;
   };
 
-  connectionMetrics = (roomId: string, publicationId?: string) => this.media.connectionMetrics(roomId, publicationId);
+  connectionMetrics = (roomId: string, publicationId?: string, signal?: AbortSignal) => this.media.connectionMetrics(roomId, publicationId, signal);
 
   appConnectionMetrics = this.appLink.metrics;
 
@@ -1038,6 +1212,11 @@ export class ChannelSession {
   withDomainBackup = this.archives.withDomainBackup;
   prepareDomainRestore = this.archives.prepareDomainRestore;
 
+  // Restore can replace this entire session, so its successor never sees the previous Welcome.
+  retireReplacedAdmission(identity: ArchivedIdentity): void {
+    if (this.historyOwner !== JSON.stringify([identity.domainId, identity.userId])) this.roomAdmission.identityChanged();
+  }
+
   commitCreator(): void {
     this.provisionalCreator = false;
     if (stored(credentialKey, this.credential) !== this.credential) this.patch({ error: "backup_identity_not_saved" });
@@ -1045,59 +1224,42 @@ export class ChannelSession {
     catch { /* The active session already uses the imported account. */ }
   }
 
-  inspectRoomCopy = this.archives.inspectRoomCopy;
   importRoomCopy = this.archives.importRoomCopy;
   installRoomBackup = this.archives.installRoomBackup;
 
-  updateRoom = (roomId: string, settings: Partial<RoomSettings>): Promise<void> => this.action(`room:${roomId}`, () => this.request({ type: "update_room", roomId, ...settings }), false);
+  updateRoom = (roomId: string, settings: Partial<RoomSettings>): Promise<void> => this.action(`room:${roomId}`, () => this.request({ type: "update_room", roomId, ...settings }));
   setForwardingLimit = this.forwarding.setLimit;
   appRelayCapacity = this.forwarding.appRelayCapacity;
   setAppRelayOverride = this.forwarding.setAppRelayOverride;
-  deleteRoom = (roomId: string, deleteData: boolean, localResult?: AbortSignal): Promise<{ dataRemoved: boolean }> => this.action(`delete:${roomId}`, async () => {
-    const socket = this.connection.socket;
+  revokeRoomRestore = (roomId: string): Promise<void> => this.action(`delete:${roomId}`, () => this.request({ type: "revoke_room_restore", roomId }));
+  deleteRoom = (roomId: string, deleteData: boolean): Promise<void> => this.action(`delete:${roomId}`, async () => {
     const hosted = this.view.state?.channel.hostingMode === "hosted";
-    if (this.view.errorRoomId === roomId) this.clearError();
-    let dataRemoved: boolean | undefined;
+    let dataRemoved: boolean;
     try {
-      await this.request({ type: "delete_room", roomId, deleteData }, event => {
-        if (event.type !== "deleted") throw new Error("invalid_response");
-        dataRemoved = event.dataRemoved;
-      });
-      if (dataRemoved === undefined) throw new Error("invalid_response");
+      ({ dataRemoved } = await this.request({ type: "delete_room", roomId, deleteData }));
     } catch (error) {
-      const failure = hosted && error instanceof Error && error.message === "storage_failed"
-        ? new Error("hosted_room_deletion_failed") : error;
-      if (this.connection.socket === socket && (!localResult || localResult.aborted)) {
-        this.patch({ error: failure instanceof Error ? failure.message : "operation_failed", errorRoomId: roomId });
-      }
-      throw failure;
+      throw hosted && error instanceof Error && error.message === "storage_failed" ? new Error("hosted_room_deletion_failed") : error;
     }
     if (this.roomId === roomId) this.browse("");
-    if (deleteData && !dataRemoved && this.connection.socket === socket && (!localResult || localResult.aborted))
-      this.patch({ error: "room_data_removal_unconfirmed", errorRoomId: roomId });
-    return { dataRemoved };
-  }, false);
+    if (dataRemoved) this.attachments.removeMessages(roomId, () => true);
+    if (deleteData && !dataRemoved) throw new Error("room_data_removal_unconfirmed");
+  });
 
   issueRoomCode = (roomId: string, requirePassword: boolean) => this.action(`issue-room-code:${roomId}`, async () => {
     const channel = this.view.state?.channel;
     if (!channel?.roomInviteCodes || !channel.rooms.find(room => room.id === roomId)?.capabilities.inviteCode)
       throw new Error("unsupported");
-    let code: string | undefined;
-    await this.request({ type: "issue_room_code", roomId, requirePassword }, (event, id) => {
-      if (id !== roomId || event.type !== "room_code") throw new Error("invalid_response");
-      code = event.code;
-    });
-    if (!code) throw new Error("invalid_response");
-    return code;
-  }, false);
+    const reply = await this.request({ type: "issue_room_code", roomId, requirePassword });
+    if (reply.roomId !== roomId || !reply.code) throw new Error("invalid_response");
+    return reply.code;
+  });
   enterRoomCode = (code: string, password?: string): Promise<string> => this.action("enter-room-code", async () => {
     if (!this.view.state?.channel.roomInviteCodes) throw new Error("unsupported");
-    let roomId: string | undefined;
-    await this.request({ type: "enter_room_code", code, password }, (_, id) => { roomId = id; });
+    const { roomId } = await this.request({ type: "enter_room_code", code, password });
     if (!roomId) throw new Error("invalid_response");
     return roomId;
-  }, false);
-  enterRoom = (roomId: string, password: string): Promise<void> => this.action(`enter:${roomId}`, () => this.request({ type: "enter_room", roomId, password }), false);
+  });
+  enterRoom = (roomId: string, password: string): Promise<void> => this.action(`enter:${roomId}`, () => this.request({ type: "enter_room", roomId, password }));
   private roomInvitationURL(roomId: string, key: string): string | null {
     const site = this.siteURL();
     if (!site) return null;
@@ -1124,33 +1286,22 @@ export class ChannelSession {
       if (active?.host !== writer.host || active.bindingId !== writer.bindingId) throw new Error("stale_room_host");
       return key ? { state: "available", url: this.roomInvitationURL(roomId, key) } : { state: "missing" };
     }
-    let invitation: RoomInvitationState | undefined;
-    await this.request({ type: "get_room_invite", roomId }, event => {
-      if (event.type !== "invite_state") throw new Error("invalid_response");
-      const state = event.invitation;
-      invitation = state.state === "available"
-        ? { state: "available", url: this.roomInvitationURL(roomId, state.key) } : state;
-    });
-    if (!invitation) throw new Error("invalid_response");
-    return invitation;
+    const { invitation } = await this.request({ type: "get_room_invite", roomId });
+    return invitation.state === "available"
+      ? { state: "available", url: this.roomInvitationURL(roomId, invitation.key) } : invitation;
   };
   createRoomInvite = (roomId: string): Promise<string | null> => this.action(`invite:${roomId}`, async () => {
-    let key: string | undefined;
-    await this.request({ type: "room_invite", roomId }, event => {
-      if (event.type !== "invite") throw new Error("invalid_response");
-      key = event.key;
-    });
+    const { key } = await this.request({ type: "room_invite", roomId });
     if (!key) throw new Error("invalid_response");
     return this.roomInvitationURL(roomId, key);
-  }, false);
-  revokeRoomAccess = (roomId: string, userId: string): Promise<void> => this.action(`revoke:${roomId}:${userId}`, () => {
+  });
+  revokeRoomAccess = (roomId: string, userId: string): Promise<void> => this.action(`revoke:${roomId}:${userId}`, async () => {
     const admitted = this.roomAdmission.admitted();
-    return this.request({ type: "revoke_room_access", roomId, userId }, () => {
-      if (userId === this.view.self?.id) this.reading.forget(roomId);
-      if (userId === this.view.self?.id && admitted?.roomId === roomId && this.roomAdmission.admitted() === admitted)
-        this.roomAdmission.retire(admitted);
-    });
-  }, false);
+    await this.request({ type: "revoke_room_access", roomId, userId });
+    if (userId !== this.view.self?.id) return;
+    this.reading.forget(roomId);
+    if (admitted?.roomId === roomId && this.roomAdmission.admitted() === admitted) this.roomAdmission.retire(admitted);
+  });
   watch = (publicationId: string, roomId?: string, signal?: AbortSignal): Promise<void> =>
     this.viewing.watch(publicationId, roomId, signal);
   unwatch = this.viewing.unwatch;
@@ -1176,42 +1327,32 @@ export class ChannelSession {
   private retireWatchPlayer(id: string, reason?: string): void { this.stages.watchStage(id)?.retireWatch(id, reason); }
   resumeWatches = this.viewing.resumeWatches;
   watchPreview = this.watchSharing.preview;
-  prepareWatchEmbed = this.watchSharing.prepareEmbed;
-  startWatch = this.watchSharing.start;
+  watchFile = this.watchSharing.prepareFile;
   /** One address and one button: an embeddable page, a media address, or a webpage the linked App opens. */
   watchTogether = (roomId: string, target: SourceTarget, rawURL: string): Promise<"started" | "choosing"> => {
     const address = watchEntryURL(rawURL);
-    const url = address?.href ?? rawURL.trim();
-    if (canMoveWatchEmbed() && watchEmbed(url))
-      return this.prepareWatchEmbed(roomId, target, url).then(() => "choosing" as const);
-    const page = address && directWatchFormat(address) === undefined && this.view.appConnected && this.view.pagePlayer;
-    return page ? this.prepareWatchPage(roomId, target, url).then(() => "choosing" as const)
-      : this.startWatch(roomId, target, url);
+    if (!address) return this.watchSharing.start(roomId, target, rawURL);
+    switch (watchEntry(address, this.view.pagePlayer)) {
+      case "embed": return this.watchSharing.prepareEmbed(roomId, target, address.href).then(() => "choosing");
+      case "page": return this.watchSharing.preparePage(roomId, target, address.href).then(() => "choosing");
+      case "direct": return this.watchSharing.start(roomId, target, address.href);
+    }
   };
-  prepareWatchPage = (roomId: string, target: SourceTarget | string, rawURL: string): Promise<void> => {
-    if (typeof target === "string") return this.viewing.prepareWatchingPage(target);
-    return this.watchSharing.preparePage(roomId, target, rawURL);
-  };
+  prepareWatchPage = this.watchSharing.preparePage;
   chooseCurrentWatchPage = this.watchSharing.chooseCurrentPage;
-  watchPage = (roomId: string, target: SourceTarget | string): ReturnType<ChannelActions["watchPage"]> => {
-    if (typeof target === "string") return this.viewing.watchingPage(target);
-    return this.watchSharing.page(roomId, target);
-  };
-  selectWatchPage = async (roomId: string, target: SourceTarget | string, candidateId: string, mode?: "choose-source" | "original-page"): Promise<boolean> => {
-    if (typeof target === "string") { await this.viewing.selectWatchingPage(target, candidateId); return true; }
-    return this.watchSharing.selectPage(roomId, target, candidateId, mode);
-  };
+  watchPage = this.watchSharing.page;
+  selectWatchPage = this.watchSharing.selectPage;
   startPageWatch = this.watchSharing.startPage;
   selectWatchSource = this.watchSharing.selectSource;
   inspectWatchMpdSource = this.watchSharing.inspectMpdSource;
-  selectWatchMpdSource = this.watchSharing.selectMpdSource;
   discardWatchPreview = this.watchSharing.discardPreview;
   confirmWatchPreview = this.watchSharing.confirmPreview;
   focusWatch = this.viewing.focus;
-  focusWatchPage = async (roomId: string, target: SourceTarget | string): Promise<void> => {
-    if (typeof target === "string") await this.viewing.focusWatchingPage(target);
-    else await this.watchSharing.focusPage(roomId, target);
-  };
+  focusWatchPage = this.watchSharing.focusPage;
+  openOriginalPage = this.viewing.openOriginalPage;
+  originalPage = this.viewing.originalPage;
+  chooseOriginalPageVideo = this.viewing.chooseOriginalPageVideo;
+  focusOriginalPage = this.viewing.focusOriginalPage;
   watchMediaChoices = this.watchSharing.mediaChoices;
   setWatchByteSource = this.watchSharing.setByteSource;
   cancelWatchPage = this.viewing.cancelWatchPage;
@@ -1280,25 +1421,45 @@ export class ChannelSession {
   setVoiceMuted = (userId: string, muted: boolean): void => { this.setVoicePlayback(userId, { muted }); };
 
   private setVoicePlayback(userId: string, patch: Partial<{ volume: number; muted: boolean }>): void {
-    if (!this.view.state?.users.some(user => user.id === userId)) return;
+    const owner = this.historyOwner;
+    if (owner === undefined || !this.view.state?.users.some(user => user.id === userId)) return;
     const existing = this.view.voicePlaybackByUser.get(userId);
-    const value = { volume: 1, muted: false, ...existing, ...patch };
-    if ((existing?.volume ?? 1) === value.volume && (existing?.muted ?? false) === value.muted) return;
-    const values = new Map(this.view.voicePlaybackByUser);
-    if (value.volume === 1 && !value.muted) values.delete(userId); else values.set(userId, value);
-    this.patch({ voicePlaybackByUser: values });
+    if ((patch.volume === undefined || patch.volume === (existing?.volume ?? 1)) &&
+        (patch.muted === undefined || patch.muted === (existing?.muted ?? false))) return;
+    const changed = (people: Iterable<[string, { volume: number; muted: boolean }]>) => {
+      const values = new Map(people);
+      const value = { volume: 1, muted: false, ...values.get(userId), ...patch };
+      if (value.volume === 1 && !value.muted) values.delete(userId); else values.set(userId, value);
+      return values;
+    };
+    this.patch({ voicePlaybackByUser: changed(this.view.voicePlaybackByUser) });
+    // Another page may have changed this person’s mute or volume. Persist only the edited field.
+    saveRoomPreferences(({ voicePlaybackByIdentity: saved }) => ({ voicePlaybackByIdentity: {
+      ...saved, [owner]: Object.fromEntries(changed(Object.entries(saved[owner] ?? {}))),
+    } }));
   }
 
-  /** Whether a connection attempt may be replaced while it waits for its Welcome. One carrying a one-time App ticket may
-   *  not: the server spends the ticket on the first join it reads, so a second join would be refused while the first may
-   *  still be admitted, and only the App's channel entry issues another. */
-  canReplaceAttempt = (): boolean => this.ownerBootstrap?.parameter !== "launch";
+  /** Once the socket opens, the first join can spend the App's one-time ticket before its Welcome arrives. */
+  canReplaceAttempt = (): boolean => this.ownerBootstrap?.parameter !== "launch" || this.ownerBootstrap.launch === "recovering";
 
-  reconnect = this.connection.reconnect;
+  reconnect = (): void => {
+    if (this.closed || this.canReplaceAttempt()) this.connection.reconnect();
+  };
+
+  /** Replaces a stalled download of the room runtime while one runs. What waits for the runtime keeps waiting. */
+  runtimeRetry = (): (() => void) | undefined => this.conversation.retryDownload;
+
   wake = this.connection.wake;
   checkLiveness = this.connection.checkLiveness;
+  soundCounts = (tracks: ReadonlySet<string>) => this.media.soundCounts(tracks);
+
+  private endRestoreWait(): void {
+    clearTimeout(this.restoringRooms?.timer);
+    this.restoringRooms = undefined;
+  }
 
   private rejectRequests(message: string): void {
+    this.endRestoreWait();
     this.profiles.cancelRead();
     this.requests.rejectAll(message);
   }
@@ -1308,20 +1469,19 @@ export class ChannelSession {
     this.forwarding.release(readmit);
     this.connection.forgetCandidates();
     const previous = this.roomSnapshot;
+    this.endRestoreWait();
     this.roomSnapshot = undefined;
     this.reading.release();
     this.screens.clearExternalPreviews();
     this.captureLifetime.abort();
     this.captureLifetime = new AbortController();
-    if (readmit) {
-      this.stages.keep(previous, this.view.sessionId!);
-      this.voice.keepParticipation(previous, this.view.sessionId!, id => this.media.takeLocal(id));
-    } else this.stages.close();
+    if (readmit) this.keepLocal(previous, this.view.sessionId!);
+    else this.stages.close();
     this.viewing.releaseFollowing(readmit);
     this.screens.release();
     this.input.reset();
     this.delivery.reset();
-    this.attachments.reset();
+    this.attachments.reset(readmit);
     this.media.reset();
     this.voice.forgetCaptures();
     this.appLink.forgetEndpoints();
@@ -1330,36 +1490,61 @@ export class ChannelSession {
   }
 
   private refreshActivity(): void {
-    if (this.view.state) this.patch({ state: this.projectActivity(this.view.state) });
+    this.patch({ state: this.projectState() });
     this.input.update();
   }
 
-  private projectActivity(state: ChannelSnapshot): ChannelSnapshot {
+  /** A readmission releases the authority's state while the page keeps showing its last view. */
+  private projectState(): ChannelSnapshot | null {
+    return this.roomSnapshot ? this.projectActivity(this.roomSnapshot, this.view.state) : this.view.state;
+  }
+
+  private projectActivity(state: ChannelSnapshot, shown: ChannelSnapshot | null, previous?: ChannelSnapshot): ChannelSnapshot {
     const sessionId = this.view.sessionId;
+    // This page's own share returns under a new ID, and stands under it meanwhile.
+    const sources = shown?.publications.filter(({ kind, sessionId: owner }) => kind === "screen" || owner !== sessionId).map(publication => {
+      const id = this.stages.screenToStop(publication.id);
+      return id === publication.id ? publication : { ...publication, id, sessionId: sessionId!, predecessor: { kind: "screen" as const, id: publication.id } };
+    });
+    const publications = this.recovery.projectShares<ChannelPublication>(state, state.publications, sources ?? [], id => !!this.stages.screenStage(id));
     const subscriptions = state.subscriptions.filter(id => {
       const publication = state.publications.find(value => value.id === id);
       return publication?.kind === "voice" ? this.voice.joined(publication.roomId) : this.viewing.isWatching(id);
     });
+    // A settling room lists its call again one by one. Whoever was in it stays, and so do the players of their voices.
+    const inCall = (roomId: string) => this.recovery.settling(roomId) && this.voice.joined(roomId);
+    for (const { id, kind, roomId, sessionId: speaker, returning } of publications) {
+      if (!subscriptions.includes(id) && (kind === "voice" ? speaker !== sessionId && inCall(roomId)
+        : returning && shown!.subscriptions.includes(id) && this.viewing.awaits(id))) subscriptions.push(id);
+    }
+    const rooms = this.recovery.project(state.channel.rooms, shown?.channel.rooms);
+    // A returning share is watched by whoever the page still shows in its room.
+    const stillHere = <T extends { sessionId: string }>(roomId: string, viewers: readonly T[]) => viewers.filter(viewer =>
+      rooms.some(room => room.id === roomId && room.participantSessionIds.includes(viewer.sessionId)));
+    const watches = this.recovery.projectShares<WatchActivity>(state, state.watchActivities, shown?.watchActivities ?? [], id => !!this.stages.player(id))
+      .map(activity => activity.returning ? { ...activity, viewers: stillHere(activity.roomId, activity.viewers) } : activity);
     // Only authority updates retire leases and assign transports. Local stop
     // intent changes what this page presents, even while the host is unreachable.
     return {
       ...state,
-      publications: state.publications.filter(publication => publication.sessionId !== sessionId
+      channel: { ...state.channel, rooms },
+      publications: publications.filter(publication => publication.sessionId !== sessionId
         || (publication.kind === "voice" ? this.voice.hasCapture(publication.id) : this.stages.get(publication.roomId)?.screens.has(publication.id))).map(publication => {
           const share = this.stages.get(publication.roomId)?.screens.get(publication.id);
           return publication.kind === "screen" ? { ...publication,
             paused: share?.browser ? share.paused ?? publication.paused : publication.paused,
-            audience: publication.audience.filter(viewer => viewer.sessionId !== sessionId || this.viewing.isWatching(publication.id)),
+            audience: publication.returning ? stillHere(publication.roomId, publication.audience)
+              : publication.audience.filter(viewer => viewer.sessionId !== sessionId || this.viewing.isWatching(publication.id)),
           } : publication;
         }),
-      voice: this.voice.project(state.voice),
-      ...this.viewing.projectWatches(state),
+      voice: this.voice.project(this.recovery.projectVoice(state, shown, previous)),
+      ...this.viewing.projectWatches(state, watches, shown),
       subscriptions,
     };
   }
 
   private beginRecovery(): void {
-    this.media.cancelStandby();
+    this.media.suspendSignaling();
     this.reading.cancelRetries();
     this.forwarding.suspend();
     this.reading.disconnect();
@@ -1370,6 +1555,7 @@ export class ChannelSession {
   };
 
   private closeConnection(error?: string): void {
+    if (!this.closed) debugEvent("channel", "session-closed", { code: error ?? null });
     this.appLink.retireDefaultAdoption();
     this.releaseDebug?.(); this.releaseDebug = undefined;
     this.feedback.close();
@@ -1380,7 +1566,8 @@ export class ChannelSession {
     this.chat.discardRetries();
     // Cancel page-owned captures and collect terminal receiver stats while the App is still linked.
     this.releaseSessionResources();
-    this.appLink.release();
+    // A failed first admission still explains why the launcher's records are missing.
+    this.appLink.release(error !== undefined && this.historyOwner === undefined);
     this.conversation.close();
     this.profiles.close();
     this.patch({ connection: "closed", state: null, sessionId: null, self: null, profiles: new Map(), refusedInvitation: undefined, retryInvitation: undefined, ...(error !== undefined && { error }) });

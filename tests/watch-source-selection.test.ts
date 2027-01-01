@@ -1,4 +1,3 @@
-import { readFileSync } from "node:fs";
 import { afterEach, expect, test, vi } from "vitest";
 import { AppPage } from "../src/client/channel/app-link";
 import * as pagePlayback from "../src/client/channel/watch-page-media";
@@ -46,9 +45,7 @@ test.each(["commit", "cancel", "unknown"] as const)("source discovery survives p
     return { choices, indexedCandidates: [], mpdCandidates: [], reader: null, byteSource: null };
   });
   const dispose = vi.fn();
-  const request = vi.fn(async (_command: unknown, reply: (event: unknown) => void) => {
-    reply({ type: "watch_ready", serverTime: performance.now() });
-  });
+  const request = vi.fn(async (_command: unknown) => ({ type: "watch_ready", serverTime: performance.now() }));
   const page = new AppPage(crypto.randomUUID(), "https://source.test/watch", async command => {
     if (command.type === "page_media_sources") return catalog();
     if (command.type === "page_media_prepare") return prepare(command.choiceId);
@@ -56,12 +53,13 @@ test.each(["commit", "cancel", "unknown"] as const)("source discovery survives p
       return { position: 0, rate: 1, readyState: 4, paused: false, duration: 20, ended: false, buffered: [] };
     throw Error("unexpected " + command.type);
   }, dispose, () => {});
-  Object.assign(session, { connectApp: async () => ({ preparePage: async () => page }), request });
+  Object.assign(session, { connectApp: async () => ({ preparePage: async () => page }) });
+  Object.assign(Reflect.get(session, "requests"), { request });
   const changed = () => page.receive({ type: "page_media_changed", pageId: page.id });
   try {
     await session.prepareWatchPage("room", target, page.url);
     page.receive({ type: "page_candidates", pageId: page.id, url: page.url, candidates: [{ pageURL: page.url, id: candidateId, url: null, title: "Player", duration: 20 }] });
-    expect(await session.selectWatchPage("room", target, candidateId)).toBe(false);
+    await session.selectWatchPage("room", target, candidateId);
     const sources = session.watchPage("room", target)!.watchSources!;
     expect(sources.choices).toEqual([a]);
     choices = [b];
@@ -86,7 +84,7 @@ test.each(["commit", "cancel", "unknown"] as const)("source discovery survives p
     expect(catalog).toHaveBeenCalledTimes(4);
     if (finish === "commit") {
       await session.selectWatchSource("room", target, { kind: "website" });
-      expect(request).toHaveBeenCalledWith(expect.objectContaining({ type: "start_watch", source: { kind: "website", url: page.url } }), expect.any(Function), "room", expect.objectContaining({ signal: expect.any(AbortSignal) }));
+      expect(request).toHaveBeenCalledWith(expect.objectContaining({ type: "start_watch", source: { kind: "website", url: page.url } }), expect.objectContaining({ signal: expect.any(AbortSignal) }));
       expect(dispose).not.toHaveBeenCalled();
     } else if (finish === "unknown") {
       request.mockRejectedValueOnce(new Error("unknown_outcome"));
@@ -122,7 +120,7 @@ function pageSession(pageURL: string | null, respond?: (command: { type: string;
   const choice = { id: crypto.randomUUID(), order: 0, displayURL: "https://source.test/film.mp4", name: "film.mp4", format: "file" };
   const prepare = vi.fn(async (_id: unknown) => { throw new Error("watch_media_range_unsupported"); });
   const dispose = vi.fn();
-  const request = vi.fn(async (_command: unknown, reply: (event: unknown) => void) => { reply({ type: "watch_ready", serverTime: performance.now() }); });
+  const request = vi.fn(async (_command: unknown) => ({ type: "watch_ready", serverTime: performance.now() }));
   const page = new AppPage(crypto.randomUUID(), "https://source.test/watch", async command => {
     const response = respond?.(command);
     if (response !== undefined) return response;
@@ -132,7 +130,8 @@ function pageSession(pageURL: string | null, respond?: (command: { type: string;
       return { position: 0, rate: 1, readyState: 4, paused: false, duration: 20, ended: false, buffered: [] };
     throw Error("unexpected " + command.type);
   }, dispose, () => {});
-  Object.assign(session, { connectApp: async () => ({ preparePage: async () => page }), request });
+  Object.assign(session, { connectApp: async () => ({ preparePage: async () => page }) });
+  Object.assign(Reflect.get(session, "requests"), { request });
   const open = async () => {
     await session.prepareWatchPage("room", target, page.url);
     page.receive({ type: "page_candidates", pageId: page.id, url: page.url, candidates: [{ pageURL, id: candidateId, url: null, title: "Player", duration: 20 }] });
@@ -149,9 +148,9 @@ test("when the App bytes and site address fail, the original page remains an exp
     expect(request).not.toHaveBeenCalled();
     expect(session.watchPreview("room", target)).toBeUndefined();
     expect(session.watchPage("room", target)?.watchSources?.choices).toEqual([choice]);
-    await session.selectWatchPage("room", target, candidateId, "original-page");
+    await session.selectWatchSource("room", target, { kind: "website" });
     expect(request).toHaveBeenCalledTimes(1);
-    expect(request).toHaveBeenCalledWith(expect.objectContaining({ type: "start_watch", source: { kind: "website", url: page.url } }), expect.any(Function), "room", expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    expect(request).toHaveBeenCalledWith(expect.objectContaining({ type: "start_watch", source: { kind: "website", url: page.url } }), expect.objectContaining({ signal: expect.any(AbortSignal) }));
     expect(session.watchPage("room", target)).toBeUndefined();
   } finally { session.close(); }
 });
@@ -209,13 +208,13 @@ test("a blob player with an early frame advertisement keeps the private source p
 test("one address finds its own way: a media address starts, a webpage opens in the linked App", async () => {
   const { session, target, page } = pageSession("https://source.test/watch");
   const started = vi.fn(async (..._call: unknown[]) => "started" as const), opened = vi.fn(async (..._call: unknown[]) => {});
-  Object.assign(session, { startWatch: started, prepareWatchPage: opened });
-  const view = (session as unknown as { view: { appConnected: boolean; pagePlayer: boolean } }).view;
+  Object.assign((session as unknown as { watchSharing: object }).watchSharing, { start: started, preparePage: opened });
+  const view = (session as unknown as { view: { pagePlayer: boolean } }).view;
   try {
     expect(await session.watchTogether("room", target, " https://media.test/film.mp4 ")).toBe("started");
     expect(await session.watchTogether("room", target, page.url)).toBe("started");
     expect(started.mock.calls.map(call => call[2])).toEqual(["https://media.test/film.mp4", page.url]);
-    view.appConnected = true; view.pagePlayer = true;
+    view.pagePlayer = true;
     expect(await session.watchTogether("room", target, page.url)).toBe("choosing");
     expect(opened).toHaveBeenCalledWith("room", target, page.url);
     // A known media address needs no page even with the App.
@@ -254,15 +253,13 @@ test.each(["dash", "hls"] as const)("a mixed catalog commits the selected player
     expect(preview.retainedByteSource).toEqual(selected);
     expect(request).not.toHaveBeenCalled();
     await session.confirmWatchPreview("room", target, preview);
-    expect(request).toHaveBeenCalledWith(expect.objectContaining({ type: "start_watch", byteSource: selected }), expect.any(Function), "room", expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    expect(request).toHaveBeenCalledWith(expect.objectContaining({ type: "start_watch", byteSource: selected }), expect.objectContaining({ signal: expect.any(AbortSignal) }));
     expect(respond.mock.calls.map(([command]) => command).filter(command => command.type.startsWith("page_media_prepare")))
       .toHaveLength(1);
   } finally { playback.mockRestore(); session.close(); }
 });
 
 test("startPageWatch skips speculative indexed reads until the user discards back to the source picker", async () => {
-  const { default: initializeCore } = await import("../crates/browser/pkg/piik_browser");
-  await initializeCore({ module_or_path: readFileSync("crates/browser/pkg/piik_browser_bg.wasm") });
   const hls = crypto.randomUUID(), indexedId = crypto.randomUUID();
   const hlsBytes = { sessionId: crypto.randomUUID(), resourceId: crypto.randomUUID(), format: "hls" };
   const indexedCandidate = { id: indexedId, order: 1, name: "Track", hostname: "source.test", totalSize: 4096, mimeType: "video/mp4" };

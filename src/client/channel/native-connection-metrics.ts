@@ -4,6 +4,13 @@ import type { ChannelConnectionSample } from "./types";
 
 export type NativeMetricSamples = Map<string, { timestamp: number; bytes: number; codec: string | null; bitrate: number | null; frames?: number; fps: number | null; lossFraction?: number | null }>;
 
+/** RTCStats timestamps use the page's time origin. Pre-aged samples keep their supplied age. */
+export function browserSampleAgeMs(sample: Pick<ChannelConnectionSample, "metrics" | "sampleAgeMs">): number | undefined {
+  const timestamp = sample.metrics.sampleTimestampMs;
+  return sample.sampleAgeMs ?? (timestamp === null || !Number.isFinite(timestamp) ? undefined
+    : Math.max(0, performance.timeOrigin + performance.now() - timestamp));
+}
+
 /** Native SDK samples retain their own physical-connection clock and counters. */
 export function collectNativeConnectionMetrics(report: NativeConnectionMetrics, previous: NativeMetricSamples): ChannelConnectionSample[] {
   const retained = new Set<string>();
@@ -36,6 +43,7 @@ export function collectNativeConnectionMetrics(report: NativeConnectionMetrics, 
       availableOutgoingKbps: connection.bweBps === null ? null : connection.bweBps / 1000,
       packetLossPercent: lossFraction === null ? null : lossFraction * 100,
       jitterMs: stream.jitterMs,
+      relayed: connection.relayed ?? null,
       encoderImplementation: output?.encoder?.provider ?? null,
       encoderExecution: output?.encoder?.execution ?? null,
       ...(stream.media === "audio" ? { audioBitrateKbps: bitrate, audioCodec: stream.codec,

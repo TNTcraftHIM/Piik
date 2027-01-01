@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { AppHeader, LedStrip } from "../components/living/Header";
+import { PreviewHeader } from "./PreviewHeader";
 import { Tooltip } from "../components/living/Tooltip";
 import { ControlsPreview } from "./ControlsPreview";
 import { WelcomeLine } from "../components/living/WelcomeLine";
@@ -20,15 +20,12 @@ import { LauncherDesignPreview } from "./LauncherDesignPreview";
 import "./tooltip-preview.css";
 
 const EXAMPLES: { label: string; kind: HintKind | ComicKind; tone: ComicTone; motion: ComicMotion; text: CopyKey }[] = [
-  { label: "说明 / Neutral", kind: "hint-route-p2p", tone: "off", motion: "demo", text: "host.advanced.route.peerOnly" },
-  { label: "成功 / Success", kind: "hint-app-ready", tone: "live", motion: "still", text: "client.connect.ready" },
+  { label: "说明 / Neutral", kind: "hint-route-p2p", tone: "off", motion: "demo", text: "state.route.p2p" },
   { label: "受限 / Limited", kind: "bandwidth-limited", tone: "warn", motion: "still", text: "stats.quality.bandwidth" },
-  { label: "App incompatible", kind: "warning", tone: "warn", motion: "still", text: "native.incompatible" },
   { label: "Encoder limited", kind: "encoder-limited", tone: "warn", motion: "still", text: "stats.quality.cpu" },
-  { label: "Export failed", kind: "debug-export-failed", tone: "bad", motion: "still", text: "debug.exportFailed" },
   { label: "失败 / Failed", kind: "warning", tone: "bad", motion: "still", text: "common.copyFailed" },
-  { label: "连接中 / Connecting", kind: "signal-connecting", tone: "busy", motion: "progress", text: "state.signal.connecting" },
-  { label: "恢复中 / Recovering", kind: "recovering", tone: "warn", motion: "progress", text: "state.peer.reconnecting" },
+  { label: "连接中 / Connecting", kind: "signal-connecting", tone: "busy", motion: "progress", text: "channel.siteEntry.connecting" },
+  { label: "恢复中 / Recovering", kind: "recovering", tone: "warn", motion: "progress", text: "connection.status.reconnecting" },
 ];
 
 const PREVIEW_CAPTIONS: Record<HintKind | ComicKind, { zh: string; en: string }> = {
@@ -37,30 +34,23 @@ const PREVIEW_CAPTIONS: Record<HintKind | ComicKind, { zh: string; en: string }>
   "hint-no-sources": { zh: "还没找到可分享的窗口", en: "No windows found to share yet" },
   "hint-route-p2p": { zh: "好友直连，不经服务器", en: "Direct between friends" },
   "hint-route-sfu": { zh: "经由服务器中转送达", en: "Relayed through server" },
-  "hint-app-ready": { zh: "桌面 App 已就绪", en: "Piik App is ready" },
+  "hint-app-connect": { zh: "用 App 分享窗口和声音", en: "Share windows and sound with Piik App" },
   "hint-client-site": { zh: "发个链接，打开浏览器就能进", en: "Send a link, join in any browser" },
   "connecting-p2p": { zh: "正在直连好友…", en: "Connecting directly…" },
+  "connecting-friend": { zh: "正在通过朋友连接…", en: "Connecting through a friend…" },
   "connecting-sfu": { zh: "正在经服务器连线…", en: "Connecting via server…" },
   "signal-connecting": { zh: "正在敲门进频道…", en: "Connecting to channel…" },
-  "signal-recovering": { zh: "断了一下，正在重连…", en: "Reconnecting to channel…" },
   "signal-offline": { zh: "频道小憩中，暂未连线", en: "Offline for now" },
-  "signal-connected": { zh: "频道已连好", en: "Connected" },
   "signal-failed": { zh: "连不上频道了", en: "Couldn’t reach channel" },
-  "media-ready": { zh: "画面来啦", en: "Picture is live" },
   "share-ended": { zh: "分享结束，收摊啦", en: "Share ended" },
-  "page-refresh": { zh: "刷新一下页面", en: "Refresh the page" },
-  "update-available": { zh: "有新版本可以升级啦", en: "New version ready" },
-  "debug-export-failed": { zh: "报告没保存成功，再试一次", en: "Couldn’t save report" },
-  "copy-failed": { zh: "没复制成功，再点一下", en: "Couldn’t copy — try again" },
-  "source-failed": { zh: "这个画面暂时打不开", en: "Couldn’t open that screen" },
-  "settings-failed": { zh: "设置没存上，再试一次", en: "Couldn’t save settings" },
   "host-paused": { zh: "房主去倒杯水，稍等一下", en: "Paused — back in a moment" },
   recovering: { zh: "信号晃了一下，正在接回来…", en: "Catching back up…" },
   "route-failed": { zh: "画面路没通，换条线试试", en: "Couldn’t connect picture" },
   "playback-failed": { zh: "画面卡住了，点一下重试", en: "Playback stalled — tap to retry" },
-  "no-audio": { zh: "有画面，但没听到声音", en: "Picture is on, no sound" },
   "bandwidth-limited": { zh: "网速有点挤，自动省流中", en: "Tight network — adapting smoothly" },
   "encoder-limited": { zh: "电脑有点忙，自动降载中", en: "Busy device — easing quality" },
+  "app-missing": { zh: "没找到 Piik App", en: "Couldn’t find Piik App" },
+  "app-mismatch": { zh: "App 和频道的版本对不上", en: "App and channel versions don’t match" },
   warning: { zh: "这里有条小提醒", en: "Heads up" },
 };
 
@@ -112,9 +102,9 @@ function TooltipCatalogue() {
   const [reducedMotion, setReducedMotion] = useState(false);
   usePreviewReducedMotion(reducedMotion);
   return (
-    <div className="lr-app" data-comic-reduced-motion={reducedMotion || undefined}>
-      <AppHeader appControl={null} diagnostics={false} led={<LedStrip state="live" label={t("state.signal.connected")} comic="signal-connected" />} />
-      <main className="lr-room lr-tooltip-preview">
+    <div className="lr-app">
+      <PreviewHeader />
+      <main className="lr-tooltip-preview">
         <header className="lr-tooltip-preview-head">
           <h1>{en ? "Piik UI catalogue" : "Piik UI 控件大全"}</h1>
           <p>{en ? "Actual components, sample data. Comics loop while displayed. Use the corner buttons to open the same tooltip on hover, focus or tap." : "正式组件，示例数据。漫画在展示期间循环；悬停、聚焦或点击角上的按钮，可查看实际提示。"}</p>
@@ -135,11 +125,9 @@ function TooltipCatalogue() {
           <a href="#comic-preview">{en ? "Tooltips & comics" : "提示与漫画"}</a>
           <a href="#launcher-preview">{en ? "App launcher" : "模式选择"}</a>
           <a href="/__tooltip-preview?channel-room">{en ? "Chat & reactions" : "聊天与互动"}</a>
-          <a href="#remote-control-preview">{t("remote.inputTools")}</a>
+          <a href="#remote-control-preview">{en ? "Input tools" : "输入工具"}</a>
           <a href="#remote-permission-preview">{en ? "Input access requests" : "权限申请"}</a>
           <a href="#brand-preview">{en ? "Brand motion" : "Mascot 动画"}</a>
-
-          <a href="#admission-preview">{en ? "Room entry" : "房间准入"}</a>
           <a href="#metrics-preview">{en ? "Metrics" : "连接数据"}</a>
           <a href="#welcome-preview">{en ? "Opening lines" : "开场白"}</a>
           <a href="/__status-preview">{en ? "Loading and waiting" : "加载与等待"}</a>
@@ -163,7 +151,7 @@ function TooltipCatalogue() {
         <ChannelGuidePreview />
         <ControlsPreview />
         <MetricPreview />
-        <WelcomeLine still={reducedMotion} />
+        <WelcomeLine />
         <details id="welcome-preview" className="lr-welcome-catalog" open>
           <summary>{playful(lang).welcome.length} {en ? "opening lines" : "句开场白"}</summary>
           <p>{en ? "One random line per entry, with no automatic rotation. Each language has its own pool." : "每次进入随机一句，停留时不轮播。各语言独立维护词库。"}</p>
@@ -191,8 +179,6 @@ function MetricPreview() {
   const { t, lang } = useCopy();
   const en = lang === "en";
   const [reason, setReason] = useState("other");
-  const [sendExpanded, setSendExpanded] = useState(true);
-  const [receiveExpanded, setReceiveExpanded] = useState(true);
   const metrics = { ...PREVIEW_METRICS, qualityLimitationReason: reason };
   return <section id="metrics-preview" className="cp-section">
     <h2>{en ? "Connection metrics" : "连接数据"}</h2>
@@ -204,8 +190,8 @@ function MetricPreview() {
       </option>)}
     </select></label>
     <h3>{en ? "Sending" : "发送"}</h3>
-    <MetricCells metrics={metrics} direction="send" expanded={sendExpanded} onToggle={setSendExpanded} />
+    <MetricCells metrics={metrics} direction="send" />
     <h3>{en ? "Receiving" : "接收"}</h3>
-    <MetricCells metrics={metrics} direction="receive" expanded={receiveExpanded} onToggle={setReceiveExpanded} />
+    <MetricCells metrics={metrics} direction="receive" />
   </section>;
 }

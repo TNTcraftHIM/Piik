@@ -7,9 +7,9 @@ import { Glyph } from "../../ui/icons";
 import { CaptureSourceCard } from "../../components/living/CaptureSourceCard";
 import type { WatchIndexedChoice, WatchMpdChoice } from "../watch-page-media";
 import { formatMediaTime } from "../../media/media-time";
-import { mediaLanguageLabel } from "../../media/media-language";
+import { audioChannelLabel, mediaLanguageLabel } from "../../media/media-language";
 
-import type { NativePageMpdSelection } from "../../native/wire";
+import type { NativePageMpdCandidate, NativePageMpdCatalog, NativePageMpdSelection } from "../../native/wire";
 
 interface TrackChoice { id: string; name: string; kind?: "video" | "audio"; label: string; metadata: string }
 
@@ -25,15 +25,16 @@ export function WatchIndexedTrackPicker({ choices, disabled, busy, mainPlayback,
   choices: readonly WatchIndexedChoice[]; disabled?: boolean; busy?: boolean; mainPlayback?: boolean; primary?: boolean; confirmLabel?: CopyKey; cancel?: ReactNode;
   onConfirm(videoId: string, audioId?: string): void;
 }) {
-  const { t } = useCopy();
+  const { lang, t } = useCopy();
   return <WatchTrackPicker choices={choices.map(choice => {
     const value = choice.inspection?.metadata;
+    const language = mediaLanguageLabel(value?.language, lang);
     const name = choice.candidate.name || t("watch.video");
     return { id: choice.candidate.id, name, kind: value?.kind,
-      label: [name, value?.language !== "und" ? value?.language : undefined, choice.candidate.hostname].filter(Boolean).join(" — "),
+      label: [name, language, choice.candidate.hostname].filter(Boolean).join(" — "),
       metadata: [choice.candidate.hostname, value?.width && value.height ? `${value.width} × ${value.height}` : undefined,
-        value?.language && value.language !== "und" ? value.language : undefined,
-        value?.channels ? t("watch.forward.channels", { count: String(value.channels) }) : undefined,
+        language,
+        audioChannelLabel(value?.channels, t),
         value?.codec, value ? formatMediaTime(value.duration) : undefined].filter(Boolean).join(" · ") };
   })} disabled={disabled} busy={busy} mainPlayback={mainPlayback} primary={primary} confirmLabel={confirmLabel} cancel={cancel} onConfirm={onConfirm} onRetry={onRetry} />;
 }
@@ -41,7 +42,7 @@ export function WatchIndexedTrackPicker({ choices, disabled, busy, mainPlayback,
 export function WatchMpdSourcePicker({ choices, onInspect, onConfirm, ...props }: {
   choices: readonly WatchMpdChoice[]; disabled?: boolean; busy?: boolean; mainPlayback?: boolean; primary?: boolean; confirmLabel?: CopyKey; cancel?: ReactNode;
   onInspect(choiceId: string, signal: AbortSignal): Promise<unknown>;
-  onConfirm(selection: NativePageMpdSelection): void;
+  onConfirm(tracks: NativePageMpdSelection, choiceId: string): void;
 }) {
   const { t } = useCopy();
   const request = useRef<AbortController | null>(null);
@@ -52,33 +53,33 @@ export function WatchMpdSourcePicker({ choices, onInspect, onConfirm, ...props }
       description={choice.candidate.hostname} action={t("watch.selectVideoNamed", { name: choice.candidate.name || choice.candidate.hostname })}
       icon="play" selected={choice === selected} disabled={props.disabled || props.busy}
       onSelect={() => { request.current?.abort(); const controller = request.current = new AbortController(); void onInspect(choice.candidate.id, controller.signal); }} />)}
-    </div>{selected && <WatchMpdTrackPicker key={selected.catalog!.sourceId} choice={selected} titled={choices.length > 1} {...props} onConfirm={onConfirm} />}
+    </div>{selected?.catalog && <WatchMpdTrackPicker key={selected.catalog.sourceId} candidate={selected.candidate} catalog={selected.catalog}
+      titled={choices.length > 1} {...props} onConfirm={tracks => onConfirm(tracks, selected.candidate.id)} />}
   </div>;
 }
 
-function WatchMpdTrackPicker({ choice, titled, onConfirm, ...props }: {
-  choice: WatchMpdChoice; titled: boolean; disabled?: boolean; busy?: boolean; mainPlayback?: boolean; primary?: boolean; confirmLabel?: CopyKey; cancel?: ReactNode;
+function WatchMpdTrackPicker({ candidate, catalog, titled, onConfirm, ...props }: {
+  candidate: NativePageMpdCandidate; catalog: NativePageMpdCatalog; titled: boolean; disabled?: boolean; busy?: boolean; mainPlayback?: boolean; primary?: boolean; confirmLabel?: CopyKey; cancel?: ReactNode;
   onConfirm(selection: NativePageMpdSelection): void;
 }) {
   const { lang, t } = useCopy();
-  const tracks = choice.catalog?.tracks.map(track => {
+  const tracks = catalog.tracks.map(track => {
     const language = mediaLanguageLabel(track.language, lang);
     return { id: track.id, kind: track.kind,
-    name: track.label || choice.candidate.name || t("watch.video"),
+    name: track.label || candidate.name || t("watch.video"),
     label: [track.width && track.height ? `${track.width} × ${track.height}` : undefined, language,
       track.codec.split(".")[0]].filter(Boolean).join(" — "),
-    metadata: [choice.candidate.hostname, track.width && track.height ? `${track.width} × ${track.height}` : undefined,
-      track.language && track.language !== "und" ? track.language : undefined, track.role, track.codec,
+    metadata: [candidate.hostname, track.width && track.height ? `${track.width} × ${track.height}` : undefined,
+      language, track.role, track.codec,
       track.bandwidth ? `${Math.round(track.bandwidth / 1000)} kbps` : undefined].filter(Boolean).join(" · ") };
-  }) ?? [];
+  });
   const options = tracks.map(track => ({ ...track, label: tracks.some(other => other !== track && other.kind === track.kind && other.label === track.label)
     ? `${track.label} — ${track.name}` : track.label }));
-  return <section className="c3-external-input" aria-label={choice.candidate.name || choice.candidate.hostname}>
+  return <section className="c3-external-input" aria-label={candidate.name || candidate.hostname}>
     {/* The selected card above names a lone manifest; among several, the tracks say whose they are. */}
-    {titled && <p className="lr-source-option-copy"><strong>{choice.candidate.name || choice.candidate.hostname}</strong><small>{choice.candidate.hostname}</small></p>}
-    {choice.catalog ? <WatchTrackPicker {...props} choices={options}
-      onConfirm={(videoId, audioId) => { if (choice.catalog) onConfirm({ sourceId: choice.catalog.sourceId, videoId, ...(audioId ? { audioId } : {}) }); }} />
-      : <p role="status">{t("watch.forward.trackUnavailable")}</p>}
+    {titled && <p className="lr-source-option-copy"><strong>{candidate.name || candidate.hostname}</strong><small>{candidate.hostname}</small></p>}
+    <WatchTrackPicker {...props} choices={options}
+      onConfirm={(videoId, audioId) => onConfirm({ sourceId: catalog.sourceId, videoId, ...(audioId ? { audioId } : {}) })} />
   </section>;
 }
 

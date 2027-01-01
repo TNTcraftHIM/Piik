@@ -14,7 +14,7 @@ This page indexes developer and maintainer references.
 | Find a module, interface, lifecycle or source entry point | [Engineering maps and source index](./standards/engineering.md#repository-layout) |
 | Find the shared product, design and lifecycle rules | [Standards and their owners](./standards/documentation.md#owners) |
 | Run or deploy the current 3.0 runtime | [Rust Server startup](../crates/server/README.md#run) · [Packaging and deployment](./deployment.md) |
-| Operate published 2.x | [Self-hosting](https://github.com/TNTcraftHIM/Piik/blob/v2.9.0/docs/operations/self-hosting.md) · [Configuration](https://github.com/TNTcraftHIM/Piik/blob/v2.9.0/docs/standards/configuration.md) · [Service management](https://github.com/TNTcraftHIM/Piik/blob/v2.9.0/docs/operations/service-management.md) |
+| Consult the final 2.x release (maintenance ended at v2.9.0) | [Self-hosting](https://github.com/TNTcraftHIM/Piik/blob/v2.9.0/docs/operations/self-hosting.md) · [Configuration](https://github.com/TNTcraftHIM/Piik/blob/v2.9.0/docs/standards/configuration.md) · [Service management](https://github.com/TNTcraftHIM/Piik/blob/v2.9.0/docs/operations/service-management.md) |
 | Build App packages and native capture | [Rust App](../crates/server/README.md#local-app-link) · [Packaging](./deployment.md#build-host) |
 | Build, publish or recover a maintained release | [Maintainer release tooling](./deployment.md) |
 | Send a useful 3.0 bug report | [Diagnostics and export](./guide/troubleshooting.md#reporting-a-problem) |
@@ -43,6 +43,7 @@ overrides. From the repository root:
 
 ```sh
 npm ci
+npm ci --prefix site/docs
 npm run build:web
 npm run dev
 ```

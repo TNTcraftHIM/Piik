@@ -34,20 +34,31 @@ if (option === "--dry-run") {
       throw new Error("Release tag belongs to a different source revision");
     }
   }
+  function readReleases() {
+    return gh("api", `repos/${repository}/releases?per_page=100`, "--paginate", "--jq",
+      `.[] | if .tag_name == "${version}" then {tag_name,target_commitish,draft,prerelease,body,assets:[.assets[] | {name,state,size,digest}]} else {tag_name,draft,prerelease} end | @json`)
+      .trim().split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line));
+  }
+  function verifyPackages(release, draft) {
+    if (release?.target_commitish !== revision || release.draft !== draft || release.prerelease !== false) {
+      throw new Error(`Expected a matching ${draft ? "draft" : "stable release"} for ${version}`);
+    }
+    if (release.assets.length !== artifacts.files.length || artifacts.files.some(file =>
+      !release.assets.some(asset => asset.name === file.name && asset.state === "uploaded" &&
+        asset.size === file.size && asset.digest === `sha256:${file.sha256}`))) {
+      throw new Error(draft ? "Draft attachments do not match the verified packages"
+        : "Published release is incomplete; publish a new version instead of modifying it");
+    }
+  }
   verifyTag();
-  const releases = gh("api", `repos/${repository}/releases?per_page=100`, "--paginate", "--jq",
-    ".[] | {tag_name,target_commitish,draft,prerelease,body,assets:[.assets[] | {name,state,size,digest}]} | @json")
-    .trim().split(/\r?\n/).filter(Boolean).map((line) => JSON.parse(line));
+  const releases = readReleases();
   const existing = releases.find((release) => release.tag_name === version);
   if (existing) {
     if (existing.target_commitish !== revision) throw new Error("Existing release belongs to a different source revision");
-    if (!existing.draft) {
+    if (existing.prerelease !== false) throw new Error("A prerelease cannot stand in for a stable release");
+    if (existing.draft !== true) {
       verifyTag(true);
-      if (artifacts.files.some((file) => !existing.assets.some((uploaded) =>
-        uploaded.name === file.name && uploaded.state === "uploaded" &&
-        uploaded.size === file.size && uploaded.digest === `sha256:${file.sha256}`))) {
-        throw new Error("Published release is incomplete; publish a new version instead of modifying it");
-      }
+      verifyPackages(existing, false);
       process.stdout.write(`Release ${version} is already published; left unchanged.\n`);
       process.exit(0);
     }
@@ -81,11 +92,14 @@ if (option === "--dry-run") {
   }
   // Clobber is limited to our same-revision draft; published versions are never changed.
   gh("release", "upload", version, "--repo", repository, "--clobber", ...files);
-  const latest = !releases.some((release) => !release.draft && !release.prerelease &&
+  const uploaded = readReleases();
+  verifyPackages(uploaded.find(release => release.tag_name === version), true);
+  const latest = !uploaded.some((release) => !release.draft && !release.prerelease &&
     /^v\d+\.\d+\.\d+$/.test(release.tag_name) && semver.valid(release.tag_name) &&
     semver.gt(release.tag_name, version));
   verifyTag();
   gh("release", "edit", version, "--repo", repository, "--draft=false", `--latest=${latest}`);
   verifyTag(true);
+  verifyPackages(readReleases().find(release => release.tag_name === version), false);
   process.stdout.write(`Published ${version} from ${revision}.\n`);
 }

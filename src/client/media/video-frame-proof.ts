@@ -17,7 +17,7 @@ export function observeCompositedVideoFrame(
   let active = true;
   let compositedFrameObserved = false;
   let frameCallbackHandle: number | null = null;
-  const readyEvents = ["loadeddata", "seeked", "timeupdate", "playing"] as const;
+  const readyEvents = ["loadeddata", "seeked", "timeupdate", "playing", "resize"] as const;
 
   function stop(): void {
     active = false;
@@ -29,7 +29,7 @@ export function observeCompositedVideoFrame(
   }
 
   function checkReady(): void {
-    if (compositedFrameObserved && video.srcObject === expectedStream) finish();
+    if (compositedFrameObserved) finish();
   }
 
   function finish(): boolean {
@@ -38,17 +38,18 @@ export function observeCompositedVideoFrame(
       stop();
       return true;
     }
-    if (video.readyState < 2) return false;
+    if (!compositedFrameObserved || video.readyState < 2 || !(video.videoWidth > 0 && video.videoHeight > 0)) return false;
     stop();
     onFrame();
     return true;
   }
 
   function requestNextFrame(): void {
-    frameCallbackHandle = video.requestVideoFrameCallback(() => {
+    frameCallbackHandle = video.requestVideoFrameCallback((_, frame) => {
       frameCallbackHandle = null;
+      // A rejected video section can still yield an empty frame while audio plays.
       // A paused seek can finish readiness after its final composited frame.
-      compositedFrameObserved = true;
+      compositedFrameObserved = frame.width > 0 && frame.height > 0;
       if (!finish()) requestNextFrame();
     });
   }

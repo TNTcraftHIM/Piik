@@ -1,8 +1,8 @@
 import { WatchDashMedia } from "../src/client/channel/watch-dash-media";
 import Hls from "hls.js";
 import { afterEach, expect, test, vi } from "vitest";
-import { AppPageMedia, canReceivePeerWatch, createResourceWatchMedia, HTMLVideoMedia, peerWatchUnavailable, needsPeerWatchProbe, probeWatchHls, type WatchMediaEvent, type WatchMediaState } from "../src/client/channel/watch-media";
-import { M3U8Parser, watchHlsFailure } from "../src/client/channel/watch-hls";
+import { AppPageMedia, canReceivePeerWatch, createResourceWatchMedia, HTMLVideoMedia, peerWatchUnavailable, type WatchMediaEvent, type WatchMediaState } from "../src/client/channel/watch-media";
+import { watchHlsFailure } from "../src/client/channel/watch-hls";
 import { channelErrorPresentation } from "../src/client/ui/error-presentation";
 import { t } from "../src/client/ui/copy";
 import { WatchPlayer } from "../src/client/channel/watch-playback";
@@ -13,41 +13,6 @@ function video() {
     pause: vi.fn(), load: vi.fn(), remove: vi.fn(), removeAttribute: vi.fn() });
 }
 afterEach(() => { vi.useRealTimers(); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
-
-test("a native-only HLS creator requires an ended media playlist and keeps proven VOD", async () => {
-  vi.spyOn(Hls, "isSupported").mockReturnValue(false);
-  const v = Object.assign(video(), { currentTime: 0, duration: 120, paused: true, playbackRate: 1, readyState: 2 });
-  vi.stubGlobal("document", { createElement: () => v });
-  const base = "#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nsegment.ts\n";
-  const fetcher = vi.fn(async () => new Response(base + "#EXT-X-ENDLIST\n"));
-  vi.stubGlobal("fetch", fetcher);
-  const vod = new HTMLVideoMedia("https://media.test/vod.m3u8", "hls");
-  await expect(vod.read()).resolves.toMatchObject({ readyState: 2 }); expect(v.src).toContain("vod.m3u8"); vod.close();
-  fetcher.mockImplementation(async () => new Response(base));
-  const live = new HTMLVideoMedia("https://media.test/live.m3u8", "hls");
-  await expect(live.read()).rejects.toThrow("watch_live_timeline_unsupported"); live.close();
-  fetcher.mockImplementation(async () => new Response("#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=1000\nvariant.m3u8\n"));
-  const master = new HTMLVideoMedia("https://media.test/master.m3u8", "hls");
-  await expect(master.read()).rejects.toThrow("watch_source_inspection_unavailable"); master.close();
-});
-
-test("closing after native HLS inspection prevents assigning a retired source", async () => {
-  vi.spyOn(Hls, "isSupported").mockReturnValue(false);
-  const v = video();
-  vi.stubGlobal("document", { createElement: () => v });
-  vi.stubGlobal("fetch", async () => new Response("#EXTM3U\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nsegment.ts\n#EXT-X-ENDLIST\n"));
-  const parse = M3U8Parser.parseLevelPlaylist;
-  const validation = vi.spyOn(M3U8Parser, "parseLevelPlaylist").mockImplementation((...args) => {
-    const details = parse.apply(M3U8Parser, args);
-    queueMicrotask(() => media.close());
-    return details;
-  });
-  const media = new HTMLVideoMedia("https://media.test/vod.m3u8", "hls");
-  await media.read();
-  expect(validation).toHaveBeenCalledOnce();
-  expect(v.remove).toHaveBeenCalledOnce();
-  expect(v.src).toBe("");
-});
 
 test("an extensionless DASH response opens the DASH player without consuming the manifest probe body", async () => {
   const element = video();
@@ -64,100 +29,26 @@ test("an extensionless DASH response opens the DASH player without consuming the
     expect(element.src).toBe("");
   } finally { media.close(); }
 });
-test("an opaque manifest accepts a normal GET and cancels its body after inspecting the prefix", async () => {
-  vi.spyOn(Hls, "isSupported").mockReturnValue(false);
-  const v = video(); vi.stubGlobal("document", { createElement: () => v });
-  const cancel = vi.fn(), stream = new ReadableStream({
-    start(controller) { controller.enqueue(new TextEncoder().encode("\uFEFF#EXTM3U")); }, cancel,
-  });
-  const fetcher = vi.fn(async (_url: string, init: RequestInit) => new Headers(init.headers).has("range")
-    ? new Response(null, { status: 416 }) : new Response(stream));
-  vi.stubGlobal("fetch", fetcher);
-  const viewer = new HTMLVideoMedia("https://media.test/opaque", undefined, "program");
-  await expect(viewer.read()).rejects.toThrow("watch_live_timeline_unsupported");
-  expect(fetcher).toHaveBeenCalledOnce();
-  expect(cancel).toHaveBeenCalledOnce();
-  viewer.close();
-});
-
-test.each(["application/vnd.apple.mpegurl", "application/octet-stream"])(
-  "native HLS proves an opaque VOD from one %s response", async (contentType) => {
+test.each([["application/octet-stream", ["\uFEFF#EXT", "M3U"]], ["application/vnd.apple.mpegurl", ["\n"]]])(
+  "an opaque manifest sent as %s is known from one GET, and a browser hls.js cannot play in refuses it", async (contentType, chunks) => {
     vi.spyOn(Hls, "isSupported").mockReturnValue(false);
-    const v = Object.assign(video(), { currentTime: 0, duration: 2, paused: true, playbackRate: 1, readyState: 2 });
-    vi.stubGlobal("document", { createElement: () => v });
-    const encoder = new TextEncoder();
-    const fetcher = vi.fn(async () => new Response(new ReadableStream({
-      start(controller) {
-        controller.enqueue(encoder.encode("#EXT"));
-        controller.enqueue(encoder.encode("M3U\n#" + " ".repeat(512) + "\n#EXT-X-TARGETDURATION:2\n#EXTINF:2,\nsegment.ts\n"));
-        controller.enqueue(encoder.encode("#EXT-X-ENDLIST\n"));
-        controller.close();
-      },
-    }), { headers: { "content-type": contentType } }));
+    const v = video(); vi.stubGlobal("document", { createElement: () => v });
+    const cancel = vi.fn(), stream = new ReadableStream({
+      start(controller) { for (const chunk of chunks) controller.enqueue(new TextEncoder().encode(chunk)); }, cancel,
+    });
+    const fetcher = vi.fn(async (_url: string, init: RequestInit) => new Headers(init.headers).has("range")
+      ? new Response(null, { status: 416 }) : new Response(stream, { headers: { "content-type": contentType } }));
     vi.stubGlobal("fetch", fetcher);
-    const url = "https://media.test/opaque";
-    const media = new HTMLVideoMedia(url);
-    try {
-      await expect(media.read()).resolves.toMatchObject({ readyState: 2 });
-      expect(fetcher).toHaveBeenCalledOnce();
-      expect(v.src).toBe(url);
-      expect((await fetcher.mock.results[0].value).body?.locked).toBe(false);
-    } finally { media.close(); }
-  },
-);
-
-test("native HLS proves VOD across a large prefetched chunk", async () => {
-  vi.spyOn(Hls, "isSupported").mockReturnValue(false);
-  const v = video();
-  vi.stubGlobal("document", { createElement: () => v });
-  const fetcher = vi.fn(async () => new Response(new ReadableStream({
-    start(controller) {
-      controller.enqueue(new TextEncoder().encode("#EXTM3U\n#" + "x".repeat(1024 * 1024) + "\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\ns.ts\n#EXT-X-ENDLIST\n"));
-      controller.close();
-    },
-  })));
-  vi.stubGlobal("fetch", fetcher);
-  const media = new HTMLVideoMedia("https://media.test/opaque");
-  try {
-    await media.read();
+    const media = new HTMLVideoMedia("https://media.test/opaque");
+    await expect(media.read()).rejects.toThrow("watch_media_unsupported");
     expect(fetcher).toHaveBeenCalledOnce();
-    expect(v.src).toBe("https://media.test/opaque");
-  } finally { media.close(); }
-});
-
-test("closing during native HLS proof aborts the original response and releases its reader", async () => {
-  vi.spyOn(Hls, "isSupported").mockReturnValue(false);
-  const v = video();
-  vi.stubGlobal("document", { createElement: () => v });
-  let started!: () => void;
-  const reading = new Promise<void>(resolve => { started = resolve; });
-  const aborted = vi.fn();
-  let fail!: (reason: unknown) => void;
-  const stream = new ReadableStream<Uint8Array>({
-    start(controller) { fail = reason => controller.error(reason); },
-    pull: started,
-  }, { highWaterMark: 0 });
-  const manifest = new Response(stream, { headers: { "content-type": "application/vnd.apple.mpegurl" } });
-  const fetcher = vi.fn(async (_url: string, { signal }: RequestInit) => {
-    signal?.addEventListener("abort", () => { aborted(); fail(signal.reason); }, { once: true });
-    return manifest;
-  });
-  vi.stubGlobal("fetch", fetcher);
-  const media = new HTMLVideoMedia("https://media.test/opaque");
-  try {
-    const waiting = media.read();
-    await Promise.race([reading, waiting]);
-    media.close();
-    await waiting;
-    expect(fetcher).toHaveBeenCalledOnce();
-    expect(aborted).toHaveBeenCalledOnce();
+    expect(cancel).toHaveBeenCalledOnce();
     expect(stream.locked).toBe(false);
     expect(v.src).toBe("");
-  } finally { media.close(); }
-});
+    media.close();
+  });
 
 test("failed format inspection remains unknown for a creator while explicit files and declared viewers remain usable", async () => {
-  vi.spyOn(Hls, "isSupported").mockReturnValue(false);
   const v = Object.assign(video(), { currentTime: 0, duration: 120, paused: true, playbackRate: 1, readyState: 2 });
   vi.stubGlobal("document", { createElement: () => v });
   const fetcher = vi.fn(async () => { throw new TypeError("Failed to fetch"); }); vi.stubGlobal("fetch", fetcher);
@@ -209,69 +100,93 @@ test("a browser registration refusal reaches readiness as a page capability fail
   vi.stubGlobal("navigator", { serviceWorker: Object.assign(new EventTarget(), { register: async () => {
     throw new DOMException("An SSL certificate error occurred when fetching the script.", "SecurityError");
   } }) });
-  const media = createResourceWatchMedia({ resourceId: "11111111-1111-4111-8111-111111111111", format: "file" }, vi.fn(), { deadline: "reader" });
+  const media = createResourceWatchMedia({ resourceId: "11111111-1111-4111-8111-111111111111", format: "file" }, vi.fn());
   const waiting = media.ready(new AbortController().signal);
   await expect(waiting).rejects.toThrow("watch_peer_unavailable"); media.close();
 });
 
 test("readiness cancellation remains immediate while setup is pending", async () => {
   vi.useFakeTimers(); const v = video(); vi.stubGlobal("document", { createElement: () => v });
-  const media = new HTMLVideoMedia(() => new Promise(() => {}), "file"), lifetime = new AbortController();
+  vi.stubGlobal("isSecureContext", true);
+  vi.stubGlobal("navigator", { serviceWorker: Object.assign(new EventTarget(), { register: () => new Promise(() => {}) }) });
+  const media = createResourceWatchMedia({ resourceId: "11111111-1111-4111-8111-111111111111", format: "file" }, vi.fn()), lifetime = new AbortController();
   const waiting = media.ready(lifetime.signal); const check = expect(waiting).rejects.toMatchObject({ name: "AbortError" });
   lifetime.abort(); await check; expect(vi.getTimerCount()).toBe(0); media.close();
 });
 
 test("a slow resource setup and later media event complete without an invented readiness failure", async () => {
   vi.useFakeTimers(); const v = video(); vi.stubGlobal("document", { createElement: () => v });
-  let finish!: (resource: { url: string; close(): void }) => void;
-  const media = new HTMLVideoMedia(() => new Promise(resolve => { finish = resolve; }), "file");
+  let registered!: () => void;
+  vi.stubGlobal("isSecureContext", true); vi.stubGlobal("location", { origin: "https://piik.test" });
+  vi.stubGlobal("navigator", { serviceWorker: Object.assign(new EventTarget(), { controller: { scriptURL: "https://piik.test/watch-media-worker.js" },
+    register: () => new Promise<void>(resolve => { registered = resolve; }) }) });
+  const media = createResourceWatchMedia({ resourceId: "11111111-1111-4111-8111-111111111111", format: "file" }, vi.fn());
   const waiting = media.ready(new AbortController().signal);
   let ready = false; void waiting.then(() => { ready = true; });
   await vi.advanceTimersByTimeAsync(30000); expect(ready).toBe(false);
-  finish({ url: "https://media.test/video", close() {} });
+  registered();
   await vi.advanceTimersByTimeAsync(30000); expect(ready).toBe(false);
   v.readyState = 2; v.dispatchEvent(new Event("loadeddata"));
   await waiting; media.close(); expect(vi.getTimerCount()).toBe(0);
 });
 
-test("HLS can receive through the Reader when Service Workers are unavailable", async () => {
-  const probe = vi.spyOn(Hls, "isSupported").mockReturnValue(true);
-  vi.stubGlobal("isSecureContext", false); vi.stubGlobal("navigator", {});
-  expect(needsPeerWatchProbe("hls")).toBe(true);
-  await Promise.all([probeWatchHls(), probeWatchHls()]);
-  expect(canReceivePeerWatch("hls")).toBe(true); expect(canReceivePeerWatch("file")).toBe(false);
-  expect(needsPeerWatchProbe("hls")).toBe(false);
-  expect(probe).toHaveBeenCalledOnce();
-  probe.mockReturnValue(false);
-  await probeWatchHls();
-  expect(canReceivePeerWatch("hls")).toBe(false);
-  const v = video(); vi.stubGlobal("document", { createElement: () => v });
-  const media = createResourceWatchMedia({ resourceId: "11111111-1111-4111-8111-111111111111", format: "hls" }, vi.fn(), { deadline: "reader" });
-  await expect(media.ready(new AbortController().signal)).rejects.toThrow("watch_peer_requires_secure_context"); media.close();
+test("native file playback attributes an ambiguous source error through a pending retry", async () => {
+  const v = video(), controller = { scriptURL: "https://piik.test/watch-media-worker.js" };
+  const worker = Object.assign(new EventTarget(), { controller, register: async () => {} });
+  vi.stubGlobal("document", { createElement: () => v });
+  vi.stubGlobal("isSecureContext", true); vi.stubGlobal("location", { origin: "https://piik.test" });
+  vi.stubGlobal("navigator", { serviceWorker: worker }); vi.stubGlobal("MediaSource", undefined);
+  const resourceId = "11111111-1111-4111-8111-111111111111";
+  let rejectOld!: (reason: Error) => void;
+  const old = new Promise<never>((_, reject) => { rejectOld = reject; });
+  const read = vi.fn().mockRejectedValueOnce(new Error("watch_media_timeout")).mockReturnValueOnce(old)
+    .mockRejectedValueOnce(new Error("private source URL"));
+  const media = createResourceWatchMedia({ resourceId, format: "file" }, read);
+  const fetchRange = () => {
+    const port = { postMessage: vi.fn(), close: vi.fn(), onmessage: undefined as unknown as (event: object) => Promise<void> };
+    worker.dispatchEvent(Object.assign(new Event("message"), { source: controller, ports: [port],
+      data: { type: "watch_resource_open", leaseId: v.src.split("/")[2], resourceId } }));
+    return port.onmessage({ data: { type: "stat", id: 1 } });
+  };
+  try {
+    await media.read();
+    await fetchRange();
+    const error = { code: 4 };
+    Object.defineProperty(v, "error", { value: error });
+    await expect(media.read()).rejects.toThrow("watch_media_timeout");
+    error.code = 3;
+    await expect(media.read()).rejects.toThrow("watch_media_decode_failed");
+    error.code = 4;
+    const pending = fetchRange();
+    await expect(media.read()).rejects.toThrow("watch_media_timeout");
+    await fetchRange();
+    rejectOld(new Error("watch_source_changed")); await pending;
+    await expect(media.ready(new AbortController().signal)).rejects.toThrow("watch_media_unplayable");
+  } finally { media.close(); }
 });
 
-test("managed-only DASH reaches its reader and uses the player's codec probe", () => {
+test("managed-only HLS and DASH reach their reader and use the player's codec probe", () => {
   const isTypeSupported = vi.fn(() => false);
   vi.stubGlobal("MediaSource", undefined);
   vi.stubGlobal("ManagedMediaSource", { isTypeSupported });
   vi.stubGlobal("isSecureContext", false);
+  expect(canReceivePeerWatch("hls")).toBe(true);
   expect(canReceivePeerWatch("dash")).toBe(true);
   expect(supportsWatchTrack("video/mp4", "avc1.640028")).toBe(false);
   expect(isTypeSupported).toHaveBeenCalledWith('video/mp4; codecs="avc1.640028"');
   expect(canReceivePeerWatch("file")).toBe(false);
 });
 
-test("DASH requires MSE even when the worker can receive HLS and files", () => {
+test("HLS and DASH require MSE even when the worker can receive files", () => {
   vi.stubGlobal("isSecureContext", true); vi.stubGlobal("navigator", { serviceWorker: {} });
   vi.stubGlobal("MediaSource", {});
+  expect(peerWatchUnavailable("hls")).toBe("watch_media_unsupported");
   expect(peerWatchUnavailable("dash")).toBe("watch_media_unsupported");
-  expect(canReceivePeerWatch("dash")).toBe(false);
-  expect(canReceivePeerWatch("hls")).toBe(true);
-  expect(needsPeerWatchProbe("hls")).toBe(false);
   expect(canReceivePeerWatch("file")).toBe(true);
   expect(canReceivePeerWatch()).toBe(true);
   vi.stubGlobal("isSecureContext", false);
   vi.stubGlobal("MediaSource", { isTypeSupported: () => false });
+  expect(canReceivePeerWatch("hls")).toBe(true);
   expect(canReceivePeerWatch("dash")).toBe(true);
   expect(canReceivePeerWatch("file")).toBe(true);
   expect(canReceivePeerWatch()).toBe(false);
@@ -281,7 +196,8 @@ test("peer HLS preserves controlled Reader failure boundaries without publishing
   for (const code of ["watch_path_unavailable", "watch_media_timeout", "watch_source_failed", "unknown_outcome", "unsupported",
     "disconnected", "app_disconnected", "watch_resource_unavailable", "watch_media_unavailable", "watch_media_changed",
     "watch_media_truncated", "invalid_watch_range_response", "watch_media_credentials_unavailable", "watch_media_size_unavailable",
-    "watch_media_range_unsupported", "watch_media_encoding_unsupported", "watch_manifest_extension_unsupported", "watch_media_encryption_unsupported"]) {
+    "watch_media_range_unsupported", "watch_media_encoding_unsupported", "watch_manifest_extension_unsupported", "watch_media_encryption_unsupported",
+    "watch_live_hls_timeline_unsupported"]) {
     const error = { type: Hls.ErrorTypes.NETWORK_ERROR, details: Hls.ErrorDetails.MANIFEST_LOAD_ERROR,
       response: { url: "https://watch-media.invalid/resource", code: 0, data: undefined, text: code } };
     expect(watchHlsFailure(error, true)).toBe(code);
@@ -293,10 +209,14 @@ test("peer HLS preserves controlled Reader failure boundaries without publishing
     response: { url: "https://watch-media.invalid/resource", code: 0, data: undefined, text: "https://private.invalid/?token=secret" } }, true)).toBe("watch_media_unavailable");
 });
 
-test.each([Hls.ErrorDetails.FRAG_LOAD_TIMEOUT, Hls.ErrorDetails.LEVEL_LOAD_TIMEOUT, Hls.ErrorDetails.AUDIO_TRACK_LOAD_TIMEOUT,
+test.each([Hls.ErrorDetails.FRAG_LOAD_TIMEOUT, Hls.ErrorDetails.KEY_LOAD_TIMEOUT, Hls.ErrorDetails.LEVEL_LOAD_TIMEOUT, Hls.ErrorDetails.AUDIO_TRACK_LOAD_TIMEOUT,
   Hls.ErrorDetails.SUBTITLE_TRACK_LOAD_TIMEOUT, Hls.ErrorDetails.MANIFEST_LOAD_TIMEOUT])("a reader timeout that outlives hls.js retries (%s) names the read timeout", details => {
   expect(watchHlsFailure({ type: Hls.ErrorTypes.NETWORK_ERROR, details }, true)).toBe("watch_media_timeout");
   expect(watchHlsFailure({ type: Hls.ErrorTypes.NETWORK_ERROR, details })).toBe("watch_media_unavailable");
+});
+
+test.each([Hls.ErrorDetails.KEY_LOAD_ERROR, Hls.ErrorDetails.INTERNAL_ABORTED])("a reader key failure or cancellation (%s) is not a timeout", details => {
+  expect(watchHlsFailure({ type: Hls.ErrorTypes.NETWORK_ERROR, details }, true)).toBe("watch_media_unavailable");
 });
 
 test("App error during readiness rejects immediately even when its pending state read succeeds", async () => {

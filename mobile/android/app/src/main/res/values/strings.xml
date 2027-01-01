@@ -2,7 +2,8 @@
  <string name="app_name">Piik App</string>
  <string name="runtime_channel">Piik companion</string>
  <string name="runtime_title">Piik is ready</string>
- <string name="runtime_body">Local rooms are available. Stop Piik when finished.</string>
+ <string name="runtime_body">You can stop Piik when you’re done.</string>
+ <string name="runtime_microphone">Microphone enabled</string>
  <string name="runtime_failed">Piik stopped</string>
  <string name="runtime_start_failed">Piik could not start</string>
  <string name="runtime_open_details">Open Piik for details.</string>
@@ -14,6 +15,7 @@
  <string name="no_browser">Install or enable a browser to open Piik.</string>
  <string name="preparing">Preparing Piik…</string>
  <string name="restart_piik">Restart Piik</string>
+ <string name="webview_retry">Retry</string>
  <string name="webview_unavailable">Piik could not open Android System WebView.</string>
  <string name="webview_certificate_error">Android WebView could not verify this channel’s certificate. You can open the channel in your browser.</string>
  <string name="webview_open_browser">Open in browser</string>

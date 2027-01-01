@@ -1,6 +1,7 @@
 import { useCallback, useRef, type ReactNode, type RefObject } from "react";
 import { Btn } from "./primitives";
 import { useAnchoredPopover } from "./use-anchored-popover";
+import { whenStill } from "../../ui/animation";
 
 type Placement = Omit<NonNullable<Parameters<typeof useAnchoredPopover>[2]>, "enabled" | "scrollContent">;
 
@@ -36,16 +37,23 @@ export function TitledCard({ id, title, label, status, footer, className, panel,
   }, [place]);
   return <div ref={attach} id={id} popover="auto" role="dialog" tabIndex={-1} data-sheet={placement?.sheet || undefined}
     aria-label={label} aria-labelledby={label === undefined ? `${id}-title` : undefined}
+    // The card could cover what has the focus now. A press outside closes it by itself, and leaving the window keeps it.
+    // A popover its own button opened stands over it, and would close with it.
+    onBlur={event => {
+      const card = event.currentTarget, next = event.relatedTarget;
+      if (!next || card.contains(next)) return;
+      // Let native light dismissal finish an outside press. Reclaiming the sheet's column now moves the button under it.
+      if (placement?.sheet && next.matches(":active")) return;
+      const opened = next.closest("[popover]")?.id;
+      if (!opened || !card.querySelector(`[popovertarget="${CSS.escape(opened)}"]`)) card.hidePopover();
+    }}
     className={className ? `lr-anchored-card lr-anchored-dialog ${className}` : "lr-anchored-card lr-anchored-dialog"}
     onToggle={event => {
       if (event.target !== event.currentTarget) return;
       const card = event.currentTarget;
       if (event.newState === "open") return onOpenChange?.(true);
       // A card that leaves with motion, as a sheet does, keeps its content until it has left.
-      const leaving = card.getAnimations?.() ?? [];
-      if (!leaving.length) onOpenChange?.(false);
-      else void Promise.allSettled(leaving.map(animation => animation.finished))
-        .then(() => { if (!card.matches(":popover-open")) onOpenChange?.(false); });
+      whenStill(card, () => { if (!card.matches(":popover-open")) onOpenChange?.(false); });
     }}>
     <header>
       <div className="lr-anchored-dialog-heading">

@@ -1,5 +1,7 @@
+import valid from "semver/functions/valid";
 import { webVersion } from "./release-update";
-import type { SelfCheckResult } from "./self-check";
+import type { CopyKey } from "../locales";
+import type { AppCheckStatus, IceGatheringOutcome, SiteCheckStatus, SelfCheckResult } from "./self-check";
 import type { ChannelHelpTopic } from "../ui/diagnosis";
 
 export const GITHUB_BUG_REPORT_URL = "https://github.com/TNTcraftHIM/Piik/issues/new";
@@ -21,7 +23,6 @@ export const FEEDBACK_CLIENT_LABELS = {
   browser: "Browser",
   app: "Piik App",
   "browser-app": "Browser + Piik App",
-  server: "Server",
 } as const;
 
 export type FeedbackClient = keyof typeof FEEDBACK_CLIENT_LABELS;
@@ -78,7 +79,7 @@ export interface FeedbackNavigator {
 }
 
 export interface FeedbackIssueInput {
-  /** Release version string; validated against strict semver or "development". Absent, this build's own. */
+  /** Runtime App version. Omit both fields to use the web build. */
   version?: string;
   /** Git revision SHA (7..40 hex chars); shortened to 7 lowercase hex chars. */
   revision?: string;
@@ -95,111 +96,74 @@ export interface FeedbackIssueInput {
   navigator?: FeedbackNavigator | null;
 }
 
-const RELEASE_VERSION_RE = /^v?(\d+\.\d+\.\d+(?:-[0-9A-Za-z.]{1,24})?)$/;
-const VERSION_WITH_REVISION_RE = /^(development|v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.]{1,24})?)\s*\(([0-9a-f]{7,40})\)$/i;
-const REVISION_HEX_RE = /^[0-9a-f]{7,40}$/i;
-const MAJOR_VERSION_RE = /^\d{1,4}$/;
+function buildLabel(version: string, revision?: string): string {
+  return revision && revision !== "development" ? `${version} (${revision.slice(0, 7).toLowerCase()})` : version;
+}
 
-/** Format validated release version and optional 7-char revision; drops arbitrary freeform text. */
+const webBuild = buildLabel(webVersion, import.meta.env?.VITE_PIIK_REVISION);
+const appRelease = /^v?\d+\.\d+\.\d+(?:-[0-9A-Za-z.]{1,24})?$/;
+
+/** Only explicit runtime inputs need filtering before they enter the public form. */
 export function formatBuildVersion(version?: string, revision?: string): string | null {
-  let rawVersion = typeof version === "string" ? version.trim() : "";
-  let rawRevision = typeof revision === "string" ? revision.trim() : "";
-  const combined = VERSION_WITH_REVISION_RE.exec(rawVersion);
-  if (combined) {
-    rawVersion = combined[1]!;
-    if (!rawRevision) rawRevision = combined[2]!;
+  const raw = typeof version === "string" ? version.trim() : "";
+  const embedded = /\(([0-9a-f]{7,40})\)$/i.exec(raw);
+  const base = embedded ? raw.slice(0, embedded.index).trimEnd() : raw;
+  // SemVer allows arbitrary identifiers. Only the web build's own public
+  // label may bypass the feedback form's bounded prerelease syntax.
+  const release = base === webVersion || appRelease.test(base) ? valid(base) : null;
+  const label = release ? `v${release}` : base === "development" ? base : null;
+  const sha = typeof revision === "string" ? revision.trim() : "";
+  if (sha) return /^[0-9a-f]{7,40}$/i.test(sha) ? buildLabel(label ?? "development", sha) : label;
+  return label && buildLabel(label, embedded?.[1]);
+}
+
+// Prefer an exact platform hint. In UA strings, match the specific OS before
+// its compatibility tokens (iPhone includes Mac OS X, Android includes Linux).
+const platforms = [
+  ["iOS", /\b(?:iOS|iPhone|iPad|iPod)\b/i],
+  ["Android", /\bAndroid\b/i],
+  ["ChromeOS", /\b(?:CrOS|Chrome\s*OS)\b/i],
+  ["Windows", /\bWindows\b/i],
+  ["macOS", /\b(?:Mac OS X|Macintosh|macOS)\b/i],
+  ["Linux", /\bLinux\b/i],
+] as const;
+
+const browsers = [
+  ["Edge", "Microsoft Edge", /\b(?:Edg|EdgA|EdgiOS)\/(\d{1,4})\b/],
+  ["Firefox", "Firefox", /\b(?:Firefox|FxiOS)\/(\d{1,4})\b/],
+  ["Chrome", "Google Chrome", /\b(?:HeadlessChrome|Chrome|CriOS)\/(\d{1,4})\b/],
+  ["Safari", "Safari", /\bVersion\/(\d{1,4})\b.*\bSafari\//],
+] as const;
+
+function detectBrowser(ua: string, data: FeedbackNavigator["userAgentData"]): string | undefined {
+  const brands = Array.isArray(data?.brands) ? data.brands : [];
+  const major = (name: string) => brands.find(item =>
+    typeof item?.brand === "string" && item.brand.toLowerCase() === name.toLowerCase()
+    && typeof item.version === "string" && /^\d{1,4}$/.test(item.version.trim()))?.version.trim();
+  // WebView can also advertise Chromium or carry Chrome's compatibility token.
+  const webView = major("Android WebView");
+  if (webView || /;\s*wv\)|\bWebView\b/i.test(ua)) {
+    const version = webView ?? /\bChrome\/(\d{1,4})\b/.exec(ua)?.[1] ?? major("Chromium");
+    return version ? `WebView ${version}` : "WebView";
   }
-  const cleanVersion = rawVersion === "development"
-    ? "development"
-    : (() => {
-        const match = RELEASE_VERSION_RE.exec(rawVersion);
-        return match ? `v${match[1]}` : null;
-      })();
-  const shortRevision = REVISION_HEX_RE.test(rawRevision) ? rawRevision.slice(0, 7).toLowerCase() : null;
-  if (cleanVersion && shortRevision) return `${cleanVersion} (${shortRevision})`;
-  if (cleanVersion) return cleanVersion;
-  if (shortRevision) return `development (${shortRevision})`;
-  return null;
-}
-
-function defaultBuildIdentity(): { version: string; revision?: string } {
-  const env = (import.meta as ImportMeta & { env?: Record<string, string | undefined> }).env;
-  return {
-    version: webVersion,
-    revision: env?.VITE_PIIK_REVISION,
-  };
-}
-
-function detectOs(nav: FeedbackNavigator): string | null {
-  const platform = nav.userAgentData?.platform?.trim() ?? "";
-  if (/^windows$/i.test(platform)) return "Windows";
-  if (/^macos$/i.test(platform)) return "macOS";
-  if (/^android$/i.test(platform)) return "Android";
-  if (/^ios$/i.test(platform)) return "iOS";
-  if (/^chrome\s*os$/i.test(platform)) return "ChromeOS";
-  if (/^linux$/i.test(platform)) return "Linux";
-
-  const ua = nav.userAgent ?? "";
-  if (/iPhone|iPad|iPod/i.test(ua)) return "iOS";
-  if (/Android/i.test(ua)) return "Android";
-  if (/CrOS/i.test(ua)) return "ChromeOS";
-  if (/Windows/i.test(ua)) return "Windows";
-  if (/Mac OS X|Macintosh|macOS/i.test(ua)) return "macOS";
-  if (/Linux/i.test(ua)) return "Linux";
-  return null;
-}
-
-function brandMajor(brands: readonly { brand: string; version: string }[] | undefined, pattern: RegExp): string | null {
-  if (!brands) return null;
-  for (const item of brands) {
-    if (pattern.test(item.brand) && MAJOR_VERSION_RE.test(item.version.trim())) {
-      return item.version.trim();
-    }
+  for (const [name, brand, token] of browsers) {
+    const version = major(brand) ?? token.exec(ua)?.[1];
+    if (version) return `${name} ${version}`;
   }
-  return null;
+  const chromium = major("Chromium");
+  return chromium ? `Chrome ${chromium}` : undefined;
 }
 
-function detectBrowser(nav: FeedbackNavigator): string | null {
-  const ua = nav.userAgent ?? "";
-  // Android WebView includes `; wv)` even when Chromium brands are exposed.
-  if (/;\s*wv\)|\bWebView\b/i.test(ua)) {
-    const chromeMajor = /\bChrome\/(\d{1,4})\b/.exec(ua)?.[1];
-    return chromeMajor ? `WebView ${chromeMajor}` : "WebView";
-  }
-
-  const brands = nav.userAgentData?.brands;
-  const edgeBrand = brandMajor(brands, /^Microsoft Edge$/i);
-  if (edgeBrand) return `Edge ${edgeBrand}`;
-  const chromeBrand = brandMajor(brands, /^Google Chrome$/i);
-  if (chromeBrand) return `Chrome ${chromeBrand}`;
-  const firefoxBrand = brandMajor(brands, /^Firefox$/i);
-  if (firefoxBrand) return `Firefox ${firefoxBrand}`;
-
-  const edgeUa = /\b(?:Edg|EdgA|EdgiOS)\/(\d{1,4})\b/.exec(ua)?.[1];
-  if (edgeUa) return `Edge ${edgeUa}`;
-  const firefoxUa = /\b(?:Firefox|FxiOS)\/(\d{1,4})\b/.exec(ua)?.[1];
-  if (firefoxUa) return `Firefox ${firefoxUa}`;
-  const chromeUa = /\b(?:Chrome|CriOS)\/(\d{1,4})\b/.exec(ua)?.[1];
-  if (chromeUa) return `Chrome ${chromeUa}`;
-  const safariUa = /\bVersion\/(\d{1,4})\b[^]*\bSafari\//.exec(ua)?.[1];
-  if (safariUa) return `Safari ${safariUa}`;
-
-  const chromiumBrand = brandMajor(brands, /^Chromium$/i);
-  if (chromiumBrand) return `Chrome ${chromiumBrand}`;
-  return null;
-}
-
-/**
- * Coarse OS and browser family/major summary constructed strictly from allowlisted tokens.
- * Never copies raw User-Agent strings, device models, URLs, or custom tokens.
- */
+/** Only recognized family names and major versions leave the page. */
 export function detectFeedbackEnvironment(nav?: FeedbackNavigator): string | null {
   const source = nav ?? (typeof navigator !== "undefined" ? navigator as FeedbackNavigator : undefined);
   if (!source) return null;
-  const os = detectOs(source);
-  const browser = detectBrowser(source);
-  if (os && browser) return `${os} / ${browser}`;
-  return os ?? browser ?? null;
+  const data = source.userAgentData;
+  const platform = typeof data?.platform === "string" ? data.platform.trim() : "";
+  const ua = typeof source.userAgent === "string" ? source.userAgent : "";
+  const os = platforms.find(([, token]) => token.exec(platform)?.[0] === platform)?.[0]
+    ?? platforms.find(([, token]) => token.test(ua))?.[0];
+  return [os, detectBrowser(ua, data)].filter(Boolean).join(" / ") || null;
 }
 
 const yn = (value: boolean) => (value ? "yes" : "no");
@@ -209,18 +173,15 @@ const yn = (value: boolean) => (value ? "yes" : "no");
  * Uses only closed static tokens and separates browser ICE candidate gathering
  * from peer connectivity and media playback.
  */
-export function formatSelfCheckSummary(result: SelfCheckResult): string {
-  const iceConfig = result.iceGathering.configSource === "unavailable"
-    ? "channel-ice=unavailable (local-only check)"
-    : `channel-ice=${result.iceGathering.configMode}`;
-  const observed = result.iceGathering.observed;
-  const lines = [
-    `Page: secureContext=${yn(result.page.secureContext)}, webAssembly=${yn(result.page.webAssembly)}, webrtc=${yn(result.page.webrtc)}, online=${yn(result.page.online)}`,
-    `Channel: ${result.channel.connection} (site-check=${result.channel.siteStatus})`,
-    `App: ${result.app.status}`,
-    `ICE gathering (browser candidates only, not peer connectivity or media playback): ${iceConfig}, outcome=${result.iceGathering.outcome}, host=${yn(observed.host)}, srflx=${yn(observed.srflx)}, relay=${yn(observed.relay)}, complete=${yn(result.iceGathering.gatheringComplete)}`,
-  ];
-  return lines.join("\n");
+export function formatSelfCheckSummary({ page, channel, app, iceGathering }: SelfCheckResult): string {
+  const { configMode, outcome, observed, gatheringComplete } = iceGathering;
+  const servers = configMode === "none" ? "unavailable (local-only check)" : configMode;
+  return [
+    `Page: secureContext=${yn(page.secureContext)}, webAssembly=${yn(page.webAssembly)}, webrtc=${yn(page.webrtc)}, online=${yn(page.online)}`,
+    `Channel: ${channel.connection} (site-check=${channel.siteStatus})`,
+    `App: ${app.status}`,
+    `ICE gathering (browser candidates only, not peer connectivity or media playback): channel-ice=${servers}, outcome=${outcome}, host=${yn(observed.host)}, srflx=${yn(observed.srflx)}, relay=${yn(observed.relay)}, complete=${yn(gatheringComplete)}`,
+  ].join("\n");
 }
 
 export interface SanitizedFeedbackFields {
@@ -232,18 +193,13 @@ export interface SanitizedFeedbackFields {
 }
 
 /** Resolve the exact allowlisted non-private fields carried into GitHub and the copyable summary. */
-export function resolveFeedbackFields(input: FeedbackIssueInput = {}): SanitizedFeedbackFields {
-  const defaults = defaultBuildIdentity();
+function resolveFeedbackFields(input: FeedbackIssueInput): SanitizedFeedbackFields {
   const version = input.version !== undefined || input.revision !== undefined
     ? formatBuildVersion(input.version, input.revision)
-    : formatBuildVersion(defaults.version, defaults.revision);
-  const client = input.client && Object.hasOwn(FEEDBACK_CLIENT_LABELS, input.client)
-    ? FEEDBACK_CLIENT_LABELS[input.client]
-    : null;
+    : webBuild;
+  const client = input.client ? FEEDBACK_CLIENT_LABELS[input.client] : null;
   const environment = input.navigator === null ? null : detectFeedbackEnvironment(input.navigator);
-  const symptom = input.topic && Object.hasOwn(TOPIC_SYMPTOMS, input.topic)
-    ? FEEDBACK_SYMPTOM_LABELS[TOPIC_SYMPTOMS[input.topic]]
-    : null;
+  const symptom = input.topic ? FEEDBACK_SYMPTOM_LABELS[TOPIC_SYMPTOMS[input.topic]] : null;
   const checkSummary = input.selfCheck ? formatSelfCheckSummary(input.selfCheck) : null;
   return { version, client, environment, symptom, checkSummary };
 }
@@ -265,20 +221,57 @@ export function buildBugReportIssueUrl(input: FeedbackIssueInput = {}): string {
   return url.href;
 }
 
+export type Finding = { copy: CopyKey; tone?: "live" | "warn" };
+export const siteFindings: Record<SiteCheckStatus, Finding> = {
+  "reused-connected": { copy: "report.check.connected", tone: "live" },
+  responded: { copy: "report.check.siteResponds" },
+  unreachable: { copy: "report.check.siteUnreachable", tone: "warn" },
+};
+export const appFindings: Record<AppCheckStatus, Finding> = {
+  "reused-connected": { copy: "report.check.connected", tone: "live" },
+  "reused-pending": { copy: "report.check.appPending" },
+  "not-connected": { copy: "report.check.appNotConnected" },
+};
+// Finding addresses is the browser's part alone: it says nothing yet of a connection to anyone or of playback.
+export const addressFindings: Record<IceGatheringOutcome, Finding> = {
+  "external-candidates": { copy: "report.check.addressesPublic", tone: "live" },
+  "local-candidates-only": { copy: "report.check.addressesLocal", tone: "live" },
+  "host-only-with-ice": { copy: "report.check.addressesLocalOnly", tone: "warn" },
+  "no-candidates": { copy: "report.check.addressesNone", tone: "warn" },
+  "gathering-incomplete": { copy: "report.check.addressesUnfinished" },
+  "gathering-start-failed": { copy: "report.check.addressesNotStarted" },
+  "webrtc-unavailable": { copy: "report.check.webrtcUnavailable", tone: "warn" },
+};
+
+type Translate = (key: CopyKey) => string;
+
+function localizedCheck(result: SelfCheckResult, t: Translate): string {
+  const row = (label: CopyKey, finding: Finding) => `${t(label)} · ${t(finding.copy)}`;
+  return [
+    t("report.check.title"),
+    row("report.check.site", siteFindings[result.channel.siteStatus]),
+    row("report.check.app", appFindings[result.app.status]),
+    row("report.check.addresses", addressFindings[result.iceGathering.outcome]),
+  ].join("\n");
+}
+
+/** The dialog and clipboard use the same facts. GitHub requires its own fixed form options. */
+export function resolveLocalizedFeedbackFields(input: FeedbackIssueInput, t: Translate): SanitizedFeedbackFields {
+  const fields = resolveFeedbackFields(input);
+  if (fields.client) {
+    if (input.client === "browser") fields.client = t("host.sourcePicker.tab.browser");
+    if (input.client === "browser-app") fields.client = `${t("host.sourcePicker.tab.browser")} + Piik App`;
+  }
+  if (fields.symptom && input.topic) fields.symptom = t(`report.symptom.${TOPIC_SYMPTOMS[input.topic]}`);
+  if (input.selfCheck) fields.checkSummary = localizedCheck(input.selfCheck, t);
+  return fields;
+}
+
 /**
  * Plain-text copyable summary using the exact same non-private allowlist as `buildBugReportIssueUrl`,
  * so users who are not signed in to GitHub can share troubleshooting context safely.
  */
-export function formatFeedbackSummary(input: FeedbackIssueInput = {}): string {
-  const fields = resolveFeedbackFields(input);
-  const lines: string[] = [];
-  if (fields.version) lines.push(`Piik version: ${fields.version}`);
-  if (fields.client) lines.push(`Client: ${fields.client}`);
-  if (fields.environment) lines.push(`OS and browser: ${fields.environment}`);
-  if (fields.symptom) lines.push(`Symptom: ${fields.symptom}`);
-  if (fields.checkSummary) {
-    lines.push("Local check summary:");
-    lines.push(fields.checkSummary);
-  }
-  return lines.join("\n");
+export function formatFeedbackSummary(input: FeedbackIssueInput, t: Translate): string {
+  const fields = resolveLocalizedFeedbackFields(input, t);
+  return [fields.version, fields.client, fields.environment, fields.symptom, fields.checkSummary].filter(Boolean).join("\n");
 }

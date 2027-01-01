@@ -9,8 +9,11 @@
 .c3-couch-seat { display: grid; flex: 0 0 var(--c3-couch-seat); min-width: 0; justify-items: center; align-content: start; scroll-snap-align: start; }
 .c3-couch-people > .c3-couch-seat { padding-block: 3px 6px; }
 .c3-couch-seat > .lr-comic-tip-wrap { width: 100%; min-width: 0; }
-.c3-couch-seat .lr-pawn { width: 100%; min-width: 44px; min-height: 44px; }
+/* Every seat has room for a name of two lines, so nobody who sits down or is muted lifts the couch. */
+.c3-couch-seat .lr-pawn { width: 100%; min-width: 44px; align-content: start;
+  min-height: calc(13px + var(--c3-couch-figure-height) + 7px + 2 * var(--type-caption-line) / var(--c3-couch-zoom, 1)); }
 .c3-couch-seat .lr-pawn > .lr-person { display: block; width: var(--c3-couch-figure-width); height: var(--c3-couch-figure-height); }
+.c3-couch-seat[data-offline] .lr-pawn > .lr-person { opacity: .5; }
 .lr-pawn-name {
   display: -webkit-box;
   -webkit-box-orient: vertical;
@@ -29,7 +32,10 @@
   overflow: hidden;
   overflow-wrap: anywhere;
 }
-.c3-couch-browse { position: absolute; top: 50px; }
+/* The same red crossed glyph as the button that paused this voice. */
+.lr-pawn-name > .lr-glyph { margin-inline-end: 2px; vertical-align: -2px; color: var(--danger-ink); }
+/* Stepping along the couch is round, as stepping through pictures is. */
+.c3-couch-browse { position: absolute; top: 50px; --button-radius: 999px; }
 .c3-couch-browse.is-previous { left: calc(var(--control-compact-size) / -2); }
 .c3-couch-browse.is-next { right: calc(var(--control-compact-size) / -2); }
 .c3-couch[data-compact] { --c3-couch-figure-width: 36px; --c3-couch-figure-height: 42px; }

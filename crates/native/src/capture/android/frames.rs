@@ -1,4 +1,5 @@
 use super::graphics::{Display, Image};
+use crate::diagnostics::android_frames::Source;
 use anyhow::{anyhow, Result};
 use std::{
     sync::Arc,
@@ -51,6 +52,7 @@ enum State {
 #[derive(Clone)]
 pub(super) struct Frames {
     state: Arc<watch::Sender<State>>,
+    pub source: Source,
     pub display: Arc<Display>,
     pub clock: Clock,
 }
@@ -58,6 +60,7 @@ impl Frames {
     pub fn new() -> Result<Self> {
         Ok(Self {
             state: Arc::new(watch::channel(State::Live(None)).0),
+            source: Source::new(),
             display: Display::new()?,
             clock: Clock::new(),
         })
@@ -74,14 +77,14 @@ impl Frames {
     pub fn is_stopped(&self) -> bool {
         matches!(*self.state.borrow(), State::Stopped(_))
     }
-    pub fn publish(&self, frame: RawFrame) {
+    pub fn publish(&self, frame: RawFrame) -> bool {
         self.state.send_if_modified(|state| {
             if matches!(state, State::Stopped(_)) {
                 return false;
             }
             *state = State::Live(Some(frame));
             true
-        });
+        })
     }
     pub async fn recv_after(&self, previous: Option<i64>) -> Result<Option<RawFrame>> {
         let mut changed = self.state.subscribe();

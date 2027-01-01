@@ -31,7 +31,7 @@ Use the same [frp version](https://github.com/fatedier/frp/releases/tag/v0.72.1)
 
 ### Desktop App
 
-In the launcher, select **Change settings → Public access → Your own** and enter your public HTTPS address. Match the tunnel's local target to the **Local forwarding target** shown in Piik, then select **Open Piik**.
+In the launcher, select **Change settings → Public access → Your own** and enter your public HTTPS address. Match the tunnel's local target to the **Local forwarding target** shown in Piik, then select **Start Piik**.
 
 ### Existing Server
 

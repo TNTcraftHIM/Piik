@@ -211,6 +211,23 @@ ignores only the unfamiliar byte target. A picture signal and its SDP form
 one exchange, so a receiver skips both when the picture state is unknown.
 Unsupported viewing reports and check answers fail only their request.
 
+Two optional `join` flags default to false. Without `canPageRoomRemovals`,
+the Domain keeps the existing inline [room removal list](../research/channel-storage-and-identity.md#metadata-and-local-copies).
+Clients request pages and use `revoke_room_restore` only when the Domain
+supplies `removableRoomCount`. A failed revocation never retries as a deletion.
+Without `canForwardStrictVideo`, a writer enforcing a
+[codec lock](./media-quality.md#codec-decision) cannot use that endpoint
+as an intermediate sender for the locked picture. Direct viewing remains available.
+
+An unfamiliar `flow_state` value is ignored in a notification and returns
+`unsupported` in a request with an ID. Video failure reports from either
+endpoint of a selected screen flow never prove readiness.
+
+The optional `rerouting` list in `input_state` signals continuity to the
+sharer's App. It grants no input authority. If absent or unrecognized,
+removing a registration ends its control without the
+[route change exception](./remote-control.md#release-and-failure).
+
 Room snapshots name the payloads that require server forwarding. An older
 reader ignores unfamiliar names and keeps warnings for the ones it knows.
 The room writer instead executes a routing policy. Its baseline modes
@@ -332,7 +349,9 @@ the source; there is no second changelog store. A newer major adds a short, visi
 breaking-change notice. The Server logs the same distinction while preserving its
 checker JSON and exit codes. This is release guidance, not a replacement for wire
 checks. Keep the major warning inline, without a mandatory website detour.
-The manual mirror link opens AtomGit releases directly.
+Package buttons identify the download host. When GitHub is the source,
+the manual mirror link opens AtomGit releases. When AtomGit supplies the
+package, the notes dialog retains the link to its releases.
 
 Older installed Apps cannot acquire new warning UI from release metadata.
 Their historical download behavior is accepted; do not split release feeds or
@@ -380,9 +399,11 @@ No version/changelog commit is written back to main. The workflow queues main
 runs, uses the same source SHA for Server and all App targets, and publishes only
 after all required artifacts and checks pass. The publisher verifies matching
 version, source SHA and checksums, then creates/uploads/publishes one GitHub draft.
-When there are no unpublished product changes, CI validates a development build
-and skips packaging and publication; it never assigns an old release version to
-a new source SHA. After a push to main, Website deployment requires successful CI.
+When there are no unpublished product changes, CI skips packaging and publication.
+It normally validates a development build. For a main push limited to `docs/`
+and `site/` with no release planned, CI checks the repository and dependencies
+and skips the product build and tests. A new source SHA never inherits an old
+release version. Website deployment after a main push requires successful CI.
 The AtomGit mirror checks for a published release when CI completes, regardless
 of its conclusion. Mirror failure must remain visible without blocking GitHub
 publication or Website deployment; retries use the original publishing artifacts.
@@ -394,10 +415,10 @@ setting. Until the first release is explicitly enabled,
 main runs validation and manual `app_checks` dispatches create candidates only.
 The [GitHub operations procedure](../operations/github.md#enable-automatic-publication-once)
 owns pausing and resuming publication.
-Ordinary branches do not run cloud CI. PRs run only a read-only release-note
-check, including after edits to their body; product scope uses the same path
-owner as publication and the PR's net diff. Packaging and publication remain
-post-merge. [GitHub operations](../operations/github.md)
+Ordinary branch pushes do not run cloud CI. PRs run read-only checks on
+tracked project state and release notes, including after edits to their body.
+The release-note check applies the publication path rules to the PR's net diff.
+Release packaging and publication remain post-merge. [GitHub operations](../operations/github.md)
 owns activation and main protection; no workflow changes repository visibility.
 
 Installation remains explicit and retires active sessions through their existing

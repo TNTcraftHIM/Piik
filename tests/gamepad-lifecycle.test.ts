@@ -6,7 +6,7 @@ import { RemoteControl } from "../src/client/components/living/RemoteControl";
 
 const button = vi.hoisted(() => vi.fn((_props: { title: string; onClick(): void }) => null));
 vi.mock("../src/client/components/living/primitives", () => ({ Btn: button, Pill: () => null }));
-const keyboard = vi.hoisted(() => vi.fn((_props: { onSurfaceChange(owner: Document): void }) => null));
+const keyboard = vi.hoisted(() => vi.fn((_props: { touch: boolean; onSurfaceChange(owner: Document): void }) => null));
 vi.mock("../src/client/components/living/RemoteKeyboard", () => ({ RemoteKeyboard: keyboard }));
 
 function remoteControl(owner = Object.assign(new EventTarget(), { navigator: {} }), capabilities = ["coPlay"]) {
@@ -183,5 +183,23 @@ it.each(["hidden", "closed"])("keeps control until the last visible input surfac
     view.closed = last === "closed";
     const messages = panel.hidden ? await signal(panel, "visibilitychange") : await signal(view, "blur");
     expect(messages).toEqual([reset, { type: "release", intent }]);
+  } finally { await control.dispose(); }
+});
+
+it("leaves touch controls out while a touchscreen computer is used with its mouse", async () => {
+  const control = remoteControl(Object.assign(new EventTarget(), { navigator: { maxTouchPoints: 10 } }));
+  const { page, video } = control;
+  const create = page.createElement.bind(page);
+  vi.spyOn(page, "createElement").mockImplementation(name => Object.assign(create(name), {
+    focus() {}, addEventListener() {}, removeEventListener() {}, getBoundingClientRect: () => ({}),
+  }));
+  vi.stubGlobal("HTMLElement", class {});
+  vi.stubGlobal("ResizeObserver", class { observe() {} disconnect() {} });
+  vi.stubGlobal("matchMedia", (query: string) => ({ matches: query.includes("any-pointer") }));
+  Object.assign(video, { parentElement: page.documentElement, style: {} });
+  try {
+    await control.hostState("active", await control.request());
+    await control.click("remote.keyboard");
+    expect(keyboard.mock.lastCall![0].touch).toBe(false);
   } finally { await control.dispose(); }
 });

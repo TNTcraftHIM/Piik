@@ -46,19 +46,7 @@ const messageBytes = new WeakMap<ChannelMessage, number>();
 function encodedSize(message: ChannelMessage): number {
   let size = messageBytes.get(message);
   if (size === undefined) {
-    let measured = message;
-    let imageBytes = 0;
-    if (message.inlineImages) {
-      const inlineImages = { ...message.inlineImages };
-      for (const [id, image] of Object.entries(inlineImages)) {
-        // Base64 contributes one UTF-8 byte per character and needs no JSON escaping.
-        if (/[^A-Za-z0-9+/=]/u.test(image.data)) continue;
-        imageBytes += image.data.length;
-        inlineImages[id] = { ...image, data: "" };
-      }
-      measured = { ...message, inlineImages };
-    }
-    size = textEncoder.encode(JSON.stringify(measured)).length + imageBytes;
+    size = textEncoder.encode(JSON.stringify(message)).length;
     messageBytes.set(message, size);
   }
   return size;
@@ -72,16 +60,11 @@ export function readingWindow(messages: ChannelMessage[], count: number, latest:
     if (kept > 0 && bytes + size > maxHistoryBytes) break;
     bytes += size; kept++;
   }
+  if (kept === messages.length) return messages;
   return latest ? messages.slice(messages.length - kept) : messages.slice(0, kept);
 }
 
-// Pages are replaced when history changes. Keep only IDs, so a profile refresh
-// or a reconnect still reads the current display names and avatars.
-const pageProfiles = new WeakMap<readonly ChannelMessage[], readonly string[]>();
-
 export function historyProfileIds(messages: readonly ChannelMessage[]): readonly string[] {
-  const cached = pageProfiles.get(messages);
-  if (cached) return cached;
   const ids = new Set<string>();
   for (const message of messages) {
     if (message.archivedAuthorName === undefined) ids.add(message.userId);
@@ -89,7 +72,5 @@ export function historyProfileIds(messages: readonly ChannelMessage[]): readonly
     if (message.archivedAuthorName !== undefined) continue;
     for (const mention of message.mentions ?? []) ids.add(mention.userId);
   }
-  const result = [...ids];
-  pageProfiles.set(messages, result);
-  return result;
+  return [...ids];
 }

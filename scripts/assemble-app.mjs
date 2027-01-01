@@ -108,7 +108,10 @@ assertOutputDirectory(repositoryRoot, outputRoot, target);
 const revision = assertCleanRevision(repositoryRoot);
 const version = buildVersion(repositoryRoot, revision);
 
-if (webArgument !== undefined) assertBuildInputRetained(webArgument, join(repositoryRoot, "build", "app-package", target.id, "assembly"));
+const assembly = join(repositoryRoot, "build", "app-package", target.id, "assembly");
+const tunnelAsset = withTunnel && process.env.PIIK_CLOUDFLARED_ASSET;
+if (webArgument !== undefined) assertBuildInputRetained(webArgument, assembly);
+if (tunnelAsset) assertBuildInputRetained(tunnelAsset, assembly);
 const temporaryRoot = resetBuildWorkspace(repositoryRoot, "app-package", target.id, "assembly");
 const packageRoot = join(temporaryRoot, "package");
 const { app: appPath, tunnel, resources, bundle } = appPackagePaths(packageRoot, target);
@@ -120,12 +123,12 @@ try {
   copyChannelWeb(web, join(resources, "web"), webArgument === undefined ? undefined : identity);
 
   if (withTunnel) {
-    const { buildDesktopTunnel } = await import("./cloudflared.mjs");
+    const { installDesktopTunnel } = await import("./cloudflared.mjs");
     mkdirSync(dirname(tunnel), { recursive: true });
-    await buildDesktopTunnel(target, tunnel);
+    await installDesktopTunnel(target, tunnel, tunnelAsset);
     assertTargetExecutable(tunnel, target, "Public tunnel runtime");
     chmodSync(tunnel, 0o755);
-    if (bundle) run("codesign", ["--force", "--sign", "-", tunnel], packageRoot);
+    if (bundle) run("codesign", ["--verify", "--strict", tunnel], packageRoot);
   }
 
   writeAppLicenseNotices(repositoryRoot, resources, target, withTunnel ? CLOUDFLARED_VERSION : null);

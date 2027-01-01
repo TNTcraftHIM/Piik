@@ -20,8 +20,7 @@ export class HostAudio {
   private microphoneRequest: AbortController | null = null;
   private closed = false;
   constructor(private source: MediaStream, private kind: BrowserCaptureSource = "browser",
-    private availabilityChanged: (available: boolean) => void = () => {},
-    private microphoneChanged: (enabled: boolean) => void = () => {}) {
+    private availabilityChanged: (available: boolean) => void = () => {}) {
     this.watchSource();
   }
   get sourceStream(): MediaStream { return this.source; }
@@ -87,14 +86,15 @@ export class HostAudio {
     const request = this.microphoneRequest = new AbortController();
     const context = new AudioContext();
     let stream: MediaStream | undefined, input: MicrophoneInput | undefined;
+    const open = (signal: AbortSignal) => acquireUserMedia({ audio: { ...audioInputConstraints(settings.voiceProcessing),
+      ...(settings.deviceId ? { deviceId: { exact: settings.deviceId } } : {}) }, video: false }, signal);
     try {
       const resumed = Promise.all([context.resume(), this.context.resume()]).then(() => true, () => false);
-      stream = await acquireUserMedia({ audio: { ...audioInputConstraints(settings.voiceProcessing),
-        ...(settings.deviceId ? { deviceId: { exact: settings.deviceId } } : {}) }, video: false }, request.signal);
+      stream = await open(request.signal);
       if (!await waitForConnectionOperation(request.signal, () => resumed)) throw new Error("Microphone audio could not start");
       request.signal.throwIfAborted();
       if (!stream.getAudioTracks().some(track => track.readyState === "live")) throw new Error("No live microphone");
-      input = new MicrophoneInput(stream, context, settings.volume, () => {
+      input = new MicrophoneInput(stream, context, settings.volume, () => settings.deviceId ? undefined : open, () => {
         if (this.microphone === input) this.clearMicrophone();
       });
       const node = this.context.createMediaStreamSource(input.stream);
@@ -103,7 +103,7 @@ export class HostAudio {
       this.microphone = input;
       this.microphoneNode = node;
       previousNode?.disconnect(); previousInput?.close();
-      this.microphoneChanged(true); this.reportAvailability();
+      this.reportAvailability();
     } catch (error) {
       input?.close();
       if (!request.signal.aborted) throw error;
@@ -120,7 +120,7 @@ export class HostAudio {
   private clearMicrophone(): void {
     this.microphoneNode?.disconnect(); this.microphoneNode = null;
     this.microphone?.close(); this.microphone = null;
-    this.microphoneChanged(false); this.reportAvailability();
+    this.reportAvailability();
   }
   private reportAvailability = () => this.availabilityChanged(this.audioAvailable);
   private watchSource(): void {

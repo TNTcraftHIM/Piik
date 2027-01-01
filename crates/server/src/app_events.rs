@@ -191,6 +191,7 @@ mod tests {
                 gamepad: None,
                 simultaneous: false,
                 can_set_stop_shortcut: true,
+                ask_before_permission: true,
                 stop_shortcut: None,
                 stop_shortcut_label,
             },
@@ -265,15 +266,15 @@ mod tests {
             ),
             (
                 input(None),
-                r#"{"publicationId":"00000000-0000-0000-0000-000000000001","state":{"canSetStopShortcut":true,"mode":"off","platform":"windows","requests":[],"simultaneous":false},"type":"input_state"}"#,
+                r#"{"publicationId":"00000000-0000-0000-0000-000000000001","state":{"askBeforePermission":true,"canSetStopShortcut":true,"mode":"off","platform":"windows","requests":[],"simultaneous":false},"type":"input_state"}"#,
             ),
             (
                 input(Some(None)),
-                r#"{"publicationId":"00000000-0000-0000-0000-000000000001","state":{"canSetStopShortcut":true,"mode":"off","platform":"windows","requests":[],"simultaneous":false,"stopShortcutLabel":null},"type":"input_state"}"#,
+                r#"{"publicationId":"00000000-0000-0000-0000-000000000001","state":{"askBeforePermission":true,"canSetStopShortcut":true,"mode":"off","platform":"windows","requests":[],"simultaneous":false,"stopShortcutLabel":null},"type":"input_state"}"#,
             ),
             (
                 input(Some(Some("F1".into()))),
-                r#"{"publicationId":"00000000-0000-0000-0000-000000000001","state":{"canSetStopShortcut":true,"mode":"off","platform":"windows","requests":[],"simultaneous":false,"stopShortcutLabel":"F1"},"type":"input_state"}"#,
+                r#"{"publicationId":"00000000-0000-0000-0000-000000000001","state":{"askBeforePermission":true,"canSetStopShortcut":true,"mode":"off","platform":"windows","requests":[],"simultaneous":false,"stopShortcutLabel":"F1"},"type":"input_state"}"#,
             ),
             (
                 ControlEvent::CaptureAudioState {

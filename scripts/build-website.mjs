@@ -50,7 +50,7 @@ const homepage = (await readFile(new URL("index.html", source), "utf8"))
     `<template id="theme-${target}">` +
     renderToStaticMarkup(createElement(Glyph, { name: target === "light" ? "sun" : "moon", size: 16, draw: "theme-toggle" })) +
     [locales.en, locales.zh].map(locale => renderToStaticMarkup(createElement("span", {
-      className: "lr-cap", lang: locale.tag, "data-label": locale.copy[`theme.${target}`],
+      className: "lr-cap", lang: locale.tag,
     }, locale.copy[`theme.${target}.short`]))).join("") + '</template>');
 await writeFile(new URL("index.html", output), homepage.replace(
   '</body>', `<template id="welcome-lines">${welcomePools.flat().join('')}</template></body>`,

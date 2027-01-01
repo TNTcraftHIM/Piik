@@ -34,13 +34,18 @@ const identity = { version: "v3.0.0-beta.31", revision: "a".repeat(40) };
 function webFixture(directory: string, revision = identity.revision) {
   mkdirSync(join(directory, "assets"), { recursive: true });
   writeFileSync(join(directory, "index.html"), '<!doctype html><html><head><script src="/assets/index-current.js"></script><link rel="modulepreload" href="/assets/shared.js"><link rel="stylesheet" href="/assets/theme.css"><link rel="icon" href="/favicon.svg"></head><body></body></html>');
+  writeFileSync(join(directory, "vite-manifest.json"), JSON.stringify({
+    "index.html": { file: "assets/index-current.js", css: ["assets/theme.css"] },
+  }));
+  writeFileSync(join(directory, "assets/config.js"), "export{};");
+  writeFileSync(join(directory, "assets/voice-gate-worklet-12345678.js"), "export{};");
   writeFileSync(join(directory, "assets/index-current.js"), "export{};");
   writeFileSync(join(directory, "assets/shared.js"), 'const revision="' + revision + '"');
   writeFileSync(join(directory, "assets/theme.css"), "body{color:black}");
   writeFileSync(join(directory, "assets/runtime.wasm"), Buffer.from([0, 97, 115, 109]));
   writeFileSync(join(directory, "favicon.svg"), "<svg></svg>");
   writeFileSync(join(directory, "third-party-licenses.txt"), "Fixture notices");
-  for (let index = 0; index < 40; index++) writeFileSync(join(directory, `assets/file-${index}.js.gz`), `compressed fixture ${index}`);
+  for (let index = 0; index < 40; index++) writeFileSync(join(directory, `assets/file-${index}.js.br`), `compressed fixture ${index}`);
 }
 
 it.each(["exact", "version", "revision", "missing-file", "changed-bytes", "extra-file", "missing-linked", "no-receipt"] as const)(
@@ -49,11 +54,12 @@ it.each(["exact", "version", "revision", "missing-file", "changed-bytes", "extra
     try {
       webFixture(directory); recordChannelWeb(directory, identity);
       const receipt = JSON.parse(readFileSync(`${directory}.build.json`, "utf8"));
-      expect(receipt.files).toHaveLength(47);
+      expect(receipt.files).toEqual(fileRecords(directory));
+      expect(receipt.files).toContainEqual(expect.objectContaining({ path: "assets/voice-gate-worklet-12345678.js" }));
       expect(receipt).not.toHaveProperty("schema");
       expect(readdirSync(directory)).not.toContain("build.json");
-      if (scenario === "missing-file") rmSync(join(directory, "assets/file-39.js.gz"));
-      if (scenario === "changed-bytes") writeFileSync(join(directory, "assets/file-39.js.gz"), "changed fixture");
+      if (scenario === "missing-file") rmSync(join(directory, "assets/file-39.js.br"));
+      if (scenario === "changed-bytes") writeFileSync(join(directory, "assets/file-39.js.br"), "changed fixture");
       if (scenario === "extra-file") writeFileSync(join(directory, "extra.txt"), "extra");
       if (scenario === "no-receipt") rmSync(`${directory}.build.json`);
       if (scenario === "missing-linked") {
@@ -83,9 +89,14 @@ it("records final compressed output after the ordinary builder completes", () =>
     const paths = JSON.parse(readFileSync(`${output}.build.json`, "utf8")).files.map((file: { path: string }) => file.path);
     expect(paths).toContain("docs/sharing.html");
     expect(paths).toContain("asset-integrity.json");
+    const chunks = JSON.parse(readFileSync(join(output, "vite-manifest.json"), "utf8"));
+    expect(chunks["assets/voice-gate-worklet-12345678.js"].file).toBe("assets/voice-gate-worklet-12345678.js");
+    expect(chunks["index.html"].css).toEqual(["assets/theme.css"]);
+    expect(chunks["assets/config.js"]).toBeUndefined();
     expect(paths).toContain("index.external.html");
     expect(paths).toContain("assets/runtime.wasm.br");
-    expect(paths).toContain("assets/shared.js.gz");
+    expect(paths).toContain("assets/shared.js.br");
+    expect(paths.some((path: string) => path.endsWith(".gz"))).toBe(false);
   } finally { rmSync(root, { recursive: true, force: true }); }
 });
 

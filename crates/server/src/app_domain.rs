@@ -92,6 +92,10 @@ impl Ready {
             }),
         }
     }
+    fn owner_url(&self, ticket: String) -> String {
+        format!("{}&launch={ticket}", self.target)
+    }
+
     fn describe(&self, state: &mut Value) {
         state["launchId"] = json!(self.launch_id);
         state["target"] = json!(self.target);
@@ -166,6 +170,7 @@ impl AddressControl {
 }
 
 pub(super) struct Launch {
+    fixed: bool,
     progress: watch::Receiver<Progress>,
     stop: watch::Sender<bool>,
     /// The carrier's state, for a site published at a temporary address. The address itself is
@@ -316,24 +321,28 @@ impl Request {
     }
 }
 
-pub(super) async fn describe(app: &App, state: &mut Value) -> anyhow::Result<()> {
+pub(super) async fn describe_network(app: &App, state: &mut Value) -> anyhow::Result<()> {
     let port = app
         .sites_io(|sites| sites.domain_port())
         .await?
         .map_or(DEFAULT_SITE_PORT, NonZeroU16::get);
     state["sitePort"] = json!(port);
-    state["siteAddress"] = json!(format!("http://127.0.0.1:{port}"));
+    state["siteAddress"] = json!(web::listener_origin((Ipv4Addr::LOCALHOST, port).into(), false));
     let addresses = web::lan_addresses().unwrap_or_else(|error| {
         log::warn!(target: "piik.app", "App LAN discovery failed: {error:#}");
         Vec::new()
     });
     let selected = addresses.first().map(|entry| entry.address.as_str()).unwrap_or("");
     state["lan"] = json!({ "addresses": addresses, "selected": selected });
-    if let Some(launch) = app.launch.lock().await.as_ref() {
+    Ok(())
+}
+
+pub(super) fn describe_launch(launch: Option<&Launch>, state: &mut Value) {
+    if let Some(launch) = launch {
         match &*launch.progress.borrow() {
             Progress::Starting => state["starting"] = json!(true),
             Progress::Ready(ready) => ready.describe(state),
-            Progress::Stopped => {}
+            Progress::Stopped => return,
             Progress::Failed(failure) => {
                 state["reason"] = json!(failure.reason);
                 state["detail"] = json!(failure.display_detail());
@@ -347,6 +356,12 @@ pub(super) async fn describe(app: &App, state: &mut Value) -> anyhow::Result<()>
             state["invitation"] = address_value(address);
         }
     }
+}
+
+#[cfg(test)]
+async fn describe(app: &App, state: &mut Value) -> anyhow::Result<()> {
+    describe_network(app, state).await?;
+    describe_launch(app.launch.lock().await.as_ref(), state);
     Ok(())
 }
 
@@ -371,17 +386,45 @@ fn address_value(address: &cloudflared::Address) -> Value {
     }
 }
 
+// A console taking over from a window or the full screen missed the last address notification.
+pub(super) async fn show_current(app: &App, console: &Console) {
+    let registry = app.registry.lock().await;
+    let Some(site) = &registry.local else { return };
+    let local = site.origin.clone();
+    let fixed = matches!(site.mode, Mode::Tunnel);
+    let invitation = site.invitation();
+    let temporary = site.address.as_ref().and_then(|control| control.address.borrow().clone());
+    let tunnel = if fixed { app.tunnel.snapshot() } else { None };
+    drop(registry);
+
+    console.ready(&local, invitation.as_deref().filter(|_| !fixed && temporary.is_none()), fixed);
+    if let Some(address) = temporary {
+        console.invitation(&address);
+        if matches!(address, cloudflared::Address::Published { reachable: Some(false), .. }) {
+            console.invitation_unanswered();
+        }
+    }
+    if let Some(view) = tunnel {
+        console.tunnel(&view, invitation.as_deref());
+    }
+}
+
 pub(super) async fn diagnostic_state(app: &App) -> Value {
     let guard = app.launch.lock().await;
     let Some(launch) = guard.as_ref() else { return json!({"state":"idle"}) };
     let mut status = match &*launch.progress.borrow() {
         Progress::Starting => json!({"state":"starting"}),
         Progress::Ready(_) => json!({"state":"ready"}),
-        Progress::Stopped => json!({"state":"idle"}),
+        Progress::Stopped => return json!({"state":"idle"}),
         Progress::Failed(failure) => failure.diagnostic(),
     };
     if let Some(address) = launch.control.address.borrow().as_ref() {
         status["invitation"] = address_value(address);
+    }
+    if launch.fixed && status["state"] == "ready" {
+        if let Some(view) = app.tunnel.snapshot() {
+            status["tunnel"] = super::tunnel::diagnostic(&view);
+        }
     }
     status
 }
@@ -420,21 +463,31 @@ async fn ask(
     done.await.map_err(|_| no_temporary_address())
 }
 
-async fn retry_address(State(app): State<Arc<App>>) -> ApiResult {
-    launcher_address(&app, AddressAction::Retry).await
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AddressSelection {
+    // Older launchers sent an empty object.
+    launch_id: Option<Uuid>,
+}
+
+async fn retry_address(State(app): State<Arc<App>>, Json(selection): Json<AddressSelection>) -> ApiResult {
+    launcher_address(&app, selection.launch_id, AddressAction::Retry).await
 }
 
 /// Replacing a working address also ends the visits that used it.
-async fn replace_address(State(app): State<Arc<App>>) -> ApiResult {
-    launcher_address(&app, AddressAction::Replace).await
+async fn replace_address(State(app): State<Arc<App>>, Json(selection): Json<AddressSelection>) -> ApiResult {
+    launcher_address(&app, selection.launch_id, AddressAction::Replace).await
 }
 
-async fn cancel_address(State(app): State<Arc<App>>) -> ApiResult {
-    launcher_address(&app, AddressAction::Cancel).await
+async fn cancel_address(State(app): State<Arc<App>>, Json(selection): Json<AddressSelection>) -> ApiResult {
+    launcher_address(&app, selection.launch_id, AddressAction::Cancel).await
 }
 
-async fn launcher_address(app: &App, action: AddressAction) -> ApiResult {
+async fn launcher_address(app: &App, launch_id: Option<Uuid>, action: AddressAction) -> ApiResult {
     let control = app.launch.lock().await.as_ref()
+        .filter(|launch| launch_id.is_none_or(|id| {
+            matches!(&*launch.progress.borrow(), Progress::Ready(ready) if ready.launch_id == id)
+        }))
         .map(|launch| launch.control.clone())
         .ok_or_else(|| match action {
             AddressAction::Check => no_public_address(),
@@ -443,15 +496,35 @@ async fn launcher_address(app: &App, action: AddressAction) -> ApiResult {
     control.request(action).await
 }
 
+/// The person's own address and its channel's challenge, while the launch asked about runs with it.
+async fn own_address(app: &App, launch_id: Option<Uuid>) -> Option<(String, Uuid)> {
+    let running = app.launch.lock().await.as_ref().and_then(|launch| match &*launch.progress.borrow() {
+        Progress::Ready(ready) if launch_id.is_none_or(|id| ready.launch_id == id) => Some(ready.domain.address_check),
+        _ => None,
+    })?;
+    app.registry.lock().await.local.as_ref()
+        .filter(|site| matches!(site.mode, Mode::External) && site.domain.address_check == running)
+        .and_then(|site| Some((site.invitation()?, running)))
+}
+
 /// Whether the public address answers from this computer. It is a report: a failure here can be
 /// this computer's own name service or proxy, so nothing is closed or replaced because of it.
-async fn check_address(State(app): State<Arc<App>>) -> ApiResult {
-    launcher_address(&app, AddressAction::Check).await
+/// The person's own address has no carrier to keep the finding: the launcher asks for it when it opens.
+async fn check_address(State(app): State<Arc<App>>, Json(selection): Json<AddressSelection>) -> ApiResult {
+    let Some(own) = own_address(&app, selection.launch_id).await else {
+        return launcher_address(&app, selection.launch_id, AddressAction::Check).await;
+    };
+    let check = check_channel(&own.0, own.1).await;
+    // The site can answer slowly. By then another launch may use the same address.
+    if own_address(&app, selection.launch_id).await.as_ref() != Some(&own) {
+        return Err(no_public_address());
+    }
+    Ok(Json(json!({"origin":own.0, "check":check})))
 }
 
 pub(super) enum ChannelAddress {
     Temporary(AddressControl),
-    Tunnel(watch::Receiver<Option<Value>>),
+    Tunnel(watch::Receiver<Option<super::tunnel::Published>>),
 }
 
 impl ChannelAddress {
@@ -460,9 +533,24 @@ impl ChannelAddress {
             Self::Temporary(control) => super::ControlEvent::TemporaryAddress {
                 address: if closed { None } else { control.snapshot() },
             },
-            Self::Tunnel(view) => super::ControlEvent::TunnelAddress {
-                address: if closed { None } else { view.borrow_and_update().clone() },
-            },
+            Self::Tunnel(view) => {
+                let mut address = if closed { None } else {
+                    view.borrow_and_update().as_ref().map(super::tunnel::Published::snapshot)
+                };
+                // An offline registration belonging to another channel is managed only
+                // in the launcher. This channel cannot act on it, even without its URL.
+                if address.as_ref().is_some_and(|v| v["reason"] == "different_channel") {
+                    address = None;
+                }
+                // A pending retirement can outlive its channel. Only the launcher needs
+                // the old URL to retry it, so keep that URL in the original snapshot.
+                if let Some(fields) = address.as_mut().and_then(Value::as_object_mut) {
+                    if fields.get("retiring").and_then(Value::as_bool) == Some(true) {
+                        fields.remove("url");
+                    }
+                }
+                super::ControlEvent::TunnelAddress { address }
+            }
         }
     }
 
@@ -506,20 +594,24 @@ pub(super) enum AddressCheck {
 /// Only this listener acknowledges its challenge with 204. Another Piik responds
 /// with the ordinary marker. A proxy without loopback can give neither answer.
 pub(super) async fn check_channel(origin: &str, expected: Uuid) -> AddressCheck {
+    channel_response(origin, expected).await.unwrap_or(AddressCheck::Unverified)
+}
+
+// None means no HTTP response. A different site, refusal or rate limit is
+// already an answer and must not trigger a second request.
+pub(super) async fn channel_response(origin: &str, expected: Uuid) -> Option<AddressCheck> {
     let Ok(mut target) = super::health_target(origin) else {
-        return AddressCheck::Unverified;
+        return Some(AddressCheck::Unverified);
     };
     target.set_query(Some(&format!("piik-check={expected}")));
-    let Ok(response) = super::probe_site(target, None, None).await else {
-        return AddressCheck::Unverified;
-    };
-    if response.status() == StatusCode::NO_CONTENT {
+    let response = super::probe_site(target).await.ok()?;
+    Some(if response.status() == StatusCode::NO_CONTENT {
         AddressCheck::Verified
     } else if super::verify_marker(response).await.is_ok() {
         AddressCheck::DifferentChannel
     } else {
         AddressCheck::Unverified
-    }
+    })
 }
 
 fn public_probe() -> Probe {
@@ -597,8 +689,18 @@ pub(super) async fn owner_target(app: &App) -> Result<String, (StatusCode, Json<
     let Some(Progress::Ready(ready)) = ready.as_deref() else {
         return Err((StatusCode::CONFLICT, Json(json!({"detail":"Channel is not ready"}))));
     };
-    let ticket = ready.domain.launch_ticket();
-    Ok(format!("{}&launch={ticket}", ready.target))
+    Ok(ready.owner_url(ready.domain.launch_ticket()))
+}
+
+// The terminal's last frame can outlive a restart. Never queue a key behind retirement.
+pub(super) fn terminal_target(app: &App, displayed: Uuid) -> Option<String> {
+    let current = app.launch.try_lock().ok()?;
+    let progress = current.as_ref()?.progress.borrow();
+    let Progress::Ready(ready) = &*progress else { return None };
+    if ready.launch_id != displayed || *app.closing.borrow() {
+        return None;
+    }
+    Some(ready.owner_url(ready.domain.try_launch_ticket()?))
 }
 
 pub(super) async fn launch(State(app): State<Arc<App>>, Json(request): Json<Request>) -> ApiResult {
@@ -730,6 +832,7 @@ async fn begin_with_probe(
         let site = Arc::new(Mutex::new(None));
         let mode = request.mode.clone();
         let owner = app.clone();
+        let fixed = matches!(mode, Mode::Tunnel);
         let task = supervise_launch(
             owner.clone(),
             mode,
@@ -748,6 +851,7 @@ async fn begin_with_probe(
             ),
         );
         *current = Some(Launch {
+            fixed,
             progress: receiver,
             stop,
             control,
@@ -848,6 +952,11 @@ where
         }
         let port = owner.port;
         let inner_result = tokio::spawn(inner).await;
+        // On unexpected exit no stop handler owns the launch lock. Withdraw the old
+        // target before joining hosts, but publish the failure only after teardown.
+        if !matches!(&inner_result, Ok(Ok(()))) && matches!(*progress.borrow(), Progress::Ready(_)) {
+            progress.send_replace(Progress::Stopped);
+        }
         let retired = retire_site(&owner, &site, &address_state, &mode).await;
         let failure = match inner_result {
             Ok(Ok(())) => retired.err(),
@@ -910,13 +1019,13 @@ async fn run(
     let address = http
         .local_addr()
         .map_err(|error| Failure::new("local-port", error))?;
-    let origin = format!("http://{address}");
+    let origin = web::listener_origin(address, false);
     let https = if matches!(request.mode, Mode::Local) {
         Some(local_https(request.lan_address.as_deref(), address.port()).await?)
     } else {
         None
     };
-    let stun = match &https {
+    let mut stun = match &https {
         Some(https) => Some(
             UdpSocket::bind((
                 https
@@ -1047,8 +1156,18 @@ async fn run(
             address: matches!(request.mode, Mode::Link).then_some(control),
         });
     }
+    let fixed = matches!(request.mode, Mode::Tunnel);
+    let mut tunnel = app.tunnel.subscribe();
+    let show_tunnel = |view: Option<Value>| {
+        if let Some(view) = view {
+            console.tunnel(&view, domain.invitation_origin().as_deref());
+        }
+    };
     if !app.terminal_active() {
-        console.ready(&origin, invitation.as_deref(), matches!(request.mode, Mode::External));
+        console.ready(&origin, invitation.as_deref(), fixed);
+        if fixed {
+            show_tunnel(tunnel.borrow_and_update().as_ref().map(super::tunnel::Published::snapshot));
+        }
     }
     // The site is up. Its temporary address is a carrier it outlives, acquired from here on.
     // Keep the Link in OwnedSite so any loop exit or panic retires it through Link::close().
@@ -1070,6 +1189,11 @@ async fn run(
     progress.send_replace(Progress::Ready(ready));
     loop {
         tokio::select! {
+            Ok(()) = tunnel.changed(), if fixed => {
+                if !app.terminal_active() {
+                    show_tunnel(tunnel.borrow_and_update().as_ref().map(super::tunnel::Published::snapshot));
+                }
+            }
             _ = stopped.changed() => break Ok(()),
             _ = &mut service_done => break Err(Failure::new("local-server", "The local service stopped")),
             result = async {
@@ -1077,8 +1201,13 @@ async fn run(
                     Some(socket) => stun::serve(socket).await,
                     None => pending().await,
                 }
-            } => break Err(Failure::new("local-network", result.err().map(|error| error.to_string())
-                .unwrap_or_else(|| "Local discovery stopped".into()))),
+            } => {
+                // The responder is optional. Retire its socket once, without retrying a failed read.
+                stun = None;
+                if let Err(error) = result {
+                    log::warn!(target: "piik.app", "Local STUN responder stopped: {error:#}");
+                }
+            }
             (address, before, after) = async {
                 let mut guard = site.lock().await;
                 match guard.as_mut().and_then(|owned| owned.link.as_mut()) {
@@ -1289,8 +1418,8 @@ mod tests {
             let progress = begin(&app, request).await.unwrap();
             let _ = started(progress.clone()).await.unwrap();
             let mut view = app.tunnel.subscribe();
-            let origin = view.wait_for(|state| state.as_ref().is_some_and(|s| s["state"] == "active"))
-                .await.unwrap().as_ref().unwrap()["url"].as_str().unwrap().to_owned();
+            let origin = view.wait_for(|state| state.as_ref().is_some_and(|s| s.snapshot()["state"] == "active"))
+                .await.unwrap().as_ref().unwrap().snapshot()["url"].as_str().unwrap().to_owned();
             let visitor = || {
                 let mut join = format!("ws://{addr}/channel").into_client_request().unwrap();
                 join.headers_mut().insert("Host", origin.strip_prefix("http://").unwrap().parse().unwrap());
@@ -1308,6 +1437,14 @@ mod tests {
                     break;
                 }
             }
+
+            // A retry sent from a stale window must leave this visitor on the same tunnel.
+            let retry = serde_json::from_value(json!({
+                "action":"retry", "tunnelServer":server, "url":origin
+            })).unwrap();
+            let response = super::super::tunnel::change(State(app.clone()), Json(retry)).await;
+            assert!(response.status().is_success());
+            assert_eq!(app.tunnel.snapshot().unwrap()["state"], "active");
 
             // Hold Native retirement between admission closing and the final domain turn.
             let domain = app.registry.lock().await.local.as_ref().unwrap().domain.clone();
@@ -1370,15 +1507,55 @@ mod tests {
             assert_eq!(offline["url"], origin);
             if stop_only {
                 let _ = reopen(State(app.clone())).await.unwrap();
-                let active = view.wait_for(|value| value.as_ref().is_some_and(|s| s["state"] == "active"))
+                let active = view.wait_for(|value| value.as_ref().is_some_and(|s| s.snapshot()["state"] == "active"))
                     .await.unwrap();
-                assert_eq!(active.as_ref().unwrap()["url"], origin);
+                assert_eq!(active.as_ref().unwrap().snapshot()["url"], origin);
                 drop(active);
                 app.shutdown().await;
             }
         }).await.expect("tunnel retirement stalled");
         stop.send(()).unwrap();
         serving.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn restored_channel_cannot_retire_the_previous_channels_registration() {
+        use super::super::tunnel::{from_channel, Intent, Registration};
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let data = tempfile::tempdir().unwrap();
+        std::fs::write(data.path().join("index.html"), "Piik").unwrap();
+        let app = fixture_app(data.path(), Default::default());
+        let tunnel = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let server = format!("http://{}", tunnel.local_addr().unwrap());
+        let local = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let port = local.local_addr().unwrap().port();
+        drop(local);
+        let previous = Uuid::new_v4();
+        let url = "http://aaaaaaaaaaaaaaaa.localhost";
+        let saved = Registration::Owned {
+            channel: previous,
+            key: crate::tunnel_protocol::generate_channel_key().unwrap(),
+            origin: Some(url.into()),
+            intent: Intent::Keep,
+        };
+        app.sites.lock().await.set_tunnel(&server, &saved).unwrap();
+        let request = serde_json::from_value(json!({
+            "mode":"tunnel", "tunnelServer":server, "port":port
+        })).unwrap();
+        let _ = started(begin(&app, request).await.unwrap()).await.unwrap();
+        let (channel, permission) = {
+            let registry = app.registry.lock().await;
+            let site = registry.local.as_ref().unwrap();
+            (site.domain.identity().0, site.permission.clone())
+        };
+        assert_ne!(channel, previous);
+        let command = serde_json::from_value(json!({
+            "action":"retire", "tunnelServer":server, "url":url
+        })).unwrap();
+        let result = from_channel(app.clone(), permission, channel, command).await;
+        assert_eq!(result.unwrap_err().to_string(), "forbidden");
+        assert!(app.sites.lock().await.tunnel(&server).unwrap().as_ref() == Some(&saved));
+        app.launch.lock().await.take().unwrap().close().await;
     }
 
     #[tokio::test]
@@ -1447,6 +1624,8 @@ mod tests {
         let expected = Uuid::new_v4();
         let correct = format!("piik-check={expected}");
         let wrong = format!("piik-check={}", Uuid::nil());
+        let limited = Uuid::new_v4();
+        let rate_limit = format!("piik-check={limited}");
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let origin = format!("http://{}", listener.local_addr().unwrap());
         let router = axum::Router::new().route("/healthz", axum::routing::get(
@@ -1454,6 +1633,7 @@ mod tests {
                 let reply = match uri.query() {
                     Some(query) if query == correct => (StatusCode::NO_CONTENT, ""),
                     Some(query) if query == wrong => (StatusCode::OK, crate::domain::HEALTH_MARKER),
+                    Some(query) if query == rate_limit => (StatusCode::TOO_MANY_REQUESTS, ""),
                     _ => (StatusCode::OK, "proxy login"),
                 };
                 async move { reply }
@@ -1463,13 +1643,15 @@ mod tests {
         for (challenge, result, label) in [
             (expected, AddressCheck::Verified, "verified"),
             (Uuid::nil(), AddressCheck::DifferentChannel, "different_channel"),
+            (limited, AddressCheck::Unverified, "unverified"),
             (Uuid::new_v4(), AddressCheck::Unverified, "unverified"),
         ] {
-            assert_eq!(check_channel(&origin, challenge).await, result);
+            assert_eq!(channel_response(&origin, challenge).await, Some(result));
             assert_eq!(json!(result), label);
         }
         server.abort();
         let _ = server.await;
+        assert_eq!(channel_response(&origin, expected).await, None);
         assert_eq!(check_channel(&origin, expected).await, AddressCheck::Unverified);
     }
 
@@ -1482,6 +1664,7 @@ mod tests {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
         let address = listener.local_addr().unwrap();
         drop(listener);
+        let public = format!("https://{address}");
         for different in [true, false] {
             let probe: Probe = Arc::new(move |_, expected| Box::pin(async move {
                 let local = format!("http://{address}");
@@ -1491,11 +1674,16 @@ mod tests {
             }));
             let progress = begin_with_probe(&app, Request {
                 mode: Mode::External, port: NonZeroU16::new(address.port()), lan_address: None,
-                language: None, public_origin: Some("https://proxy.test".into()),
+                language: None, public_origin: Some(public.clone()),
                 tunnel_server: None, tunnel_join_key: None,
             }, probe, None).await.unwrap();
             let result = started(progress).await;
             let saved = app.sites.lock().await.publication().unwrap();
+            if !different {
+                // The launcher asks again while the site runs. Nothing serves this address over TLS.
+                let Json(found) = check_address(State(app.clone()), Json(AddressSelection { launch_id: None })).await.unwrap();
+                assert_eq!(found, json!({"origin":public, "check":"unverified"}));
+            }
             let registry = app.registry.lock().await;
             if different {
                 let (_, Json(error)) = result.unwrap_err();
@@ -1504,10 +1692,138 @@ mod tests {
             } else {
                 assert!(result.is_ok());
                 let domain = &registry.local.as_ref().unwrap().domain;
-                assert_eq!(domain.invitation_origin().as_deref(), Some("https://proxy.test"));
+                assert_eq!(domain.invitation_origin().as_ref(), Some(&public));
                 assert_eq!(saved.unwrap().public_origin, domain.invitation_origin());
             }
         }
+        // Keep the HTTPS configuration check above. Isolate the subsequent challenge on a
+        // loopback HTTP fixture, without adding a trusted root or exposing a new App route.
+        check_own_address_through_loopback(&app, data.path()).await;
+    }
+
+    async fn check_own_address_through_loopback(app: &Arc<App>, data: &std::path::Path) {
+        use axum::{response::IntoResponse, routing::get, Router};
+        use std::time::Duration;
+        use tokio::sync::Notify;
+        use tower::ServiceExt;
+
+        let launch_id = {
+            let launch = app.launch.lock().await;
+            let progress = launch.as_ref().unwrap().progress.borrow();
+            match &*progress {
+                Progress::Ready(ready) => ready.launch_id,
+                _ => panic!("expected a running site"),
+            }
+        };
+        let local = app.registry.lock().await.local.as_ref().unwrap().domain.clone();
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let origin = format!("http://{}", listener.local_addr().unwrap());
+        let other = Domain::open(&data.join("other"), None, origin.clone(), None, vec![]).unwrap();
+        local.set_invitation(Invitation::Available(origin.clone())).unwrap();
+
+        // Forward the original URI to the actual health handler. Only the target changes.
+        #[derive(Clone, Copy)]
+        enum Route { Down, Other, Here, Hold }
+        let (route, next) = watch::channel(Route::Down);
+        let arrived = Arc::new(Notify::new());
+        let release = Arc::new(Notify::new());
+        let proxy = Router::new().route("/healthz", get({
+            let here = local.channel_router(Router::new());
+            let elsewhere = other.channel_router(Router::new());
+            let arrived = arrived.clone();
+            let release = release.clone();
+            move |request: axum::extract::Request| {
+                let selected = *next.borrow();
+                let backend = if matches!(selected, Route::Other) { elsewhere.clone() } else { here.clone() };
+                let arrived = arrived.clone();
+                let release = release.clone();
+                async move {
+                    if matches!(selected, Route::Down) {
+                        return StatusCode::SERVICE_UNAVAILABLE.into_response();
+                    }
+                    let reply = backend.oneshot(request).await.unwrap();
+                    if matches!(selected, Route::Hold) {
+                        assert_eq!(reply.status(), StatusCode::NO_CONTENT);
+                        arrived.notify_one();
+                        release.notified().await;
+                    }
+                    reply
+                }
+            }
+        }));
+        let (shutdown, done) = oneshot::channel();
+        let server = tokio::spawn(async move {
+            axum::serve(listener, proxy)
+                .with_graceful_shutdown(async move { let _ = done.await; }).await.unwrap()
+        });
+        let ask = || check_address(State(app.clone()), Json(AddressSelection { launch_id: Some(launch_id) }));
+        for (target, expected) in [
+            (Route::Down, "unverified"),
+            (Route::Here, "verified"),
+            (Route::Other, "different_channel"),
+            (Route::Here, "verified"),
+        ] {
+            route.send_replace(target);
+            let Json(result) = ask().await.unwrap();
+            assert!(result["origin"].as_str() == Some(origin.as_str()) && result["check"] == expected, "unexpected own-address result");
+        }
+
+        // Stop must finish before a delayed, genuinely successful response is released.
+        route.send_replace(Route::Hold);
+        let pending = tokio::spawn(ask());
+        tokio::time::timeout(Duration::from_secs(3), arrived.notified()).await.expect("probe not received");
+        let stopped = tokio::time::timeout(Duration::from_secs(3),
+            stop_site(State(app.clone()), Json(StopSite { launch_id }))).await;
+        release.notify_one();
+        let late = pending.await.unwrap();
+        let _ = shutdown.send(());
+        tokio::time::timeout(Duration::from_secs(3), server).await.expect("proxy did not stop").unwrap();
+        assert!(stopped.expect("probe blocked stop").is_ok());
+        assert!(matches!(late, Err((StatusCode::CONFLICT, _))));
+        assert!(matches!(ask().await, Err((StatusCode::CONFLICT, _))));
+        assert!(app.registry.lock().await.local.is_none());
+    }
+
+    #[tokio::test]
+    async fn an_own_address_finding_belongs_to_the_launch_it_was_asked_for() {
+        let _ = rustls::crypto::ring::default_provider().install_default();
+        let data = tempfile::tempdir().unwrap();
+        std::fs::write(data.path().join("index.html"), "<html><head></head><body>Test</body></html>").unwrap();
+        let app = fixture_app(data.path(), Default::default());
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let port = listener.local_addr().unwrap().port();
+        drop(listener);
+        // Both launches use one address, which takes a connection and stays silent until it is dropped.
+        let silent = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await.unwrap();
+        let public = format!("https://{}", silent.local_addr().unwrap());
+        let start = |replaces| {
+            let app = app.clone();
+            let request = json!({"mode":"external", "port":port, "publicOrigin":public});
+            async move {
+                let probe: Probe = Arc::new(|_, _| Box::pin(async { true }));
+                let progress = begin_with_probe(&app, serde_json::from_value(request).unwrap(), probe, replaces).await.unwrap();
+                let _ = started(progress.clone()).await.unwrap();
+                let id = match &*progress.borrow() {
+                    Progress::Ready(ready) => ready.launch_id,
+                    _ => panic!("missing launch"),
+                };
+                id
+            }
+        };
+        let ask = |id| tokio::spawn(check_address(State(app.clone()), Json(AddressSelection { launch_id: Some(id) })));
+
+        let first = start(None).await;
+        let asked = ask(first);
+        let (held, _) = silent.accept().await.unwrap();
+        let second = start(Some(first)).await;
+        drop(held);
+        assert_eq!(asked.await.unwrap().unwrap_err().0, StatusCode::CONFLICT);
+        // The other window still shows the first launch.
+        assert_eq!(ask(first).await.unwrap().unwrap_err().0, StatusCode::CONFLICT);
+
+        let asked = ask(second);
+        drop(silent.accept().await.unwrap());
+        assert_eq!(asked.await.unwrap().unwrap().0, json!({"origin":public, "check":"unverified"}));
         app.launch.lock().await.take().unwrap().close().await;
     }
 
@@ -1529,6 +1845,11 @@ mod tests {
             Progress::Ready(ready) => ready.launch_id,
             _ => panic!("missing initial launch"),
         };
+        {
+            let _retiring = app.launch.lock().await;
+            assert!(terminal_target(&app, id).is_none());
+        }
+        assert!(terminal_target(&app, id).is_some());
         let invalid = Json(RestartSite { launch_id: id, request: draft("http://invalid.test") });
         let (status, Json(error)) = restart_site(State(app.clone()), invalid).await.unwrap_err();
         assert_eq!(status, StatusCode::BAD_REQUEST);
@@ -1548,6 +1869,11 @@ mod tests {
             _ => panic!("missing replacement"),
         };
         assert_ne!(id, replacement_id);
+        assert!(terminal_target(&app, id).is_none());
+        assert!(terminal_target(&app, replacement_id).is_some());
+        let current = super::super::launcher_view(&app).await.unwrap();
+        assert_eq!(current["launchId"], json!(replacement_id));
+        assert_eq!(current["publicOrigin"], "https://second.test");
 
         // Drop the HTTP waiter before the App can take the slot. The replacement still
         // runs, and its bind failure must leave the last successful settings in place.
@@ -1566,6 +1892,9 @@ mod tests {
             let (status, Json(error)) = started(progress).await.unwrap_err();
             assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
             assert_eq!(error["reason"], "local-port");
+            let current = super::super::launcher_view(&app).await.unwrap();
+            assert!(current.get("publicOrigin").is_none());
+            assert_eq!(current["publication"]["publicOrigin"], "https://second.test");
             let mut state = json!({});
             describe(&app, &mut state).await.unwrap();
             assert_eq!(state["failedPort"], occupied.local_addr().unwrap().port());
@@ -1636,7 +1965,7 @@ mod tests {
         // The launcher's requests go through the list of routes the App serves and the check the
         // App puts in front of every one of them, as the launcher page sends them: from the App's
         // own origin, as JSON.
-        let send = |path: &'static str, as_json: bool| {
+        let send_for = |path: &'static str, as_json: bool, body: Value| {
             let app = app.clone();
             async move {
                 let control = format!("127.0.0.1:{}", app.port);
@@ -1649,7 +1978,7 @@ mod tests {
                 let response = routes()
                     .layer(axum::middleware::from_fn_with_state(app.clone(), super::super::access))
                     .with_state(app)
-                    .oneshot(request.body(axum::body::Body::from("{}")).unwrap())
+                    .oneshot(request.body(axum::body::Body::from(body.to_string())).unwrap())
                     .await
                     .unwrap();
                 let status = response.status();
@@ -1657,6 +1986,7 @@ mod tests {
                 (status, serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null))
             }
         };
+        let send = |path, as_json| send_for(path, as_json, json!({}));
         let ask = |path| send(path, true);
         let running = || async {
             let launch = app.launch.lock().await;
@@ -1708,6 +2038,16 @@ mod tests {
         stand_in::wait_for_start(programs.path()).await;
         control.changed().await.unwrap();
         assert_eq!(control.snapshot().unwrap()["state"], "acquiring");
+        let stale = json!({"launchId":Uuid::new_v4()});
+        for action in ["cancel", "replace", "retry"] {
+            assert_eq!(send_for(action, true, stale.clone()).await.0, StatusCode::CONFLICT);
+        }
+        assert_eq!(described().await["state"], "acquiring");
+        let current = match &*progress.borrow() {
+            Progress::Ready(ready) => ready.launch_id,
+            _ => panic!("site not ready"),
+        };
+        assert_eq!(send_for("retry", true, json!({"launchId":current})).await.0, StatusCode::OK);
         assert_eq!(control.clone().request(AddressAction::Replace).await.unwrap().0, json!({"asked":true}));
         assert_eq!(send("retry", false).await.0, StatusCode::FORBIDDEN);
         assert_eq!(ask("retry").await.0, StatusCode::OK);
@@ -1866,7 +2206,7 @@ mod tests {
             .unwrap();
             let publication = app.tunnel.subscribe();
             if tunnel {
-                assert_eq!(publication.borrow().as_ref().unwrap()["state"], "connecting");
+                assert_eq!(publication.borrow().as_ref().unwrap().snapshot()["state"], "connecting");
             }
             let origin = domain.origin().to_owned();
             let owner_key = domain.owner_key();
@@ -2273,6 +2613,8 @@ mod tests {
         assert!(config_path.exists(), "tunnel config exists while Link is active");
 
         let (host_stop, mut host_stopped) = watch::channel(false);
+        let (retiring, entered) = oneshot::channel();
+        let (release, resume) = oneshot::channel();
         let (host_commands, _host_rx) = mpsc::channel(1);
         let host = Host {
             preparation: watch::channel(Vec::new()).1,
@@ -2283,6 +2625,8 @@ mod tests {
             stop: host_stop,
             task: host_task(tokio::spawn(async move {
                 let _ = host_stopped.changed().await;
+                let _ = retiring.send(());
+                let _ = resume.await;
                 Ok(())
             })),
         };
@@ -2306,6 +2650,19 @@ mod tests {
         let ask_err = ask(requests, AddressRequest::Panic).await.unwrap_err();
         assert_eq!(ask_err.0, StatusCode::CONFLICT);
 
+        // The registry has dropped the site, but the supervisor is still joining its host.
+        tokio::time::timeout(Duration::from_secs(10), entered).await.unwrap().unwrap();
+        let state = super::super::launcher_view(&app).await.unwrap();
+        let target = owner_target(&app).await;
+        let diagnostic = diagnostic_state(&app).await;
+        release.send(()).unwrap();
+        assert!(state.get("localSite").is_none());
+        assert!(state.get("target").is_none());
+        assert!(state.get("invitation").is_none());
+        assert_eq!(target.unwrap_err().0, StatusCode::CONFLICT);
+        assert_eq!(diagnostic["state"], "idle");
+        assert!(diagnostic.get("invitation").is_none());
+
         tokio::time::timeout(
             Duration::from_secs(10),
             progress.wait_for(|state| matches!(state, Progress::Failed(_))),
@@ -2327,7 +2684,7 @@ mod tests {
         assert!(*permission.revoked.borrow());
         assert!(app.registry.lock().await.hosts.is_empty());
         assert_eq!(owner_target(&app).await.unwrap_err().0, StatusCode::CONFLICT);
-        assert_eq!(check_address(State(app.clone())).await.unwrap_err().0, StatusCode::CONFLICT);
+        assert_eq!(check_address(State(app.clone()), Json(AddressSelection { launch_id: None })).await.unwrap_err().0, StatusCode::CONFLICT);
         let mut state = json!({});
         describe(&app, &mut state).await.unwrap();
         assert!(state.get("target").is_none(), "{state}");

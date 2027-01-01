@@ -1,23 +1,18 @@
-import { anySignal } from "../lib/abort-signal";
-import { WATCH_MEDIA_RESPONSE_MS, waitForWatchMedia, type WatchMedia, type WatchMediaEvent, type WatchMediaState, type WatchMediaPatch } from "./watch-media";
+import { EmbedMedia } from "./watch-embed-media";
+import { waitForWatchMedia, type WatchMediaState, type WatchMediaPatch } from "./watch-media";
 import { peerTubeOrigin, publicPeerTubeURL } from "./watch-peertube-source";
+import { WATCH_MEDIA_RESPONSE_MS } from "./watch-resource";
 
 // One window for the public metadata lookup, then one for the remote iframe's API handshake from the moment the
 // frame is attached. First user play has no deadline.
 const PEERTUBE_STARTUP_MS = 20_000;
 
-export class PeerTubeMedia implements WatchMedia {
-  private readonly element = document.createElement("div");
+export class PeerTubeMedia extends EmbedMedia {
   private readonly frame = document.createElement("iframe");
   private readonly scope = crypto.randomUUID();
-  private readonly life = new AbortController();
-  private readonly listeners = new Set<(event: WatchMediaEvent) => void>();
   private readonly pending = new Map<number, (value: unknown, error?: Error) => void>();
   private nextId = 0;
   private readonly readyQueryId = ++this.nextId;
-  private mounted = false;
-  private visible = false;
-  private automatic = true;
   private apiReady = false;
   private closed = false;
   private duration: number | null = null;
@@ -27,50 +22,21 @@ export class PeerTubeMedia implements WatchMedia {
   private rates = [1];
   private rate = 1;
   private setupTimer?: number;
-  private presented = false;
   sourceURL = "";
-  readonly seekTolerance = 2;
-  readonly seekEvents = false;
 
-  constructor(private id: string, private suspendWhenHidden = false) {
-    this.element.className = "c3-watch-embed";
-  }
+  constructor(private id: string, suspendWhenHidden = false) { super(suspendWhenHidden); }
 
-  readonly presentation = { kind: "embed" as const, element: this.element,
-    mounted: () => { this.presented = true; this.element.dispatchEvent(new Event("mounted")); },
-    setVisible: (visible: boolean, automatic = true) => {
-      if (this.life.signal.aborted) return;
-      const wasAvailable = this.playbackAvailable();
-      this.visible = visible; this.automatic = automatic;
-      if (visible && !this.mounted && this.element.isConnected) {
-        this.mounted = true;
-        void this.mount().catch(() => this.fail());
-      }
-      if (!visible) this.pauseIfHidden();
-      if (!wasAvailable && this.playbackAvailable()) this.emit("visibility-resumed");
-    },
-  };
-  waitForPresentation(signal: AbortSignal): Promise<void> {
-    const until = anySignal([signal, this.life.signal]);
-    until.throwIfAborted();
-    if (this.presented) return Promise.resolve();
-    return new Promise((resolve, reject) => {
-      const abort = () => reject(until.reason);
-      until.addEventListener("abort", abort, { once: true });
-      this.element.addEventListener("mounted", () => { until.removeEventListener("abort", abort); resolve(); }, { once: true, signal: until });
-    });
-  }
-  private async mount() {
+  protected async mount() {
     this.setupTimer = window.setTimeout(() => this.fail(), PEERTUBE_STARTUP_MS);
-    const url = await publicPeerTubeURL(this.id, this.life.signal);
-    this.life.signal.throwIfAborted();
+    const url = await publicPeerTubeURL(this.id, this.lifetime.signal);
+    this.lifetime.signal.throwIfAborted();
     this.sourceURL = url;
     this.frame.title = "PeerTube";
     this.frame.allow = "autoplay; fullscreen; picture-in-picture";
     this.frame.setAttribute("credentialless", "");
     this.frame.referrerPolicy = "no-referrer";
     this.frame.src = this.sourceURL + "?api=1&p2p=0&scope=" + this.scope;
-    window.addEventListener("message", this.receive, { signal: this.life.signal });
+    window.addEventListener("message", this.receive, { signal: this.lifetime.signal });
     clearTimeout(this.setupTimer);
     this.setupTimer = window.setTimeout(() => this.fail(), PEERTUBE_STARTUP_MS);
     this.element.append(this.frame);
@@ -79,7 +45,7 @@ export class PeerTubeMedia implements WatchMedia {
     this.frame.contentWindow?.postMessage(JSON.stringify({ method: this.scope + "::" + method, params, id }), peerTubeOrigin);
   }
   private call(method: string, params?: unknown): Promise<unknown> {
-    this.life.signal.throwIfAborted();
+    this.lifetime.signal.throwIfAborted();
     const id = ++this.nextId;
     return new Promise((resolve, reject) => {
       const finish = (value: unknown, error?: Error) => {
@@ -122,29 +88,26 @@ export class PeerTubeMedia implements WatchMedia {
     this.state = state;
     this.pauseIfHidden();
   }
-  private pauseIfHidden() {
-    if (this.suspendWhenHidden && !this.visible && this.apiReady && this.state === "playing")
-      void this.call("pause").catch(() => this.fail());
-  }
+  protected playing() { return this.apiReady && this.state === "playing"; }
+  protected pause() { void this.call("pause").catch(() => this.fail()); }
   private onReady() {
-    if (this.life.signal.aborted || this.apiReady) return;
+    if (this.lifetime.signal.aborted || this.apiReady) return;
     this.apiReady = true; clearTimeout(this.setupTimer);
     void this.call("getPlaybackRates").then(rates => {
-      if (this.life.signal.aborted) return;
+      if (this.lifetime.signal.aborted) return;
       if (Array.isArray(rates)) this.rates = rates.filter(rate => Number.isFinite(rate) && rate > 0);
       this.emit("loadedmetadata");
     }).catch(() => this.fail());
   }
-  private fail() {
-    if (this.life.signal.aborted) return;
+  protected fail() {
+    if (this.lifetime.signal.aborted) return;
     this.retireTransport(new Error("watch_media_unavailable"));
     this.emit("error");
   }
-  playbackAvailable() { return this.visible && this.automatic; }
   playbackRates() { return this.rates; }
   ready(signal: AbortSignal) { return waitForWatchMedia(this, signal); }
   async read(): Promise<WatchMediaState> {
-    this.life.signal.throwIfAborted();
+    this.lifetime.signal.throwIfAborted();
     const [position, playing, rate] = this.apiReady
       ? await Promise.all([this.call("getCurrentTime"), this.call("isPlaying"), this.call("getPlaybackRate")]) : [0, false, 1];
     if (typeof position !== "number" || !Number.isFinite(position) || typeof playing !== "boolean" || typeof rate !== "number" || !Number.isFinite(rate))
@@ -154,7 +117,7 @@ export class PeerTubeMedia implements WatchMedia {
       readyState: this.played ? playing ? 3 : 2 : this.apiReady ? 1 : 0, ended: this.state === "ended" };
   }
   async patch(value: WatchMediaPatch) {
-    this.life.signal.throwIfAborted();
+    this.lifetime.signal.throwIfAborted();
     if (!this.visible || !this.apiReady) return;
     if (value.rate !== undefined) {
       if (!this.rates.includes(value.rate)) throw new Error("watch_media_unsupported");
@@ -164,12 +127,10 @@ export class PeerTubeMedia implements WatchMedia {
     if (value.paused === true) await this.call("pause");
     else if (value.paused === false && this.playbackAvailable()) await this.call("play");
   }
-  listen(changed: (event: WatchMediaEvent) => void) { this.listeners.add(changed); return () => this.listeners.delete(changed); }
-  private emit(event: WatchMediaEvent) { for (const changed of this.listeners) changed(event); }
   private retireTransport(reason?: Error) {
-    this.life.abort(reason);
+    this.lifetime.abort(reason);
     clearTimeout(this.setupTimer);
-    for (const finish of this.pending.values()) finish(undefined, this.life.signal.reason);
+    for (const finish of this.pending.values()) finish(undefined, this.lifetime.signal.reason);
     this.frame.remove();
   }
   close() {

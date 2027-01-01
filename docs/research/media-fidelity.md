@@ -80,11 +80,12 @@ voice processing does not turn a mono source into stereo.
 
 ### Stronger Microphone Suppression
 
-Browser voice processing remains the default. Voice settings offer optional
-RNNoise speech suppression before gain in the shared MicrophoneInput; room
-outputs keep borrowing the same track. Enhancement processes mono, retains
-Browser AEC/AGC and replaces Browser noise suppression. Turning it off restores
-ordinary capture processing; screen/system audio does not use this option.
+Voice settings offer one choice of three. Standard, the default, is Browser
+voice processing. Enhanced adds RNNoise speech suppression before gain in the
+shared MicrophoneInput; room outputs keep borrowing the same track. It processes
+mono, retains Browser AEC/AGC and replaces Browser noise suppression. Off sends
+the input without suppression, AEC or AGC. Screen/system audio does not use this
+choice.
 
 Room voice requests a 48 kHz input context for both ordinary and enhanced
 processing, keeping the default `latencyHint`, and ordinary processing does not
@@ -93,11 +94,11 @@ enabled at microphone open, `createVoiceAudioContext` also passes
 `renderSizeHint: 480` (ignored by browsers that do not implement it) to match
 RNNoise's 480-sample frame directly; runtime toggling reuses the existing
 context and outgoing track and frames whatever actual render quantum size the
-context delivers. Enhancement requires AudioWorklet and WebAssembly support:
-without them, enabling enhancement fails, and the UI explains how to turn
-enhancement off or rejoin with default processing. Preparation and device
-replacement commit only after readiness; the last microphone consumer cancels
-pending preparation and retires its capture/context.
+context delivers. A page that opens a room already has AudioWorklet and
+WebAssembly. When the worklet or model cannot load, enabling enhancement fails
+and the UI points to Standard. Preparation and device replacement commit only
+after readiness; the last microphone consumer cancels pending preparation and
+retires its capture/context.
 
 The bundled [Jitsi rnnoise-wasm v0.2.1 binary](https://github.com/jitsi/rnnoise-wasm/tree/cb529a59a8478fe604e57986fc96afdaecfa6fb7)
 (`rnnoise.wasm`, 1,440,118 bytes, SHA-256 `4f513a50613de74378331237886138eab52fa2650e8b1a41eb587d932d9b8850`)

@@ -90,6 +90,8 @@ async function serve(event, url) {
         try {
           fill();
           const bytes = await windows[0]; windows.shift();
+          // Closing a lease rejects pending reads, but its prefix may already have resolved.
+          if (closed) throw new Error("watch_media_failed");
           controller.enqueue(bytes);
           if (!windows.length && position > end) { controller.close(); close(); }
         } catch (error) { controller.error(error); close(); }

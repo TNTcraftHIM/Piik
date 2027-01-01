@@ -89,6 +89,8 @@ pub fn set_runtime_environment(environment: RuntimeEnvironment) {
 
 use zip::{write::SimpleFileOptions, CompressionMethod, ZipWriter};
 
+#[cfg(any(test, all(feature = "capture", target_os = "android")))]
+pub(crate) mod android_frames;
 #[cfg(all(feature = "capture", windows))]
 mod capture_frames;
 #[cfg(all(feature = "capture", windows))]
@@ -201,6 +203,16 @@ pub(crate) enum OrdinaryRemoteCandidateOutcome {
     SubmittedToRtc,
 }
 
+/// One-based positions in the distinct configured STUN authorities, never addresses.
+/// A group is the lowest matching configuration position in this survey only.
+/// Both groups are absent until a usable reply has been accepted.
+#[derive(Clone, Copy, Serialize)]
+pub(crate) struct StunObservation {
+    pub server: u8,
+    pub ip_group: Option<u8>,
+    pub endpoint_group: Option<u8>,
+}
+
 #[derive(Clone, Copy, Serialize)]
 #[serde(tag = "stage", rename_all = "snake_case")]
 pub(crate) enum RtcPairEvent {
@@ -250,6 +262,8 @@ pub(crate) enum RtcPairEvent {
         responses_accepted: usize,
         /// Distinct mapped IPv4 addresses on the original socket, regardless of port.
         distinct_mapped_ips: usize,
+        /// Started transactions in first-send order. Empty slots were not attempted.
+        observations: [Option<StunObservation>; piik_core::wire::UdpObservation::SURVEY_DESTINATIONS],
         #[serde(skip_serializing_if = "Option::is_none")]
         send_os_error: Option<i32>,
     },
@@ -336,6 +350,14 @@ pub(crate) struct VideoWriteSample {
 }
 
 #[derive(Clone, Copy, serde::Serialize)]
+pub(crate) struct VideoSubmittedSample {
+    #[serde(flatten)]
+    pub write: VideoWriteSample,
+    pub last_known_dimensions: Option<(u32, u32)>,
+    pub encoding_origin: Option<crate::media::video::EncodingOrigin>,
+}
+
+#[derive(Clone, Copy, serde::Serialize)]
 #[serde(rename_all = "snake_case")]
 pub(crate) enum VideoBlockReason {
     TransportUnavailable,
@@ -359,6 +381,31 @@ pub(crate) struct VideoSendQueueSample {
     pub oldest_unsent_age_ms: Option<u64>,
 }
 
+/// Cumulative SDK submissions for one output RID, across reader and encoder changes.
+/// Adjacency follows submitted AUs, including across sample boundaries and pauses.
+#[derive(Clone, Copy, Default, serde::Serialize)]
+pub(crate) struct SubmittedH264Idrs {
+    pub confirmed: u64,
+    pub adjacent_pairs: u64,
+    pub payload_bytes: u64,
+    #[serde(skip)]
+    previous: bool,
+}
+
+impl SubmittedH264Idrs {
+    pub(crate) fn record(&mut self, mime: &str, keyframe: bool, dimensions: Option<(u32, u32)>, bytes: usize) {
+        // On a flagged H264 keyframe the packetizer refreshes dimensions only from
+        // an IDR with matching parameter sets. A delta can carry old dimensions.
+        let confirmed = keyframe && dimensions.is_some() && mime.eq_ignore_ascii_case("video/H264");
+        if confirmed {
+            self.confirmed += 1;
+            self.adjacent_pairs += u64::from(self.previous);
+            self.payload_bytes += bytes as u64;
+        }
+        self.previous = confirmed;
+    }
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct VideoAdmission {
     pub pair: Uuid,
@@ -366,9 +413,10 @@ pub(crate) struct VideoAdmission {
     pub rid: Option<str0m::media::Rid>,
     pub output_elapsed_ms: u64,
     pub admitted_video_aus: u64,
+    pub submitted_h264_idrs: SubmittedH264Idrs,
     pub reader: Option<VideoReaderSample>,
     pub last_blocked: Option<VideoBlockSample>,
-    pub last_submitted: Option<VideoWriteSample>,
+    pub last_submitted: Option<VideoSubmittedSample>,
     pub retired: bool,
 }
 
@@ -433,7 +481,7 @@ pub(crate) fn capture_preview(kind: crate::capture::TargetKind) -> impl FnMut(&'
         if let Some(index) = previous.and_then(|seq| buffer.session.iter().rposition(|e| e.sequence == seq)) {
             buffer.session.remove(index);
         }
-        buffer.capture_fact(serde_json::json!({
+        buffer.fact("piik.capture", log::Level::Info, serde_json::json!({
             "event": "capture_preview", "kind": kind, "stage": stage, "elapsedMs": started.elapsed().as_millis()
         }));
         previous = Some(buffer.sequence);
@@ -443,16 +491,7 @@ pub(crate) fn capture_preview(kind: crate::capture::TargetKind) -> impl FnMut(&'
 #[cfg(all(feature = "capture", windows))]
 fn record_capture_fact(fact: serde_json::Value) {
     if let Some(buffer) = RECORDER.lock().buffer.as_mut() {
-        buffer.capture_fact(fact);
-    }
-}
-
-#[cfg(all(feature = "capture", windows))]
-impl Buffer {
-    fn capture_fact(&mut self, fact: serde_json::Value) {
-        self.note_session(fact.clone());
-        self.push(&Record::builder().level(log::Level::Info)
-            .args(format_args!("{fact}")).build(), "piik.capture");
+        buffer.fact("piik.capture", log::Level::Info, fact);
     }
 }
 
@@ -460,9 +499,7 @@ impl Buffer {
 pub fn webview_process_exited(role: &'static str, kind: &'static str) {
     if let Some(buffer) = RECORDER.lock().buffer.as_mut() {
         let fact = serde_json::json!({"event": "webview_process_exited", "role": role, "kind": kind});
-        buffer.note_session(fact.clone());
-        buffer.push(&Record::builder().level(log::Level::Warn)
-            .args(format_args!("{fact}")).build(), "piik.app");
+        buffer.fact("piik.app", log::Level::Warn, fact);
     }
 }
 
@@ -474,9 +511,7 @@ pub fn webview_ssl_error(primary_error: i32, main_frame: bool) {
             "primaryError": primary_error,
             "mainFrame": main_frame,
         });
-        buffer.note_session(fact.clone());
-        buffer.push(&Record::builder().level(log::Level::Warn)
-            .args(format_args!("{fact}")).build(), "piik.app");
+        buffer.fact("piik.app", log::Level::Warn, fact);
     }
 }
 
@@ -503,9 +538,7 @@ pub fn launcher_open_completed(status: u16, duration_ms: u128, milestones: &Laun
 /// Records a fixed App tunnel lifecycle fact without provider output or the public address.
 pub fn public_address_fact(level: log::Level, fact: serde_json::Value) {
     if let Some(buffer) = RECORDER.lock().buffer.as_mut() {
-        buffer.note_session(fact.clone());
-        buffer.push(&Record::builder().level(level)
-            .args(format_args!("{fact}")).build(), "piik.app");
+        buffer.fact("piik.app", level, fact);
     }
 }
 
@@ -722,7 +755,8 @@ impl SessionEvent {
     }
     fn is_media_outcome(&self) -> bool {
         match self.detail["event"].as_str() {
-            Some("page_receiver_observed" | "retired_stream_sample") => true,
+            Some("page_receiver_observed" | "retired_stream_sample"
+                | "android_capture_window" | "android_encode_window") => true,
             Some("retired_connection_sample") => !self.detail["sampleTimestampMs"].is_null() || !self.detail["bweBps"].is_null(),
             None => match self.detail["event"]["stage"].as_str() {
                 Some("selected_pair" | "transport_connected") => true,
@@ -754,32 +788,34 @@ pub fn session_tail_removal_index(events: &[SessionEvent]) -> Option<usize> {
 }
 
 pub fn current_sequence() -> u64 {
-    session_baseline().sequence
+    RECORDER.lock().buffer.as_ref().map_or(0, |buffer| buffer.sequence)
 }
 
-/// Snapshot both counters together. A process may host another run later.
-#[derive(Clone, Copy, Default)]
-pub struct SessionBaseline {
-    pub sequence: u64,
-    facts: usize,
+/// Rotate the checkpoint tail independently of the process-wide log and sequence.
+pub fn begin_session_checkpoint() -> u64 {
+    let mut state = RECORDER.lock();
+    let Some(buffer) = state.buffer.as_mut() else { return 0 };
+    buffer.session.clear();
+    buffer.session_evictions = 0;
+    buffer.sequence
 }
 
-pub fn session_baseline() -> SessionBaseline {
-    RECORDER.lock().buffer.as_ref().map(Buffer::baseline).unwrap_or_default()
-}
-
-impl SessionBaseline {
-    /// Return all retained facts for this run and the number already evicted.
-    pub fn changes_since(&self, after: u64) -> Option<(Vec<SessionEvent>, usize)> {
-        RECORDER.lock().buffer.as_ref()?.session_changes(*self, after)
-    }
+/// Return the current run's retained facts and capacity evictions only after a new fact.
+pub fn session_changes(after: u64) -> Option<(Vec<SessionEvent>, usize)> {
+    let state = RECORDER.lock();
+    let buffer = state.buffer.as_ref()?;
+    (buffer.session.back()?.sequence > after)
+        .then(|| (buffer.session.iter().cloned().collect(), buffer.session_evictions))
 }
 
 pub fn session_tail_after(baseline: u64, after: u64) -> Option<Vec<SessionEvent>> {
-    RECORDER.lock().buffer.as_ref()?.tail_after(baseline, after)
+    let (mut events, _) = session_changes(after.max(baseline))?;
+    events.retain(|event| event.sequence > baseline);
+    Some(events)
 }
 
-pub fn session_tail(after: u64) -> Option<Vec<SessionEvent>> {
+#[cfg(test)]
+fn session_tail(after: u64) -> Option<Vec<SessionEvent>> {
     session_tail_after(0, after)
 }
 
@@ -810,24 +846,13 @@ impl Buffer {
             truncated: 0,
         }
     }
-    fn baseline(&self) -> SessionBaseline {
-        SessionBaseline {
-            sequence: self.sequence.max(self.session.back().map_or(0, |event| event.sequence)),
-            // Only capacity evictions count. A newer preview stage replaces its predecessor.
-            facts: self.session_evictions + self.session.len(),
-        }
-    }
 
-    fn tail_after(&self, baseline: u64, after: u64) -> Option<Vec<SessionEvent>> {
-        (self.session.back()?.sequence > after.max(baseline)).then(|| {
-            self.session.iter().filter(|event| event.sequence > baseline).cloned().collect()
-        })
-    }
-
-    fn session_changes(&self, start: SessionBaseline, after: u64) -> Option<(Vec<SessionEvent>, usize)> {
-        let events = self.tail_after(start.sequence, after)?;
-        let lost = self.baseline().facts.saturating_sub(start.facts + events.len());
-        Some((events, lost))
+    // push merges warning details into the fact reserved for this same sequence.
+    fn fact(&mut self, target: &str, level: log::Level, fact: serde_json::Value) -> u64 {
+        let message = fact.to_string();
+        let at_ms = self.note_session(fact);
+        self.push(&Record::builder().level(level).args(format_args!("{message}")).build(), target);
+        at_ms
     }
 
     fn note_session(&mut self, detail: serde_json::Value) -> u64 {
@@ -986,15 +1011,7 @@ impl Recorder {
     fn retained_media_fact(&self, target: &str, level: log::Level, fact: serde_json::Value) {
         let mut state = self.lock();
         if let Some(buffer) = state.buffer.as_mut() {
-            let message = fact.to_string();
-            buffer.note_session(fact);
-            buffer.push(
-                &Record::builder()
-                    .level(level)
-                    .args(format_args!("{message}"))
-                    .build(),
-                target,
-            );
+            buffer.fact(target, level, fact);
         }
     }
 
@@ -1004,9 +1021,7 @@ impl Recorder {
                 "event": "launcher_open_completed", "status": status,
                 "durationMs": duration_ms, "milestones": milestones,
             });
-            buffer.note_session(fact.clone());
-            buffer.push(&Record::builder().level(log::Level::Info)
-                .args(format_args!("{fact}")).build(), "piik.app");
+            buffer.fact("piik.app", log::Level::Info, fact);
         }
     }
 
@@ -1145,16 +1160,7 @@ impl Recorder {
             };
             // Fields are reviewed values. Keep the existing UUID for correlation with the page.
             let fact = serde_json::json!({"pairId": pair, "event": event});
-            let message = fact.to_string();
-            let at_ms = buffer.note_session(fact);
-            buffer.push(
-                &Record::builder()
-                    .level(level)
-                    .args(format_args!("{message}"))
-                    .build(),
-                "piik.rtc",
-            );
-            at_ms
+            buffer.fact("piik.rtc", level, fact)
         } else {
             now_ms()
         };
@@ -1295,6 +1301,7 @@ impl Snapshot {
                 "pairId":sample.pair,"output":sample.output,
                 "rid":sample.rid.as_deref().unwrap_or(""),"at_ms":at_ms,
                 "output_elapsed_ms":sample.output_elapsed_ms,"admitted_video_aus":sample.admitted_video_aus,
+                "submitted_h264_idrs":sample.submitted_h264_idrs,
                 "reader":sample.reader,"last_blocked":sample.last_blocked,
                 "last_submitted":sample.last_submitted,"retired":sample.retired
             })).collect::<Vec<_>>()));
@@ -1327,6 +1334,41 @@ impl Snapshot {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn android_frame_summaries_survive_clean_session_trimming_alongside_legacy_media_facts() -> Result<()> {
+        for event in ["android_capture_window", "android_encode_window", "retired_stream_sample"] {
+            let mut buffer = Buffer::new();
+            buffer.fact("piik.capture", log::Level::Info, serde_json::json!({"event": event}));
+            assert!(buffer.session.iter().any(SessionEvent::retains_clean_session), "{event}");
+            for _ in 0..SESSION_EVENTS {
+                buffer.fact("piik.app", log::Level::Info, serde_json::json!({"event": "fixture"}));
+            }
+            assert_eq!(buffer.session.len(), SESSION_EVENTS);
+            assert_eq!(buffer.session_evictions, 1);
+            let history = serde_json::to_vec(&serde_json::json!({"events": &buffer.session}))?;
+            let snapshot = Recorder::new().snapshot().with_previous_session(Some(history));
+            assert_eq!(snapshot.previous_sessions[0].1["events"][0]["detail"]["event"], event);
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn one_warning_fact_owns_the_log_timestamp_and_the_checkpoint_sequence() {
+        let mut buffer = Buffer::new();
+        let fact = serde_json::json!({"event":"fixture", "durationMs":9_007_199_254_740_993_u64});
+        let at_ms = buffer.fact("piik.app", log::Level::Warn, fact.clone());
+        assert_eq!((buffer.session.len(), buffer.events.len()), (1, 1));
+        let retained = &buffer.session[0];
+        let logged = &buffer.events[0];
+        assert_eq!((retained.sequence, logged.sequence), (1, 1));
+        assert_eq!((retained.at_ms, logged.at_ms), (at_ms, at_ms));
+        assert_eq!(retained.detail["durationMs"], fact["durationMs"]);
+        assert_eq!(retained.detail["component"], "piik.app");
+        assert_eq!(retained.detail["level"], "WARN");
+        assert_eq!(retained.detail["message"].as_str(), Some(logged.message.as_ref()));
+    }
+
     #[test]
     fn launcher_open_completion_survives_as_structured_previous_session_fact() -> Result<()> {
         let recorder = Recorder::new();
@@ -2074,6 +2116,7 @@ mod tests {
                     rid: None,
                     output_elapsed_ms: tick * 500,
                     admitted_video_aus: tick * 15,
+                    submitted_h264_idrs: SubmittedH264Idrs::default(),
                     reader: None,
                     last_blocked: None,
                     last_submitted: None,
@@ -2217,9 +2260,16 @@ mod tests {
             .args(format_args!("store open schema=1 errno=0")).build());
         recorder.log(&Record::builder().target("rtc_turn::client").level(log::Level::Warn)
             .args(format_args!("refresh failed errno=10051")).build());
-        let previous = serde_json::json!({"events":[{"detail":{"localAddress":"192.0.2.8:4567","error":"connect to 192.0.2.8:4567 failed errno=10051"}}]});
-        let page = serde_json::json!({"partial":false,"state":{"deviceId":"origin-scoped", "sdpLineNumber":7,
+        let previous = serde_json::json!({"outcome":"service_error","events":[{"detail":{
+            "file":"worker.rs","line":81,"fileName":"private-name","localAddress":"192.0.2.8:4567","error":"connect to 192.0.2.8:4567 failed errno=10051"}}]});
+        let page = serde_json::json!({"partial":false,
+            "events":[{"scope":"window","event":"error","details":{"error":{"name":"Error",
+                "cause":{"name":"RuntimeError","stack":[{"wasmFunction":78,"wasmOffset":47},
+                    {"asset":"app-test.js","line":3,"column":4}]}}}}],
+            "state":{"deviceId":"origin-scoped", "sdpLineNumber":7,
             "host":{"pending":0,"active":false}, "role":{"host":"native"},
+            "identity":{"title":"fixture-title","user_name":"fixture-user","display-name":"fixture-name","fileName":"fixture-file","fileSize":17},
+            "route":{"address":["192.0.2.41","edge.invalid",{"protocol":"udp","port":56432}],"port":[56432],"message":"retry edge.invalid"},
             "ownerKey":"private-owner-key", "inviteKey":"private-invite-key",
             "content":{"chatText":"private-chat-text", "text":"private-message-text", "clipboard":"private-clipboard",
                 "body":"private-body", "payload":[117,118,119], "data":[120,121,122]},
@@ -2244,6 +2294,20 @@ mod tests {
             assert_eq!(exported_page["state"]["body"], page["state"]["body"]);
             assert_eq!(exported_page["state"]["data"], page["state"]["data"]);
             assert_eq!(exported_page["state"]["payload"], 96);
+            let prior: serde_json::Value = serde_json::from_reader(zip.by_name("previous-session.json").unwrap()).unwrap();
+            assert_eq!(prior["outcome"], "service_error");
+            let detail = &prior["events"][0]["detail"];
+            assert_eq!(detail["file"], "worker.rs");
+            assert_eq!(detail["line"], 81);
+            assert!(detail.get("fileName").is_none());
+            assert_eq!(exported_page["events"], page["events"]);
+            assert_eq!(exported_page["state"]["identity"], serde_json::json!({"fileSize":17}));
+            let route = &exported_page["state"]["route"];
+            if include_network_addresses {
+                assert_eq!(route, &page["state"]["route"]);
+            } else {
+                assert_eq!(route, &serde_json::json!({"address":[{"protocol":"udp"}],"port":[],"message":"retry [endpoint]"}));
+            }
             assert_eq!(exported_page["state"]["content"], serde_json::json!({}));
             assert_eq!(exported_page["state"]["ice"]["urls"][0], if include_network_addresses {
                 "turn://relay.invalid:3478?transport=tcp"
@@ -2317,7 +2381,7 @@ mod tests {
             emit("piik.input", format_args!("{large}"));
         }
         emit("piik.app", format_args!("App startup tunnel-start: https://synthetic-private.invalid/?invite=synthetic-invite#owner=synthetic-owner credential=synthetic-credential"));
-        emit("piik.rtc", format_args!("UDP send failures: match_order=[selected,other,unknown] ipv4=count:2000 last_os_error:10051"));
+        emit("piik.rtc", format_args!("UDP send failures: last_os_error:10051"));
         let output = Uuid::new_v4();
         let rejected = encoded_output_failure(Uuid::new_v4(), output, &anyhow!("encoded codec no longer negotiated"));
         emit("piik.rtc", format_args!("{rejected}"));

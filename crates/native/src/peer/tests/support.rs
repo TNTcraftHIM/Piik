@@ -58,6 +58,7 @@ impl Fixture {
         let fixed = server_udp::ServerUdp::bind(&[("127.0.0.1:0".parse()?, None)])?;
         let driver = Driver {
             screen_copy: None,
+            local_media: Default::default(),
             limited_copies: Default::default(),
             limited_readings: Default::default(),
             started: Instant::now(),
@@ -334,7 +335,7 @@ impl Fixture {
             },
             Some(event)=self.remote_events.recv()=>match event {
                 Event::Track(_pair, track) => { self.tracks.insert(track.id.clone(), track); }
-                Event::Channel(pair, channel) if channel.label == "piik-input" => { self.remote_input.insert(pair, channel); }
+                Event::Channel(pair, channel, _) if channel.label == "piik-input" => { self.remote_input.insert(pair, channel); }
                 _ => {}
             },
             Some((id,event))=readers.next(),if !readers.is_empty()=>match event {
@@ -594,7 +595,7 @@ pub(in crate::peer) async fn open_with_answer(
     left.accept(answer.kind, sdp.clone()).await?;
     let remote = tokio::time::timeout(Duration::from_secs(5), async {
         while let Some(event) = events.recv().await {
-            if let Event::Channel(_, channel) = event {
+            if let Event::Channel(_, channel, _) = event {
                 return Ok::<_, anyhow::Error>(channel);
             }
         }

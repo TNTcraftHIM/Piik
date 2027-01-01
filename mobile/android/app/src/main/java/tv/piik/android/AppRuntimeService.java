@@ -18,6 +18,7 @@ public final class AppRuntimeService extends Service {
   Failure failure;
   final ConcurrentLinkedQueue<CaptureRequest> captureRequests = new ConcurrentLinkedQueue<>();
   int projections, microphones;
+  final WebRecording webRecording = new WebRecording(this);
 
   @Override
   public void onCreate() {
@@ -28,7 +29,16 @@ public final class AppRuntimeService extends Service {
   @Override
   public int onStartCommand(Intent intent, int flags, int startId) {
     if (intent != null && "stop".equals(intent.getAction())) {
-      stopSelf();
+      try {
+        if (instance == this) {
+          // Reject late capture grants before onDestroy joins the native runtime.
+          instance = null;
+          WebViewActivity window = WebViewActivity.current;
+          if (window != null) window.stopFromNotification(runtime);
+        }
+      } finally {
+        stopSelf();
+      }
       return START_NOT_STICKY;
     }
     try {
@@ -44,13 +54,17 @@ public final class AppRuntimeService extends Service {
     return START_NOT_STICKY;
   }
 
+  boolean microphoneEnabled() {
+    return microphones > 0 || webRecording.active;
+  }
+
   void foreground() {
     startForeground(
         3,
         notification(),
         (Build.VERSION.SDK_INT >= 34 ? ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE : 0)
             | (projections > 0 ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION : 0)
-            | (microphones > 0 ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE : 0));
+            | (microphoneEnabled() ? ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE : 0));
   }
 
   void refreshNotification() {
@@ -58,11 +72,12 @@ public final class AppRuntimeService extends Service {
   }
 
   Notification notification() {
+    var strings = NativeStrings.of(this);
     NotificationManager notifications = getSystemService(NotificationManager.class);
     notifications.createNotificationChannel(
         new NotificationChannel(
             "piik-runtime",
-            getString(R.string.runtime_channel),
+            strings.getString(R.string.runtime_channel),
             NotificationManager.IMPORTANCE_LOW));
     PendingIntent open =
         PendingIntent.getActivity(
@@ -78,19 +93,20 @@ public final class AppRuntimeService extends Service {
             PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
     int title =
         failure != null ? failure.title() : runtime != null ? R.string.runtime_title : R.string.preparing;
-    int body =
-        failure != null ? R.string.runtime_open_details : runtime != null ? R.string.runtime_body : R.string.runtime_channel;
+    int body = failure != null ? R.string.runtime_open_details
+        : runtime == null ? R.string.runtime_channel
+        : microphoneEnabled() ? R.string.runtime_microphone : R.string.runtime_body;
     return new Notification.Builder(this, "piik-runtime")
             .setSmallIcon(R.drawable.ic_stat_piik)
-            .setContentTitle(getString(title))
-            .setContentText(getString(body))
+            .setContentTitle(strings.getString(title))
+            .setContentText(strings.getString(body))
             .setContentIntent(open)
             .setOngoing(true)
             .addAction(
-                new Notification.Action.Builder(null, getString(R.string.runtime_open), open)
+                new Notification.Action.Builder(null, strings.getString(R.string.runtime_open), open)
                     .build())
             .addAction(
-                new Notification.Action.Builder(null, getString(R.string.runtime_stop), stop)
+                new Notification.Action.Builder(null, strings.getString(R.string.runtime_stop), stop)
                     .build())
             .build();
   }
@@ -102,7 +118,7 @@ public final class AppRuntimeService extends Service {
     }, work);
     startup = starting;
     starting.whenComplete((started, error) -> main.post(() -> {
-      if (startup != starting) return;
+      if (instance != this || startup != starting) return;
       startup = null;
       runtime = started;
       failure = error == null ? null : new Failure(R.string.runtime_start_failed, error);
@@ -123,10 +139,11 @@ public final class AppRuntimeService extends Service {
   }
 
   void runtimeStopped(NativeRuntime started, String reason, int title) {
-    if (runtime != started) return;
+    if (instance != this || runtime != started) return;
     runtime = null;
     Throwable cause = new IllegalStateException(reason.isEmpty() ? "App runtime stopped" : reason);
     failure = new Failure(title, cause);
+    webRecording.close();
     android.util.Log.e("PiikRuntime", "runtime stopped", cause);
     work.execute(() -> closeRuntime(started));
     refreshNotification();
@@ -153,6 +170,7 @@ public final class AppRuntimeService extends Service {
     if (instance == this) {
       instance = null;
     }
+    webRecording.close();
     CompletableFuture<NativeRuntime> pending = startup;
     startup = null;
     NativeRuntime retired = runtime;

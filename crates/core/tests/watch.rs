@@ -492,6 +492,44 @@ fn start_retry_preserves_later_forwarding_settings_after_initial_provider_retire
 }
 
 #[test]
+fn replacement_watch_uses_the_recovered_pair_without_another_join() {
+    let (mut net, owner, viewer, room) = setup();
+    let source = net.authority.session_for_connection(owner).unwrap();
+    let receiver = net.authority.session_for_connection(viewer).unwrap();
+    let [old, next] = [(); 2].map(|_| Uuid::new_v4());
+    let publish = |id| {
+        let mut value = start(&room, id);
+        value["byteSource"] = json!({"sessionId":source,"resourceId":Uuid::new_v4(),"format":"file"});
+        if id == next { value["replaceId"] = json!(old); }
+        value
+    };
+    let join = |id: Uuid| json!({"type":"join_watch","roomId":room,"id":id,"mode":"peer","requestId":"join"});
+    ready(net.command_at(owner, publish(old), 200), 200);
+    ready(net.command_at(viewer, join(old), 300), 300);
+    let pair = net.state(viewer).pairs.iter().find(|p| p.peer_id == source).unwrap().id;
+    let report = |state: &str| json!({"type":"link_state","pairId":pair,"state":state});
+    for socket in [owner, viewer] {
+        net.command_at(socket, report("connected"), 400);
+    }
+    assert_eq!(net.state(viewer).watch_bytes[0].upstream, Some(source));
+    for socket in [owner, viewer] {
+        net.command_at(socket, report("disconnected"), 500);
+    }
+    ready(net.command_at(owner, publish(next), 600), 600);
+    ready(net.command_at(viewer, join(next), 700), 700);
+    let waiting = &net.state(viewer).watch_bytes[0];
+    assert_eq!(waiting.activity_id, next);
+    assert!(waiting.receiving && waiting.upstream.is_none());
+    assert!(net.state(viewer).pairs.iter().any(|p| p.id == pair));
+    net.command_at(viewer, report("connected"), 9500);
+    assert_eq!(net.state(viewer).watch_bytes[0].upstream, None);
+    net.command_at(owner, report("connected"), 9501);
+    let resumed = &net.state(viewer).watch_bytes[0];
+    assert_eq!((resumed.activity_id, resumed.upstream), (next, Some(source)));
+    assert_eq!(net.state(owner).watch_bytes[0].downstream, vec![receiver]);
+}
+
+#[test]
 fn watch_byte_source_and_mode_cross_the_real_room_projection() {
     let (mut net, writer, viewer, room) = setup();
     // The browser controls the watch over signaling. Its native sibling serves the bytes.

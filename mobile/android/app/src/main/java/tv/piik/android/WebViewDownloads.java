@@ -142,6 +142,7 @@ final class WebViewDownloads implements AutoCloseable {
         // The writer thread owns the stream and byte count.
         OutputStream stream;
         long written;
+        boolean saved;
 
         Transfer(long total) {
             this.total = total;
@@ -207,7 +208,7 @@ final class WebViewDownloads implements AutoCloseable {
         Uri source = Uri.parse(url);
         if (closed) return;
         if (!http(source)) {
-            Toast.makeText(activity, R.string.webview_download_failed, Toast.LENGTH_SHORT).show();
+            Toast.makeText(activity, NativeStrings.of(activity).getText(R.string.webview_download_failed), Toast.LENGTH_SHORT).show();
             return;
         }
         String name = filename(URLUtil.guessFileName(url, disposition, mime));
@@ -221,7 +222,7 @@ final class WebViewDownloads implements AutoCloseable {
             if (manager == null) throw new IllegalStateException("Download manager unavailable");
             manager.enqueue(request);
         } catch (RuntimeException error) {
-            Toast.makeText(activity, R.string.webview_download_failed, Toast.LENGTH_SHORT).show();
+            Toast.makeText(activity, NativeStrings.of(activity).getText(R.string.webview_download_failed), Toast.LENGTH_SHORT).show();
         }
     }
 
@@ -261,6 +262,7 @@ final class WebViewDownloads implements AutoCloseable {
                 if (job.total >= 0 && job.total != job.written) throw new IOException("Incomplete file");
                 job.stream.close();
                 job.stream = null;
+                job.saved = true;
             }, "saved");
         } else if ("chunk".equals(type)) {
             String encoded = message.getString("data");
@@ -317,6 +319,8 @@ final class WebViewDownloads implements AutoCloseable {
         activity.retireSaveOwner(this);
         if (!"saved".equals(status) && job.destination != null) {
             writer.execute(() -> {
+                // The writer may have closed a complete file before its UI reply ran.
+                if (job.saved) return;
                 try {
                     if (job.stream != null) job.stream.close();
                 } catch (IOException | RuntimeException ignored) {

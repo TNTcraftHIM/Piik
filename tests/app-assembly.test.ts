@@ -1,4 +1,5 @@
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
+import { hash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { describe, expect, it, vi } from "vitest";
@@ -8,7 +9,7 @@ import { appPackageTarget, MACOS_MIN_VERSION } from "../scripts/app-package-targ
 
 const source = vi.hoisted(() => ({
   revision: "a".repeat(40), built: false, finalState: "clean", output: "", machine: 0x3e,
-  cargoTarget: "", web: "", webBuilds: 0, signed: [] as string[],
+  cargoTarget: "", web: "", webBuilds: 0, signed: [] as string[], helperVerified: false,
 }));
 
 // Exercise the actual assembler and final export. Only external build tools,
@@ -29,12 +30,19 @@ vi.mock("node:child_process", async (original) => ({
     if (command === "codesign") {
       const path = args.at(-1)!;
       if (args.includes("--verify")) {
+        if (basename(path) === "cloudflared") {
+          expect(args).toEqual(["--verify", "--strict", path]);
+          if (source.finalState === "invalid-helper") return { status: 1, stderr: "invalid helper signature" };
+          source.helperVerified = true;
+          return { status: 0, stdout: "", stderr: "" };
+        }
         expect(args).toEqual(["--verify", "--deep", "--strict", "--verbose=2", path]);
         if (source.finalState === "damaged") return { status: 1, stderr: "invalid signature" };
       } else {
         expect(args).toEqual(["--force", "--sign", "-", path]);
         expect(existsSync(path)).toBe(true);
         if (path.endsWith(".app")) {
+          expect(source.helperVerified).toBe(true);
           expect(existsSync(join(path, "Contents/MacOS/piik-app"))).toBe(true);
           expect(existsSync(join(path, "Contents/Resources/web/index.html"))).toBe(true);
           if (source.finalState === "sign-error") return { status: 1, stderr: "cannot sign" };
@@ -81,7 +89,7 @@ vi.mock("node:fs", async (original) => {
     return fs.cpSync(...args);
   } };
 });
-vi.mock("../scripts/cloudflared.mjs", () => ({ buildDesktopTunnel: vi.fn() }));
+vi.mock("../scripts/cloudflared.mjs", () => ({ installDesktopTunnel: vi.fn() }));
 vi.mock("../scripts/package-licenses.mjs", () => ({
   writeAppLicenseNotices: (_repo: string, root: string, _target: unknown, tunnel: string | null) => {
     for (const file of ["LICENSE", "THIRD-PARTY-NOTICES.txt"]) writeFileSync(join(root, file), "fixture");
@@ -190,7 +198,7 @@ describe.each(["linux-amd64", "linux-arm64"])("App package source identity (%s)"
 
 it.each([
   ["darwin-arm64", "clean"], ["darwin-amd64", "clean"],
-  ["darwin-arm64", "sign-error"], ["darwin-arm64", "damaged"],
+  ["darwin-arm64", "sign-error"], ["darwin-arm64", "damaged"], ["darwin-arm64", "invalid-helper"],
 ] as const)("seals and verifies a movable %s bundle (%s)", async (target, scenario) => {
   const root = mkdtempSync(join(tmpdir(), "piik-mac-bundle-"));
   const output = join(root, "archive");
@@ -199,6 +207,7 @@ it.each([
   source.built = false;
   source.finalState = scenario;
   source.signed = [];
+  source.helperVerified = false;
   source.output = output;
   source.machine = target === "darwin-arm64" ? 0x0100000c : 0x01000007;
   source.cargoTarget = join(root, "target");
@@ -213,19 +222,21 @@ it.each([
     const helper = Buffer.alloc(64);
     helper.set([0xcf, 0xfa, 0xed, 0xfe]);
     helper.writeUInt32LE(source.machine, 4);
-    const { buildDesktopTunnel } = await import("../scripts/cloudflared.mjs");
-    vi.mocked(buildDesktopTunnel).mockImplementationOnce(async (_target, path) => writeFileSync(path, helper));
+    const { installDesktopTunnel } = await import("../scripts/cloudflared.mjs");
+    vi.mocked(installDesktopTunnel).mockImplementationOnce(async (_target, path) => writeFileSync(path, helper));
     process.argv = [process.execPath, "assemble-app.mjs", output, "--target", target, "--with-tunnel"];
     vi.resetModules();
     const assembly = import("../scripts/assemble-app.mjs");
-    if (scenario === "sign-error") {
-      await expect(assembly).rejects.toThrow("cannot sign");
+    if (scenario === "sign-error" || scenario === "invalid-helper") {
+      await expect(assembly).rejects.toThrow(scenario === "sign-error" ? "cannot sign" : "invalid helper signature");
+      if (scenario === "invalid-helper") expect(source.built).toBe(false);
       expect(existsSync(output)).toBe(false);
       return;
     }
     await assembly;
-    expect(source.signed).toEqual(["cloudflared", "Piik App.app"]);
-    const checking = checkAppPackageStatic(output, appPackageTarget(target), source.revision);
+    expect(source.signed).toEqual(["Piik App.app"]);
+    const checking = checkAppPackageStatic(output, { ...appPackageTarget(target), tunnelSha256: hash("sha256", helper) },
+      source.revision, "development");
     if (scenario === "damaged") {
       await expect(checking).rejects.toThrow("invalid signature");
       return;

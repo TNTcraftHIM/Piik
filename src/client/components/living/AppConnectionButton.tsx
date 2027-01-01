@@ -2,16 +2,16 @@ import { useEffect, useLayoutEffect, useId, useRef, useState, useSyncExternalSto
 import { activateClient, clientLaunchURL, isClientActivated, watchClientActivation } from "../../lib/app-launch";
 import { useCopy } from "../../ui/copy";
 import { Glyph } from "../../ui/icons";
-import { BrandMark } from "./BrandMark";
+import { AppIcon, BrandMark } from "./BrandMark";
 import { Btn } from "./primitives";
 import { Tooltip } from "./Tooltip";
 import { Comic } from "./Comic";
-import { HintComic } from "./hints";
 import { LoadingStatus } from "./WaitingStatus";
 import { useAnchoredPopover } from "./use-anchored-popover";
 import { androidAppIntent, hasAndroidPickerHandoff } from "../../native/activation";
-import type { AppDiscovery } from "../../native/discovery";
-import { webRelease, type AppReleaseIdentity } from "../../lib/release-update";
+import type { AppDiscovery, DiscoveredApp } from "../../native/discovery";
+import type { AppReleaseIdentity } from "../../lib/release-update";
+import { chineseOrEnglish } from "../../locales/meta";
 import { useReleaseUpdate } from "../../lib/use-release-update";
 import { AppReleaseNotice } from "./AppReleaseNotice";
 import { OpenInClient, type AppNavigationIssue } from "./OpenInClient";
@@ -27,9 +27,9 @@ export function canSuggestApp() {
   return /Windows NT|Android|Linux/.test(userAgent) || /Macintosh/.test(userAgent) && !(maxTouchPoints > 1);
 }
 
-interface AppConnectionProps {
-  onConnected?: (health: NonNullable<Awaited<ReturnType<AppDiscovery["health"]>>>, signal: AbortSignal) => void | Promise<void>;
-  discovery: AppDiscovery;
+interface AppConnectionProps<Health extends DiscoveredApp> {
+  onConnected?: (health: Health, signal: AbortSignal) => void | Promise<void>;
+  discovery: AppDiscovery<Health>;
   /** Native features are available for the owning session. */
   connected?: boolean;
   controlConnected?: boolean;
@@ -41,6 +41,7 @@ interface AppConnectionProps {
 }
 
 interface ConnectionAttempt {
+  port?: number;
   controller: AbortController;
   popup: Window | null;
   automatic: boolean;
@@ -50,7 +51,7 @@ interface ConnectionAttempt {
   cancel?: () => void;
 }
 
-export function AppConnectionButton({ onConnected, discovery, connected, controlConnected, connectedPort, available = true, targetURL, wakeURL: launchTarget }: AppConnectionProps) {
+export function AppConnectionButton<Health extends DiscoveredApp>({ onConnected, discovery, connected, controlConnected, connectedPort, available = true, targetURL, wakeURL: launchTarget }: AppConnectionProps<Health>) {
   const { lang, t } = useCopy();
   const theme = useSyncExternalStore(subscribeTheme, currentTheme, currentTheme);
   const [attemptState, setState] = useState<AppConnectionState>("idle");
@@ -66,24 +67,38 @@ export function AppConnectionButton({ onConnected, discovery, connected, control
   const pending = useRef<ConnectionAttempt | null>(null);
   const healthCheck = useRef<AbortController | null>(null);
   const automaticSuppressed = useRef(false);
-  const verifiedAppSeen = useRef(false);
+  const verifiedAppSeen = useRef(!!connected);
   const [automaticHint, setAutomaticHint] = useState(false);
-  const [build, setBuild] = useState<AppReleaseIdentity>();
-  const [managementURL, setManagementURL] = useState<string>();
+  const [discovered, setDiscovered] = useState<Pick<DiscoveredApp, "managementURL" | "windowNavigation"> & {
+    port?: number; build?: AppReleaseIdentity;
+  }>();
+  const launcher = connectedPort && discovered?.port !== connectedPort ? undefined : discovered;
+  const build = launcher?.build;
   const [navigationIssue, setNavigationIssue] = useState<AppNavigationIssue | null>(null);
   const { update: release, refresh: checkRelease } = useReleaseUpdate(build);
-  function rememberBuild(health: (Partial<AppReleaseIdentity> & { managementURL?: string }) | null) {
-    setManagementURL(health?.managementURL);
-    setBuild(health?.version && health.revision
-      ? { version: health.version, revision: health.revision, packageTarget: health.packageTarget } : undefined);
+  function rememberBuild(health: DiscoveredApp | null) {
+    // Keep only display and navigation metadata. The health reply also contains the App token.
+    setDiscovered(health ? {
+      managementURL: health.managementURL, windowNavigation: health.windowNavigation,
+      port: health.managementURL ? Number(new URL(health.managementURL).port) : connectedPort,
+      build: health.version && health.revision
+        ? { version: health.version, revision: health.revision, packageTarget: health.packageTarget } : undefined,
+    } : undefined);
   }
   useLayoutEffect(() => () => {
     pending.current?.controller.abort(); pending.current?.popup?.close(); pending.current = null;
-  }, []);
+  }, [discovery]);
+  useLayoutEffect(() => {
+    // An opened approval or our own handshake can span a channel reconnect.
+    const attempt = pending.current;
+    if (!attempt || attempt.popup || attemptState === "busy") return;
+    if (!available || connected || hasControl || attempt.port !== connectedPort) retireDiscovery();
+  }, [available, connected, hasControl, connectedPort, attemptState]);
   useEffect(() => {
-    if (available && !hasControl && !pending.current && !automaticSuppressed.current) void connect(false, true);
-  }, [available, hasControl]);
+    if (available && !connected && !hasControl && !pending.current && !automaticSuppressed.current) void connect(false, true);
+  }, [available, connected, hasControl, connectedPort, discovery]);
   useEffect(() => {
+    if (connected) verifiedAppSeen.current = true;
     if (connected === false && !hasControl) rememberBuild(null);
     const refresh = async (returned = false) => {
       if (!available || (hasControl && !connected)) return;
@@ -97,7 +112,8 @@ export function AppConnectionButton({ onConnected, discovery, connected, control
         return;
       }
       if (connected) setState("ready");
-      if (help.current?.matches(":popover-open") || (!connected && !isClientActivated())) return;
+      // Opening the panel must not mask a newly connected App or a changed port.
+      if ((returned && help.current?.matches(":popover-open")) || (!connected && !isClientActivated())) return;
       healthCheck.current?.abort();
       const current = healthCheck.current = new AbortController();
       try {
@@ -134,6 +150,7 @@ export function AppConnectionButton({ onConnected, discovery, connected, control
   function retireDiscovery(): void {
     pending.current?.controller.abort();
     pending.current = null;
+    setAutomaticHint(false);
     setState("idle");
   }
 
@@ -147,6 +164,7 @@ export function AppConnectionButton({ onConnected, discovery, connected, control
   async function connect(wake = false, automatic = false): Promise<void> {
     if (!available) return;
     if (!automatic) {
+      setNavigationIssue(null);
       setAutomaticHint(false);
       if (pending.current && (pending.current.passiveDiscovery || (wake && state === "discovering"))) {
         retireDiscovery();
@@ -162,7 +180,7 @@ export function AppConnectionButton({ onConnected, discovery, connected, control
     healthCheck.current?.abort();
     // Discovery and its browser permission prompt stay in the current tab.
     // A fresh click opens the real approval page without reserving a blank tab.
-    const attempt: ConnectionAttempt = { controller: new AbortController(), popup: null, automatic, passiveDiscovery: automatic };
+    const attempt: ConnectionAttempt = { controller: new AbortController(), port: connectedPort, popup: null, automatic, passiveDiscovery: automatic };
     pending.current = attempt;
     if (!automatic) showHelp();
     const signal = attempt.controller.signal;
@@ -186,7 +204,7 @@ export function AppConnectionButton({ onConnected, discovery, connected, control
       if (health) {
         rememberBuild(health);
         try { await activate(health); }
-        catch (error) { if (!signal.aborted) finish(discovery.compatibilityIssue(error) ?? "unavailable"); }
+        catch (error) { if (!signal.aborted) finish(connectionIssue(error)); }
       } else if (reportedDuringFocus) await verifyApproval(true);
       else if (reported) finish("unavailable");
       else if (attempt.popup?.closed) finish("idle");
@@ -198,6 +216,8 @@ export function AppConnectionButton({ onConnected, discovery, connected, control
       void verifyApproval(true);
     };
     let approval: URL | undefined;
+    const connectionIssue = (error: unknown) => discovery.compatibilityIssue(error)
+      ?? (error instanceof Error && error.message === "app_channel_unreachable" ? error.message : "unavailable");
     const finish = (result: typeof state) => {
       window.removeEventListener("message", onMessage);
       window.removeEventListener("focus", onFocus);
@@ -207,7 +227,7 @@ export function AppConnectionButton({ onConnected, discovery, connected, control
       if (pending.current === attempt) {
         pending.current = null;
         // Cancel and compatibility errors wait for a user action. A transient miss may recover on return.
-        automaticSuppressed.current = result !== "ready" && result !== "unavailable";
+        automaticSuppressed.current = result !== "ready" && result !== "unavailable" && result !== "app_channel_unreachable";
         const failed = isAppConnectionIssue(result);
         setAutomaticHint(false);
         setState(attempt.automatic && result === "unavailable" && !approval ? "idle" : result);
@@ -215,7 +235,7 @@ export function AppConnectionButton({ onConnected, discovery, connected, control
         else help.current?.hidePopover();
       }
     };
-    const activate = async (health: NonNullable<Awaited<ReturnType<AppDiscovery["health"]>>>) => {
+    const activate = async (health: Health) => {
       // An approved App may still be starting its control connection on the first visit.
       verifiedAppSeen.current = true;
       attempt.recheck = undefined;
@@ -249,7 +269,7 @@ export function AppConnectionButton({ onConnected, discovery, connected, control
     const discover = async () => {
       setState(attempt.automatic ? "idle" : "discovering");
       try {
-        const url = await discovery.connect({ signal, waitForPermission: !attempt.automatic });
+        const url = await discovery.connect({ signal, waitForPermission: !attempt.automatic, port: attempt.port });
         if (signal.aborted) return;
         if (!url) { finish("unavailable"); return; }
         approval = new URL(url);
@@ -261,19 +281,38 @@ export function AppConnectionButton({ onConnected, discovery, connected, control
           await activate(health);
           return;
         }
-        attempt.recheck = () => void verifyApproval();
+        const others = new AbortController();
+        signal.addEventListener("abort", () => others.abort(), { once: true });
+        attempt.recheck = () => { others.abort(); void verifyApproval(); };
         attempt.open = () => {
           if (signal.aborted || attempt.popup) return;
+          others.abort();
           attempt.popup = window.open(url, "_blank");
-          if (!attempt.popup) { finish("unavailable"); return; }
+          if (!attempt.popup) {
+            // Keep the verified approval destination for the next user gesture.
+            setNavigationIssue("popup-blocked");
+            showHelp();
+            return;
+          }
+          setNavigationIssue(null);
           attempt.recheck = undefined;
           attempt.open = undefined;
           setState("approving"); help.current?.hidePopover();
         };
-        setAutomaticHint(attempt.automatic);
+        // Keep the approval action available. Announce it automatically only when no approved App answered.
         setState("approval");
+        const approved = attempt.port === undefined ? await discovery.health({
+          signal: others.signal, waitForPermission: false, excludePort: Number(approval.port),
+        }).catch(() => null) : null;
+        if (others.signal.aborted) return;
+        if (!approved) {
+          setAutomaticHint(attempt.automatic);
+          return;
+        }
+        rememberBuild(approved);
+        await activate(approved);
       } catch (error) {
-        if (!signal.aborted) finish(discovery.compatibilityIssue(error) ?? "unavailable");
+        if (!signal.aborted) finish(connectionIssue(error));
       }
     };
     if (wake && wakeURL) {
@@ -289,8 +328,8 @@ export function AppConnectionButton({ onConnected, discovery, connected, control
     } else await discover();
   }
 
-  const busy = state === "busy" || state === "waking" || state === "approving";
   const checking = state === "discovering" || state === "busy";
+  const busy = checking || state === "waking" || state === "approving";
   const ready = state === "ready" && connected !== false;
   useEffect(() => {
     if (!ready) return;
@@ -318,21 +357,40 @@ export function AppConnectionButton({ onConnected, discovery, connected, control
   const nativeWindow = typeof window !== "undefined" && window.piikNativeWindow;
   const inApp = nativeWindow === "integrated" || hasAndroidPickerHandoff();
   const approval = state === "approval";
-  const controlLabel = approval ? t("client.connect.reviewAccess")
-    : inApp && state === "idle" ? t("client.connect.thisSite") : label;
   const message = state === "discovering" ? t("client.connect.permissionHint")
-    : state === "busy" ? undefined : approval && !inApp ? label : controlLabel;
+    : state === "busy" ? undefined : label;
   const action = t("client.connect.action");
-  const openInClient = targetURL && !inApp && nativeWindow !== "system";
+  const openInClient = ready && !inApp && nativeWindow !== "system" && launcher?.windowNavigation === true && targetURL;
+  const firstMiss = state === "unavailable" && !verifiedAppSeen.current && !isClientActivated();
+  const install = (state === "app-update" || firstMiss) && canSuggestApp();
+  const wake = state === "unavailable" && !inApp && wakeURL;
+  const connectAction = diagnosis?.next ?? (state === "waking" ? "client.connect.continue" : "common.retry");
+  const downloadURL = `https://piik.tv/?lang=${chineseOrEnglish(lang) === "zh" ? "zh-CN" : "en"}#download`;
   const compactStatus = ready && !update && !openInClient && !navigationMessage && !helpDiagnosis;
   const showCard = ready || failed || hasControl;
-  const title = availableUpdate ? t("client.connect.update", { current: build!.version, version: update.version }) : controlLabel;
-  return <><Tooltip kind={availableUpdate ? "update-available" : ready ? "hint-app-ready" : state === "unavailable" ? "signal-failed" : incompatible ? "warning" : "hint-client-site"}
-    text={state === "idle" && !inApp ? t("client.connect.hint") : title} disabled={helpOpen}
-    autoOpen={automaticHint} place="below" align="end">
-    <button id="c3-connect-app" ref={trigger} type="button" className={`lr-btn is-compact lr-app-connect${ready ? " is-ready is-quiet" : approval ? " is-primary" : " is-quiet"}${helpOpen ? " is-on" : ""}`}
-      aria-label={ready ? title : action} aria-description={!ready && title !== action ? title : undefined}
-      aria-busy={busy || undefined} data-update={availableUpdate || undefined}
+  const title = !available ? t("client.connect.needsChannel")
+    : availableUpdate ? t("client.connect.update", { current: build!.version, version: update.version })
+    : state === "idle" ? t(inApp ? "client.connect.thisSite" : "client.connect.purpose")
+    : approval ? t("client.connect.approvalHint")
+    : state === "unavailable" ? t("client.connect.recover")
+    : label;
+  const triggerLabel = ready ? label : action;
+  const failureScene = incompatible ? "app-mismatch" : state === "app_channel_unreachable" ? "signal-failed" : "app-missing";
+  const scene = !available ? undefined : state === "idle" ? "hint-app-connect" : failed ? failureScene : undefined;
+  const badge = availableUpdate ? "arrowUp" : ready ? "check" : busy ? "loader" : incompatible ? "alert" : undefined;
+  // Discovery can finish after the popover opened. Move focus only if no action has taken it.
+  useLayoutEffect(() => {
+    const card = help.current;
+    if (!helpOpen || !card || !card.matches(":popover-open")) return;
+    const { activeElement, body } = card.ownerDocument;
+    if (activeElement !== body && activeElement !== trigger.current && activeElement !== card) return;
+    const first = card.querySelector<HTMLElement>("button:not(.lr-sheet-close, :disabled), a[href]");
+    (first ?? card).focus({ preventScroll: true });
+  }, [helpOpen, state, openInClient]);
+  return <><Tooltip kind={scene} text={title} disabled={helpOpen} autoOpen={automaticHint && available && approval} place="below" align="end">
+    <button id="c3-connect-app" ref={trigger} type="button" className={`lr-btn is-dense lr-app-connect${ready ? " is-quiet" : approval ? " is-primary" : " is-tonal"}${helpOpen ? " is-on" : ""}`}
+      aria-label={triggerLabel} aria-description={title !== triggerLabel ? title : undefined}
+      aria-busy={busy || undefined} aria-controls={helpId} aria-expanded={helpOpen}
       popoverTarget={showCard ? helpId : undefined} aria-haspopup={approval ? undefined : "dialog"}
       onClick={showCard ? undefined : event => {
         // Failure may attach popoverTarget during this click; do not toggle the
@@ -341,12 +399,15 @@ export function AppConnectionButton({ onConnected, discovery, connected, control
         checkRelease();
         void connect();
       }} disabled={!available}>
-      <Glyph name={availableUpdate ? "arrowUp" : ready ? "check" : busy ? "loader" : incompatible ? "alert" : "window"}
-        size={16} className={busy ? "lr-spin" : undefined} />
+      <span className="lr-app-identity" aria-hidden="true">
+        <AppIcon connected={ready} />
+        {badge && <Glyph name={badge} size={10} className={`lr-app-badge is-${badge}${badge === "loader" ? " lr-spin" : ""}`} />}
+      </span>
       <span className="lr-cap">{ready || (inApp && !approval) ? "App" : action}</span>
+      <span className="lr-app-short" aria-hidden="true">App</span>
     </button>
   </Tooltip>
-    <div ref={helpRef} id={helpId} popover="auto" role="dialog" aria-label={t("client.connect.action")} aria-describedby={message && `${helpId}-message`}
+    <div ref={helpRef} id={helpId} popover="auto" role="dialog" tabIndex={-1} aria-label={triggerLabel} aria-describedby={!ready && message ? `${helpId}-message` : undefined}
       className={`lr-anchored-card lr-app-connect-help${compactStatus ? " is-compact-status" : ""}`} onToggle={event => {
         if (event.target !== event.currentTarget) return;
         setHelpOpen(event.newState === "open");
@@ -354,14 +415,13 @@ export function AppConnectionButton({ onConnected, discovery, connected, control
         if (event.newState === "closed" && (!pending.current?.popup || pending.current.popup.closed)) pending.current?.cancel?.();
         if (event.newState !== "open" || !trigger.current) return;
         if (ready) checkRelease();
-        // The phone sheet's close button comes first; opening still focuses the card's first action.
-        event.currentTarget.querySelector<HTMLElement>("button:not(.lr-sheet-close), a[href]")?.focus();
       }}>
       <div className="lr-app-connect-head">
         <Btn className="lr-sheet-close" icon="x" quiet size="compact" textTooltip title="common.close" onClick={() => help.current?.hidePopover()} />
-        {ready ? null : checking ? <LoadingStatus label="client.connect.discovering" /> :
-          <div className="lr-app-connect-scene" aria-hidden="true">{helpOpen && (state === "approval" || state === "waking" || state === "ready" ? <HintComic kind="hint-client-site" /> :
-            <Comic kind={state === "approving" ? "signal-connecting" : incompatible ? "warning" : "signal-failed"} theme="paper" />)}</div>}
+        {checking && <LoadingStatus label="client.connect.discovering" />}
+        {failed && <div className="lr-app-connect-scene" aria-hidden="true">
+          {helpOpen && <Comic kind={failureScene} theme="paper" />}
+        </div>}
       </div>
       {message && <p id={`${helpId}-message`} className={ready ? "lr-app-connect-status" : undefined}>
         {ready && helpOpen && <BrandMark size={26} motion="once" />}{message}
@@ -370,27 +430,28 @@ export function AppConnectionButton({ onConnected, discovery, connected, control
         <span>{t("client.launch.version", { version: build.version })}</span>
       </p>}
       {update && <AppReleaseNotice update={update} />}
-      <div className="lr-app-connect-actions">
-        {ready && managementURL && !inApp && <a className="lr-btn is-compact is-quiet" href={siteAccessURL(managementURL)}
-          target="_blank" rel="noopener noreferrer">
-          <Glyph name="lock" size={18} /><span>{t("client.connect.reviewAccess")}</span>
-        </a>}
-        {state === "approving" && <Btn icon="x" title="common.cancel" cap="common.cancel" onClick={() => pending.current?.cancel?.()} />}
-        {!ready && !checking && state !== "approving" && <button type="button" className={state === "approval" ? "lr-btn is-primary" : "lr-btn"} onClick={() => void connect()}>
-          <Glyph name={state === "approval" ? "arrowRight" : "refresh"} size={16} /><span>{t(diagnosis?.next ?? (state === "waking" ? "client.connect.continue" : "common.retry"))}</span>
-        </button>}
-        {(state === "discovering" || state === "unavailable") && !inApp && wakeURL && <a className="lr-btn" href={wakeURL} onClick={event => { event.preventDefault(); void connect(true); }}>
-          <Glyph name="window" size={16} /><span>{t("client.connect.wakeApp")}</span>
-        </a>}
-        {openInClient && <OpenInClient
-          discovery={discovery} targetURL={targetURL} active={helpOpen} disabled={busy} onIssue={setNavigationIssue}
-          onOpen={state === "discovering" ? retireDiscovery : undefined} />}
-      </div>
+      {install && !incompatible && <p className="lr-app-connect-hint">{wake ? t("client.connect.androidHint") : t("client.connect.hint", { retry: t(connectAction) })}</p>}
       {navigationMessage && navigationMessage !== diagnosis?.message && <p role="status">{t(navigationMessage)}</p>}
-      {helpOpen && helpDiagnosis && <ChannelDiagnosisHelp diagnosis={helpDiagnosis} />}
-      {(state === "app-update" || (state === "unavailable" && !verifiedAppSeen.current)) && canSuggestApp() && <p className="lr-app-connect-install">
-        <a href={webRelease ?? "https://piik.tv/#download"} target="_blank" rel="noopener noreferrer">{t("client.connect.download")}</a>
-      </p>}
+      <div className="lr-app-connect-actions">
+        {install && <a className="lr-btn is-primary" href={downloadURL} target="_blank" rel="noopener noreferrer">
+          {t("client.connect.download")}
+        </a>}
+        {wake && <a className={install ? "lr-btn" : "lr-btn is-primary"} href={wake} onClick={event => { event.preventDefault(); void connect(true); }}>
+          {t("client.connect.wakeApp")}
+        </a>}
+        {state === "approving" && <Btn title="common.cancel" cap="common.cancel" onClick={() => pending.current?.cancel?.()} />}
+        {!ready && !checking && state !== "approving" && <Btn
+          tone={install || wake ? undefined : "primary"} quiet={!!wake && install} size={wake && install ? "compact" : undefined}
+          title={connectAction} cap={connectAction}
+          onClick={() => void connect()} />}
+        {openInClient && <OpenInClient discovery={discovery} targetURL={openInClient} active={helpOpen}
+          port={launcher?.port} onIssue={setNavigationIssue} />}
+        {ready && launcher?.managementURL && !inApp && <a className="lr-btn is-compact is-quiet" href={siteAccessURL(launcher.managementURL)}
+          target="_blank" rel="noopener noreferrer">
+          {t("client.connect.reviewAccess")}
+        </a>}
+      </div>
+      {helpOpen && helpDiagnosis && <ChannelDiagnosisHelp diagnosis={helpDiagnosis} report={state === "app_channel_unreachable"} />}
       {failed && !inApp && <p className="lr-app-connect-optional">{t("client.connect.browserHint")}</p>}
     </div>
   </>;

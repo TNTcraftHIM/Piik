@@ -4,7 +4,7 @@ use super::*;
 use crate::input::SourceView;
 use crate::input::{Desktop, Registration, Reply, Source as InputSource};
 use futures_util::{stream::SelectAll, Stream};
-use piik_core::input::{self, InputBinding, InputFrame, InputRegistration};
+use piik_core::input::{self, InputBinding, InputFrame, InputRegistration, InputReroute};
 use serde::Deserialize;
 
 pub(super) struct Inputs {
@@ -14,6 +14,7 @@ pub(super) struct Inputs {
     desktop: Option<Desktop>,
     bindings: HashMap<(Uuid, Uuid), InputBinding>,
     registrations: Vec<InputRegistration>,
+    rerouting: Vec<InputReroute>,
     sources: HashMap<Uuid, InputSource>,
     pub replies: SelectAll<std::pin::Pin<Box<dyn Stream<Item = (Uuid, Reply)> + Send + Sync>>>,
     pub presence: SelectAll<std::pin::Pin<Box<dyn Stream<Item = Uuid> + Send + Sync>>>,
@@ -46,6 +47,7 @@ impl Inputs {
             }),
             bindings: HashMap::new(),
             registrations: vec![],
+            rerouting: vec![],
             sources: HashMap::new(),
             replies: SelectAll::new(),
             presence: SelectAll::new(),
@@ -58,14 +60,14 @@ impl Inputs {
         publication: Uuid,
         video: Uuid,
         target: crate::capture::Target,
+        control_off: bool,
     ) -> Result<Option<(InputSource, watch::Receiver<SourceView>)>> {
         let Some(desktop) = &self.desktop else {
             return Ok(None);
         };
-        let (source, replies, state) = match self.sources.get(&publication) {
-            Some(previous) => previous.replace(video, target)?,
-            None => desktop.source(publication, video, target)?,
-        };
+        let (source, replies, state) = desktop.source_replacing(
+            publication, video, target, self.sources.get(&publication), control_off,
+        )?;
         if let Some(publication) = self.snapshot.borrow().as_ref().and_then(|state| {
             state
                 .publications
@@ -106,14 +108,35 @@ impl Inputs {
         )));
     }
 
-    pub fn registrations(&mut self, registrations: Vec<InputRegistration>) -> Vec<Outgoing> {
+    pub fn registrations(&mut self, registrations: Vec<InputRegistration>, rerouting: Vec<InputReroute>) -> Vec<Outgoing> {
         for old in &self.registrations {
             if !registrations.contains(old) {
                 if let Some(source) = self.sources.get(&old.publication_id) {
-                    let _ = source.retire(old.controller_session_id, old.flow_id);
+                    let switched = rerouting.contains(&InputReroute {
+                        publication_id: old.publication_id,
+                        controller_session_id: old.controller_session_id,
+                        flow_id: old.flow_id,
+                    });
+                    let _ = if switched {
+                        source.reroute(old.controller_session_id, old.flow_id)
+                    } else {
+                        source.retire(old.controller_session_id, old.flow_id)
+                    };
                 }
             }
         }
+        // Revocation can arrive while there is no registered route left to retire.
+        for old in &self.rerouting {
+            if !rerouting.contains(old) && !registrations.iter().any(|next| {
+                next.publication_id == old.publication_id && next.controller_session_id == old.controller_session_id
+                    && next.flow_id != old.flow_id
+            }) {
+                if let Some(source) = self.sources.get(&old.publication_id) {
+                    let _ = source.cancel_reroute(old.controller_session_id);
+                }
+            }
+        }
+        self.rerouting = rerouting;
         let mut ready = Vec::new();
         for registration in &registrations {
             if self.registrations.contains(registration) {
@@ -147,6 +170,16 @@ impl Inputs {
         }
         self.registrations = registrations;
         ready
+    }
+
+    pub fn signaling_lost(&mut self) {
+        // Retain registrations and replay counters until the private update.
+        for source in self.sources.values() {
+            source.signaling_lost();
+        }
+        // A relay still owes a close notification to the surviving hop.
+        self.bindings.retain(|_, binding| binding.upstream.is_some());
+        self.rerouting.clear();
     }
 
     pub fn reconcile(&mut self) {
@@ -233,10 +266,8 @@ impl Inputs {
     }
 
     #[cfg(any(feature = "capture", test))]
-    pub fn end_source(&mut self, publication: Uuid) {
-        if let Some(source) = self.sources.get(&publication) {
-            source.retire_capture();
-        }
+    pub fn end_source(&mut self, publication: Uuid) -> bool {
+        self.sources.get(&publication).is_some_and(InputSource::retire_capture)
     }
 
     pub fn close(&mut self) {
@@ -246,6 +277,7 @@ impl Inputs {
         self.sources.clear();
         self.bindings.clear();
         self.registrations.clear();
+        self.rerouting.clear();
         self.presence = SelectAll::new();
     }
 
@@ -411,10 +443,12 @@ pub(super) mod tests {
                 room_creation_policy: Default::default(),
                 ask_unnamed_member_name: false,
                 room_invite_codes: true,
+                conversation_fanout: false,
                 hosting_mode_change: None,
                 managed_room_ids: vec![],
                 can: vec![],
                 removable_rooms: vec![],
+                removable_room_count: None,
                 user_count: 0,
                 directory_version: 0,
                 history_window: 100,
@@ -565,6 +599,10 @@ pub(super) mod tests {
             frame().data,
             "relay cannot decode or rewrite ciphertext"
         );
+        let retained = snapshot.send_replace(None);
+        input.signaling_lost();
+        snapshot.send_replace(retained);
+        input.reconcile();
         let closed = input.disconnected(id(8)).unwrap();
         assert_eq!(closed.len(), 1);
         assert_eq!((closed[0].pair, closed[0].peer), (id(7), id(1)));
@@ -750,6 +788,148 @@ pub(super) mod tests {
         (input, saved, client)
     }
 
+    #[tokio::test]
+    async fn signaling_loss_releases_holds_and_waiting_consent_before_presence_replay() {
+        for switching in [false, true] {
+            let mut snapshot = state();
+            let (mut inputs, saved, mut client) = held_source_with_client(
+                id(1), snapshot.publications.remove(0), snapshot.pairs.pop().unwrap(),
+            );
+            inputs.registrations(vec![InputRegistration {
+                publication_id: id(4), controller_session_id: id(3), flow_id: id(6), secret: [7; 32],
+            }], vec![]);
+            if switching {
+                inputs.registrations(vec![], vec![InputReroute {
+                    publication_id: id(4), controller_session_id: id(3), flow_id: id(6),
+                }]);
+            }
+            let retained = saved.send_replace(None);
+            inputs.signaling_lost();
+            assert!(inputs.bindings.is_empty());
+            client.verify(true);
+            inputs.signaling_lost();
+            assert!(matches!(inputs.current_presence().as_slice(),
+                [Command::InputPresence { controllers, .. }] if controllers.is_empty()));
+            saved.send_replace(retained);
+            inputs.reconcile();
+            client.verify(true);
+            assert_eq!(inputs.registrations.len(), usize::from(!switching));
+        }
+    }
+
+    #[tokio::test]
+    async fn input_registration_changes_release_holds_and_withdraw_pending_resume() -> Result<()> {
+        for revoked in [false, true] {
+            let mut snapshot = state();
+            let (mut inputs, saved, mut client) = held_source_with_client(
+                id(1), snapshot.publications.remove(0), snapshot.pairs.pop().unwrap(),
+            );
+            let registration = |flow_id, secret| InputRegistration {
+                publication_id: id(4), controller_session_id: id(3), flow_id, secret,
+            };
+            let change = |flow_id| InputReroute {
+                publication_id: id(4), controller_session_id: id(3), flow_id,
+            };
+            let packet = |flow: Uuid, data: String| InputFrame {
+                route_id: flow, flow_id: flow,
+                data: Some(serde_json::json!({
+                    "id": id(3).simple().to_string(), "epoch": flow.simple().to_string(), "data": data,
+                })),
+                ..frame()
+            };
+            let active = client.replies.try_recv()?;
+            let active = client.decode(&active.data);
+            let intent = Uuid::parse_str(active["intent"].as_str().unwrap())?;
+            inputs.registrations(vec![registration(id(6), [7; 32])], vec![]);
+
+            // The private proof precedes the public picture. Old input must stop immediately.
+            inputs.registrations(vec![], vec![change(id(6))]);
+            client.verify_reroute(intent);
+            assert!(inputs.sources[&id(4)].participants().is_empty());
+            assert!(inputs.receive(id(3), packet(id(6), client.stale_input())).is_none());
+
+            // A second switch can win before the first replacement has resumed.
+            saved.send_modify(|s| s.as_mut().unwrap().pairs[0].outgoing[0].id = id(9));
+            inputs.reconcile();
+            inputs.registrations(vec![registration(id(9), [8; 32])], vec![]);
+            let _ready = client.replies.try_recv()?;
+            inputs.registrations(vec![], vec![change(id(9))]);
+            client.verify_reroute(intent);
+            if revoked {
+                // No registration remains here. Losing the proof alone must retire consent.
+                inputs.registrations(vec![], vec![]);
+                client.verify(true);
+            }
+            saved.send_modify(|s| s.as_mut().unwrap().pairs[0].outgoing[0].id = id(10));
+            inputs.reconcile();
+            inputs.registrations(vec![registration(id(10), [9; 32])], vec![]);
+            let ready = client.replies.try_recv()?;
+            let resume = client.resume(id(10), [9; 32], intent);
+            let offered = client.decode(&ready.data);
+            assert_eq!(offered["capabilities"].as_array().unwrap().iter()
+                .any(|cap| cap == "route-resume"), !revoked);
+            assert!(inputs.receive(id(3), packet(id(10), resume)).is_none());
+            let reply = client.replies.try_recv()?;
+            let response = client.decode(&reply.data);
+            if revoked {
+                assert_eq!(response["state"], "ready");
+                assert!(response.get("grant").is_none());
+                let fresh = Uuid::new_v4();
+                assert!(inputs.receive(id(3), packet(id(10), client.request(fresh))).is_none());
+                let pending = client.replies.try_recv()?;
+                assert_eq!(client.decode(&pending.data)["state"], "pending");
+                inputs.sources[&id(4)].decide(id(3), fresh, true)?;
+                let approved = client.replies.try_recv()?;
+                assert_eq!(client.decode(&approved.data)["state"], "active");
+            } else {
+                assert_eq!(response["state"], "active");
+                assert_ne!(response["grant"], active["grant"]);
+            }
+            assert_eq!(inputs.sources[&id(4)].participants()[0].flow_id, id(10));
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "windows")]
+    #[test]
+    fn control_opt_out_precedes_registration_and_follows_the_retained_capture() {
+        use crate::input::Mode;
+        let desktop = crate::input::lifecycle_fixture_desktop();
+        let fresh = || Inputs::new(id(1), watch::channel(None).1, Some(desktop.clone()));
+        let target = || crate::capture::Target {
+            kind: crate::capture::TargetKind::Window,
+            source_id: "fixture".into(),
+            title: "fixture".into(),
+            pid: 0,
+            creation_time: None,
+        };
+        let mut inputs = fresh();
+        assert!(inputs.registrations(vec![InputRegistration {
+            publication_id: id(4), controller_session_id: id(3), flow_id: id(6), secret: [1; 32],
+        }], vec![]).is_empty());
+        let (_, initial) = inputs.source(id(4), id(9), target(), true).unwrap().unwrap();
+        assert_eq!(initial.borrow().mode, Mode::Off);
+        assert!(!initial.has_changed().unwrap(), "registration must not briefly advertise Ask");
+        let (next, replaced) = inputs.source(id(4), id(10), target(), false).unwrap().unwrap();
+        assert_eq!(replaced.borrow().mode, Mode::Off);
+
+        // Reattach under a new publication using the final policy, never the original flag.
+        next.set_mode(Mode::Room).unwrap();
+        let off = inputs.end_source(id(4));
+        drop(inputs);
+        let mut resumed = fresh();
+        let (live, view) = resumed.source(id(5), id(10), target(), off).unwrap().unwrap();
+        assert_eq!(view.borrow().mode, Mode::Ask);
+        live.set_mode(Mode::Off).unwrap();
+        let off = resumed.end_source(id(5));
+        drop(resumed);
+        let mut restored = fresh();
+        let (_, view) = restored.source(id(7), id(10), target(), off).unwrap().unwrap();
+        assert_eq!(view.borrow().mode, Mode::Off);
+        let (_, unrelated) = restored.source(id(8), id(11), target(), false).unwrap().unwrap();
+        assert_eq!(unrelated.borrow().mode, Mode::Ask);
+    }
+
     #[cfg(target_os = "windows")]
     #[test]
     fn registration_before_capture_and_after_first_packet_both_resolve() {
@@ -757,7 +937,7 @@ pub(super) mod tests {
         state.pairs.remove(0);
         state.pairs[0].outgoing[0].input_flow_id = None;
         let (snapshot, current) = watch::channel(Some(state));
-        let desktop = Desktop::new();
+        let desktop = crate::input::lifecycle_fixture_desktop();
         let mut input = Inputs::new(id(1), current, Some(desktop));
         let mut registration = InputRegistration {
             publication_id: id(4),
@@ -765,7 +945,7 @@ pub(super) mod tests {
             flow_id: id(6),
             secret: [1; 32],
         };
-        assert!(input.registrations(vec![registration.clone()]).is_empty());
+        assert!(input.registrations(vec![registration.clone()], vec![]).is_empty());
         let target = crate::capture::Target {
             kind: crate::capture::TargetKind::Display,
             source_id: "fixture".into(),
@@ -773,11 +953,11 @@ pub(super) mod tests {
             pid: 0,
             creation_time: None,
         };
-        let (source, view) = input.source(id(4), id(9), target).unwrap().unwrap();
-        assert_eq!(view.borrow().mode, crate::input::Mode::Off);
+        let (source, view) = input.source(id(4), id(9), target, false).unwrap().unwrap();
+        assert_eq!(view.borrow().mode, crate::input::Mode::Ask);
         assert!(input.receive(id(3), frame()).is_none());
         registration.secret = [2; 32];
-        let messages = input.registrations(vec![registration.clone()]);
+        let messages = input.registrations(vec![registration.clone()], vec![]);
         assert_eq!(
             messages.len(),
             1,
@@ -787,7 +967,7 @@ pub(super) mod tests {
         assert_eq!(packet.ready, Some(true));
         assert_eq!(packet.flow_id, id(6));
         assert!(
-            input.registrations(vec![registration.clone()]).is_empty(),
+            input.registrations(vec![registration.clone()], vec![]).is_empty(),
             "unchanged registration has no retry loop"
         );
         // Exhaust the source reply queue, then let the peer owner dequeue one.
@@ -808,7 +988,7 @@ pub(super) mod tests {
             snapshot.send_modify(|state| state.as_mut().unwrap().publications[0].paused = paused);
             input.reconcile();
             assert!(input.sources.contains_key(&id(4)));
-            assert!(input.registrations(vec![registration.clone()]).is_empty());
+            assert!(input.registrations(vec![registration.clone()], vec![]).is_empty());
             assert_eq!(view.borrow().mode, crate::input::Mode::Room);
             assert_eq!(source.set_mode(crate::input::Mode::Room).is_ok(), !paused);
         }
@@ -821,7 +1001,7 @@ pub(super) mod tests {
             screen.source.name = Some("New window".into());
         });
         input.reconcile();
-        assert!(input.registrations(vec![registration.clone()]).is_empty());
+        assert!(input.registrations(vec![registration.clone()], vec![]).is_empty());
         assert!(
             source.set_mode(crate::input::Mode::Room).is_ok(),
             "metadata retired input consent"

@@ -21,6 +21,28 @@ function gamepadReport(pad: Pick<Gamepad, "buttons" | "axes">): RemoteGamepadRep
   };
 }
 
+/** The on-screen controller. A press shorter than the time between two reports stays in `tapped` until one carries it. */
+type TouchGamepad = { held: number; tapped: number; axes: [number, number, number, number] };
+
+function touchReport({ held, tapped, axes }: TouchGamepad): RemoteGamepadReport {
+  const buttons = held | tapped;
+  return gamepadReport({ axes, buttons: Array.from({ length: 17 }, (_, index) => {
+    const pressed = (buttons & 1 << index) !== 0;
+    return { pressed, touched: pressed, value: pressed ? 1 : 0 };
+  }) });
+}
+
+/** One player's physical and on-screen controllers act as one. */
+function combined(a: RemoteGamepadReport, b: RemoteGamepadReport): RemoteGamepadReport {
+  const farther = (x: number, y: number) => Math.abs(x) >= Math.abs(y) ? x : y;
+  return {
+    buttons: a.buttons | b.buttons,
+    leftTrigger: Math.max(a.leftTrigger, b.leftTrigger), rightTrigger: Math.max(a.rightTrigger, b.rightTrigger),
+    leftX: farther(a.leftX, b.leftX), leftY: farther(a.leftY, b.leftY),
+    rightX: farther(a.rightX, b.rightX), rightY: farther(a.rightY, b.rightY),
+  };
+}
+
 const ACTIVE_INTERVAL_MS = 1000 / 60;
 const IDLE_REPEAT_MS = 250;
 
@@ -44,12 +66,11 @@ export class RemoteGamepad {
   private lastReport: RemoteGamepadReport | null = null;
   private index: number | null = null;
   private connected = false;
-  private touchReport: RemoteGamepadReport | null = null;
-  private touchAxes = [0, 0, 0, 0];
+  private touch: TouchGamepad | null = null;
   private disposed = false;
   private suspended = false;
 
-  constructor(private readonly input: (event: RemoteInputEvent) => void,
+  constructor(private readonly input: (event: RemoteInputEvent) => boolean,
     private readonly changed: (connected: boolean) => void,
     private readonly owner: Window = window,
     private readonly page: Document = document,
@@ -66,44 +87,44 @@ export class RemoteGamepad {
   setCapture(active: boolean, physicalInput: boolean): void {
     this.suspended = !active;
     if (!active) this.pause();
-    if (!physicalInput && this.index !== null) {
-      this.index = null;
-      this.lastReport = null;
-      this.nextKeepalive = 0;
-      this.input({ type: "gamepad-stop" });
-      this.setConnected(false);
-    }
+    if (!physicalInput) this.setPhysical(null);
     this.physicalInput = physicalInput;
     if (active) this.resume();
   }
 
-  setLeftStick(x: number, y: number): void {
-    this.setStick(0, x, y);
-  }
-
-  setRightStick(x: number, y: number): void {
-    this.setStick(2, x, y);
-  }
-
-  clearVirtualSticks(): void {
-    this.touchReport = null;
-    this.touchAxes.fill(0);
-  }
-
-  private setStick(index: 0 | 2, x: number, y: number): void {
-    if (this.disposed || this.suspended || this.connected || !isDocumentActive(this.page)) return;
-    this.touchAxes[index] = x;
-    this.touchAxes[index + 1] = y;
-    if (this.touchAxes.every(axis => axis === 0)) {
-      if (this.touchReport) {
-        this.lastReport = null;
-        this.nextKeepalive = 0;
-        this.input({ type: "gamepad-reset" });
-      }
-      this.touchReport = null;
-      return;
+  /** Plugs the on-screen controller in or out. It reports at rest too, so a game finds it before the first press. */
+  setTouch(shown: boolean): void {
+    if (this.disposed || shown === (this.touch !== null)) return;
+    this.touch = shown ? { held: 0, tapped: 0, axes: [0, 0, 0, 0] } : null;
+    if (!shown && this.index === null) {
+      this.lastReport = null;
+      this.nextKeepalive = 0;
+      this.input({ type: "gamepad-stop" });
     }
-    this.touchReport = gamepadReport({ buttons: [], axes: this.touchAxes });
+  }
+
+  setStick(axis: 0 | 2, x: number, y: number): void {
+    if (!this.touch || !this.takesInput()) return;
+    this.touch.axes[axis] = x;
+    this.touch.axes[axis + 1] = y;
+  }
+
+  setButton(index: number, down: boolean): void {
+    if (!this.touch || !this.takesInput()) return;
+    const bit = 1 << index;
+    if (down) {
+      this.touch.held |= bit;
+      this.touch.tapped |= bit;
+    } else this.touch.held &= ~bit;
+  }
+
+  private takesInput(): boolean {
+    return !this.disposed && !this.suspended && isDocumentActive(this.page);
+  }
+
+  /** Lets go of everything held on screen, and of a press not reported yet. */
+  clearTouch(): void {
+    if (this.touch) this.touch = { held: 0, tapped: 0, axes: [0, 0, 0, 0] };
   }
 
   private setConnected(value: boolean): void {
@@ -112,7 +133,7 @@ export class RemoteGamepad {
   private readonly pause = (): void => {
     if (this.frame !== null) this.owner.cancelAnimationFrame(this.frame);
     this.frame = null; this.nextReport = 0; this.nextKeepalive = 0; this.lastReport = null;
-    this.clearVirtualSticks();
+    this.clearTouch();
     this.input({ type: "gamepad-reset" }); this.setConnected(false);
   };
   private readonly resume = (): void => {
@@ -120,10 +141,18 @@ export class RemoteGamepad {
       this.frame = this.owner.requestAnimationFrame(this.poll);
   };
   private readonly visibility = (): void => { if (!isDocumentActive(this.page)) this.pause(); else this.resume(); };
-  private readonly disconnected = (event: GamepadEvent): void => {
-    if (event.gamepad.index === this.index) {
-      this.pause(); this.input({ type: "gamepad-stop" }); this.index = null; this.resume();
+  // Both input sources share one player slot. Only the last source disconnects it.
+  private setPhysical(index: number | null): void {
+    if (this.index !== null && this.index !== index) {
+      this.lastReport = null;
+      this.nextReport = 0;
+      if (!this.touch) this.input({ type: "gamepad-stop" });
     }
+    this.index = index;
+    this.setConnected(index !== null);
+  }
+  private readonly disconnected = (event: GamepadEvent): void => {
+    if (event.gamepad.index === this.index) this.setPhysical(null);
   };
   private readonly poll = (time: number): void => {
     this.frame = null;
@@ -135,27 +164,23 @@ export class RemoteGamepad {
           .find(value => value?.connected && value.mapping === "standard") ?? undefined;
       } catch { /* Browser permissions can deny controller access. */ }
     }
-    if (this.index !== null && this.index !== pad?.index) {
-      this.lastReport = null;
-      this.nextKeepalive = 0;
-      this.input({ type: "gamepad-stop" });
-    }
-    this.index = pad?.index ?? null; this.setConnected(Boolean(pad));
-    if (pad && this.touchReport) this.clearVirtualSticks();
+    this.setPhysical(pad?.index ?? null);
     if (time >= this.nextReport) {
-      const report = pad ? gamepadReport(pad) : this.touchReport;
+      const physical = pad && gamepadReport(pad), touch = this.touch && touchReport(this.touch);
+      const report = physical && touch ? combined(physical, touch) : physical ?? touch;
+      if (this.touch) this.touch.tapped = 0;
       if (report) {
         const changed = !sameGamepadReport(this.lastReport, report);
         if (changed || time >= this.nextKeepalive) {
           this.nextReport = this.nextReport > 0 && time - this.nextReport < ACTIVE_INTERVAL_MS * 4
             ? time + ACTIVE_INTERVAL_MS - ((time - this.nextReport) % ACTIVE_INTERVAL_MS)
             : time + ACTIVE_INTERVAL_MS;
-          this.lastReport = report;
-          this.nextKeepalive = time + IDLE_REPEAT_MS;
-          // Send changes immediately up to 60 Hz, and repeat steady state at 4 Hz
-          // so the native driver can enumerate a newly attached virtual device
-          // without flooding the ordered input channel when idle.
-          this.input({ type: "gamepad", gamepad: report });
+          // Only accepted snapshots start the idle interval. When busy, resample
+          // the controls next tick instead of replaying a dropped tap.
+          if (this.input({ type: "gamepad", gamepad: report })) {
+            this.lastReport = report;
+            this.nextKeepalive = time + IDLE_REPEAT_MS;
+          }
         }
       }
     }

@@ -22,7 +22,6 @@
   --action-ink: var(--primary-ink);
   --action-text: #1d54bb;
   --brand-accent: #e77d38;
-  --idle: #8ea3b8;
   --busy: #3478e5;
   /* Live decoration and readable status foreground. */
   --live: #2fa66a;
@@ -90,4 +89,16 @@
   --surface-shade-rgb: var(--piik-dark-surface-shade-rgb);
   --surface-shade-alpha: var(--piik-dark-surface-shade-alpha);
   --surface-glaze: var(--piik-dark-surface-glaze);
+}
+/* A contrast theme repaints every fill and edge in its own few colours, except those that name one. What is selected,
+   on or open names the theme's selection pair, so each control keeps showing its state. Words on that fill also set
+   `forced-color-adjust: none`: a browser would lay a plate of the page's colour behind them. */
+@media (forced-colors: active) {
+  :root, :root[data-theme="dark"], :root.dark {
+    --action: Highlight;
+    --action-deep: Highlight;
+    --action-ink: HighlightText;
+    --control-selected: Highlight;
+    --control-selected-ink: HighlightText;
+  }
 }

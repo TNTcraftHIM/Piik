@@ -1,42 +1,47 @@
 import type { ReceiverHistory } from "./media";
-import { boundedDiagnosticSample, debugError, debugEvent } from "../lib/debug";
+import { anySignal } from "../lib/abort-signal";
+import { debugError, debugEvent } from "../lib/debug";
 import { changeSenderCodec, type SenderCodecOutcome } from "../webrtc/sender-codec";
-import type { LaneData } from "./byte-delivery";
-import { control_queue_frames, data_frame_bytes } from "../../../crates/browser/pkg/piik_browser";
+import type { ControlAdmission, LaneData } from "./byte-delivery";
 import { inputFrameFits } from "../remote-control/protocol";
-import { candidateGeneration, LinearCandidateAdmission } from "../webrtc/linear-ice-candidate";
+import { candidateGeneration, currentCandidateGeneration, LinearCandidateAdmission } from "../webrtc/linear-ice-candidate";
 import { addRemoteIceCandidate } from "../webrtc/remote-ice-candidate";
 import { bandwidthLimited, collectTrackConnectionMetrics, decodedVideoFrameSamples, type LimitedWindow, type OutboundLimitation, type StatsAccumulator } from "../webrtc/stats";
-import { debugRemoteTrickle, debugTrackSample, observeDebugConnection, receiveRemoteDescription } from "../lib/debug-webrtc";
+import {
+  debugRemoteTrickle, debugScreenProgress, debugTrackSample, interruptScreenProgress, observeDebugConnection,
+  panelVideoRows, receiveRemoteDescription, screenStartupSample, videoProgressProbe,
+} from "../lib/debug-webrtc";
 import type { ConnectionMetrics } from "../types";
 import { preferOpusStereoReceive } from "../webrtc/opus-receive-sdp";
+import { keepSendingVideo } from "../webrtc/sending-video-offer";
 import {
   applyVideoCodecPreference,
-  BETTER_VIDEO_CODECS,
-  betterCodecPreferences,
   betterVideoFormats,
   floorVideoCodecs,
+  lockedCodecPreferences,
+  manualVideoCodecPreference,
   matchesVideoCodec,
   normalizeVideoOfferSdp,
-  supplyCodecPreferences,
   switchableCodecPreferences,
-  type BetterVideoCodec,
-  type BrowserVideoCodec,
   type BrowserVideoCodecPreference,
   type SenderVideoCodec,
 } from "../webrtc/video-codec";
 import type { ChannelPublication, PictureSignal, ChannelSignal } from "./protocol";
-import { samePictureAttempt } from "./picture-proof";
-import { DEFAULT_ROOM_VOICE_BITRATE, SCREEN_PREPARE_MS } from "../../shared/core-limits";
-import { applyVideoCaptureProfile, configureAudioSender, configureVideoSender, lowerLayerBitrate, needsStartupVideoProfile, STARTUP_VIDEO_ENCODED_FRAMES, screenAudioBitrate, screenContentHint, screenShareEncodings, senderCaptureScale, videoQualitySettingsEqual, type VideoSenderProfile } from "../media/quality";
+import { BULK_FRAME_BYTES, CANCEL_QUEUE_FRAMES, CONTROL_FRAME_BYTES, CONTROL_QUEUE_FRAMES, DEFAULT_ROOM_VOICE_BITRATE, SCREEN_PREPARE_MS } from "../../shared/core-limits";
+import {
+  applyVideoCaptureProfile, configureAudioSender, configureVideoSender, lowerLayerBitrate,
+  needsStartupVideoProfile, sameCaptureCeiling, screenAudioBitrate, screenContentHint, screenShareEncodings,
+  senderCaptureScale, STARTUP_VIDEO_ENCODED_FRAMES, videoQualitySettingsEqual, type VideoSenderProfile,
+} from "../media/quality";
 import { BROWSER_CARRIER_SIZE, BrowserEncodingOutput, supportsBrowserEncoding } from "../media/browser-encoding-output";
-import { nativeVideoBudget, supportsPoolCodec, videoOutbound } from "../media/browser-encoding-stats";
+import { lowStartupTarget, supportsPoolCodec, videoOutbound } from "../media/browser-encoding-stats";
 import type { BrowserEncodingPool, BrowserPooledSender } from "../media/browser-encoding-pool";
 import { cloneSenderVideoTrack, senderCaptureTrack, stopSenderVideoTrack } from "../media/sender-video-track";
-import { waitForConnectionOperation } from "../webrtc/connection-operation";
+import { sampleRtcStats, waitForConnectionOperation } from "../webrtc/connection-operation";
 
 // Bound observation work while the binding waits for its first encoded frames.
 const STARTUP_FRAME_SAMPLE_MS = 500;
+const STARTUP_TARGET_WAIT_MS = 2_000;
 const DATA_SEND_BUFFER_BYTES = 65536;
 
 // Prefer the smaller audio section. If only video offers absolute send time,
@@ -60,38 +65,28 @@ function withoutUnusedAudioRids(description: RTCSessionDescriptionInit): RTCSess
   return sdp === description.sdp ? description : { type: description.type, sdp };
 }
 
-export type ReplayCandidates = (sdp: string, completed: boolean) => void;
+/** The media sections this description stops. A section that only waits for its bundle also carries port zero (RFC 9143, 6). */
+function stoppedSections({ sdp }: RTCSessionDescriptionInit): ReadonlySet<string> {
+  return new Set((sdp ?? "").split(/(?=^m=)/m).flatMap(section =>
+    /^m=\S+ 0 /.test(section) && !/^a=bundle-only\r?$/m.test(section) ? /^a=mid:(\S+)/m.exec(section)?.[1] ?? [] : []));
+}
+
+export type ReplayCandidates = (sdp: string, phase: "pending" | "answered" | "flush") => void;
 
 export interface OutgoingMedia {
   kind: ChannelPublication["kind"];
   stream: MediaStream | null;
+  /** Whose voice this is, and in which room: the same under every publication ID it is given. */
+  voice?: string;
   profile?: VideoSenderProfile;
   audioBitrate?: number;
   voiceBitrate?: number;
   paused?: boolean;
   codec?: BrowserVideoCodecPreference;
+  /** An assigned upstream stream is replacing its tracks in a remote description. */
+  pendingInput?: boolean;
   /** A forwarded flow uses its locally selected codec preference without live publisher edits. */
   fixedVideoCodec?: boolean;
-  /**
-   * Set while the sharer requests an advanced format and the viewer goes on with this flow.
-   * "offer": the viewer has proved the flow's picture and the pair compares no other route, so a better picture may be offered beside it.
-   * "hold": not now. What the viewer judged of a better picture stands under either, and lapses without them.
-   * A receiver that forwards the flow shows nothing and is offered none: under either it is declared the better
-   * pictures it may ask for.
-   */
-  better?: "offer" | "hold";
-}
-
-/**
- * The settings of a candidate still on trial: the flow's, under the low layer ceiling of a screen sent at what its
- * floor is granted. The floor and the candidate share the pair's estimate while the trial lasts. The SDK grants a
- * sender no more than its ceiling and splits what a pair cannot carry evenly between senders of one priority, so a
- * ceiling taken from the flow's settings leaves the floor the larger part only on a pair that carries them. The
- * viewer's proof needs frames, not the whole picture.
- */
-function trialProfile(profile: VideoSenderProfile, granted: number): VideoSenderProfile {
-  const floor = { ...profile, maxBitrate: Math.min(profile.maxBitrate, granted) };
-  return { ...profile, maxBitrate: lowerLayerBitrate(floor) };
 }
 
 export function configuredScreenCopyCost(stream: MediaStream, profile: VideoSenderProfile, audioBitrate: number | undefined, layered: boolean, forwarded = false): number | undefined {
@@ -103,37 +98,36 @@ export function configuredScreenCopyCost(stream: MediaStream, profile: VideoSend
   return video > 0 ? video + sound : undefined;
 }
 
-function sameCaptureCeiling(left: VideoSenderProfile, right: VideoSenderProfile): boolean {
-  return left.resolution.width === right.resolution.width
-    && left.resolution.height === right.resolution.height
-    && left.maxFramerate === right.maxFramerate;
-}
-
 interface SenderBinding {
   sender: RTCRtpSender;
   transceiver: RTCRtpTransceiver;
   source: MediaStreamTrack;
   initialCodec?: BrowserVideoCodecPreference;
+  lockedCodec?: SenderVideoCodec;
   codecSelection?: boolean;
+  /** An upstream Auto decision can outlive several projections of this sender. */
+  relayEdit?: { target: BrowserVideoCodecPreference; signal: AbortSignal; pending: boolean };
   lifetime: AbortController;
   encoded?: BrowserEncodingOutput;
   pooled?: BrowserPooledSender | null;
+  progress?: ReturnType<typeof videoProgressProbe>;
+  queuedProfile?: VideoSenderProfile;
   /** A pause retires the observer but preserves this source's frame baseline. */
-  startup?: { baseline?: Map<string, number>; observer?: AbortController };
+  startup?: StartupFrames;
   /** Capture ceiling last known on this sender's own cloned video track. */
   capture?: { track: MediaStreamTrack; profile: VideoSenderProfile };
-  /** A sender that began as a better picture names a stream of its own, beside its flow's. */
-  stream?: MediaStream;
-  /** The better family this sender supplies beside its flow's floor, whenever the flow's receiver asks for it. */
-  supply?: BetterVideoCodec;
-  /**
-   * The source and settings for which this floor's viewer refused, failed or left unanswered a better picture, or
-   * this side could not make or hold one, and the families so judged. They are not offered or declared again.
-   */
-  tried?: { source: MediaStreamTrack; profile: VideoSenderProfile; families: BetterVideoCodec[] };
-  /** The reading its next window's limitation is measured from, while the sender encodes for itself. */
-  limitation?: OutboundLimitation;
   attemptedSize?: { scale: number; lowerRate?: number };
+}
+
+// A sender can keep the same RTP row across source changes and carrier rollbacks.
+async function replaceSenderTrack(binding: SenderBinding, track: MediaStreamTrack) {
+  await waitForConnectionOperation(binding.lifetime.signal, () => binding.sender.replaceTrack(track));
+  interruptProgress(binding);
+}
+
+function interruptProgress(binding: SenderBinding) {
+  binding.progress = undefined;
+  interruptScreenProgress(binding.sender);
 }
 
 function senderSize(binding: SenderBinding, profile: VideoSenderProfile, layers: number) {
@@ -143,46 +137,90 @@ function senderSize(binding: SenderBinding, profile: VideoSenderProfile, layers:
   };
 }
 
+/** Frame progress belongs to one source. A replacement starts with unknown RTP counters. */
+class StartupFrames {
+  observer?: AbortController;
+  /** Once five frames are observed, a pause cannot renew the extra wait. */
+  releaseBy?: number;
+  private readonly baseline?: Map<string, number>;
+  /** The read that fills the baseline. Later reads wait for it. */
+  private readonly started?: Promise<RTCStatsReport | undefined>;
+
+  constructor(replaced?: RTCRtpSender) {
+    if (replaced) {
+      this.baseline = new Map();
+      this.started = this.read(replaced);
+    }
+  }
+
+  stopObserving(): void {
+    this.observer?.abort();
+    this.observer = undefined;
+  }
+
+  /** Only the sample proving enough progress can inform the startup target. */
+  async read(sender: RTCRtpSender, signal?: AbortSignal): Promise<RTCStatsReport | undefined> {
+    try {
+      if (this.started) await this.started;
+      if (signal?.aborted) return;
+      const report = await sampleRtcStats(sender);
+      if (signal?.aborted) return;
+      let encoded = 0;
+      report.forEach((row, id) => {
+        if (row.type !== "outbound-rtp" || row.kind !== "video") return;
+        const count = row.framesEncoded;
+        if (!Number.isSafeInteger(count) || count < 0) return;
+        const before = this.baseline ? this.baseline.get(id) : 0;
+        if (before === undefined) {
+          this.baseline?.set(id, count);
+          return;
+        }
+        if (count < before) this.baseline?.set(id, 0);
+        encoded = Math.max(encoded, count < before ? count : count - before);
+      });
+      if (encoded >= STARTUP_VIDEO_ENCODED_FRAMES) return report;
+    } catch {
+      return;
+    }
+  }
+}
+
 function finishStartup(binding: SenderBinding): void {
-  binding.startup?.observer?.abort();
+  binding.startup?.stopObserving();
   binding.startup = undefined;
 }
 
+class UnsupportedVideoCodec extends Error {}
+
 interface OutgoingBinding {
+  /** The flow this side sends it as, its key in `sending`. */
+  id: string;
+  readonly lifetime: AbortController;
   kind: ChannelPublication["kind"];
-  stream: MediaStream;
+  voice?: string;
+  /** Names the flow to its viewer. It holds no track. */
+  readonly stream: MediaStream;
   senders: SenderBinding[];
-  failed: boolean;
+  failed?: "failed" | "capacity_unavailable";
+  unsupported?: SenderVideoCodec;
+  unconfirmed?: boolean;
   paused: boolean;
+  pausingVoice?: boolean;
   profile?: VideoSenderProfile;
+  /** A write took effect but has not been reconciled with the committed profile. */
+  refreshProfile?: boolean;
   audioBitrate?: number;
   rejectedTracks?: MediaStreamTrack[];
   replacement?: MediaStreamTrack[];
   metrics?: Map<string, StatsAccumulator>;
+  /** The reading the next limited window is measured from, of one picture under one set of settings, while its sender encodes for itself. */
+  limitation?: { track: MediaStreamTrack | null; profile?: VideoSenderProfile; sample?: OutboundLimitation };
   codec?: BrowserVideoCodecPreference;
   fixedVideoCodec?: boolean;
-  better?: "offer" | "hold";
   /**
-   * Explicit edits of the flow's settings in flight. An edit is not committed until the pool and every sender have
-   * taken it, so a better picture is not on trial beside one: a trial is of settings, and its end changes senders.
+   * Explicit edits of the flow's settings in flight. An edit is not committed until the pool and every sender have taken it.
    */
   editing?: number;
-}
-
-/** A better picture on trial beside a flow's floor: the sending twin of the receiver's remotePicture. */
-interface PictureTrial {
-  flowId: string;
-  owner: OutgoingBinding;
-  floor: SenderBinding;
-  candidate: SenderBinding;
-  family: BetterVideoCodec;
-  /** What the floor was granted when the candidate was made. The candidate's ceiling follows it for the whole trial. */
-  granted: number;
-  /** What the latest offer said of it. The viewer's receipts name the same exchange. */
-  offered?: PictureSignal;
-  accepted: boolean;
-  started: boolean;
-  deadline: ReturnType<typeof setTimeout>;
 }
 
 interface TransportOptions {
@@ -197,14 +235,15 @@ interface TransportOptions {
   picture?(binding: PictureSignal, stream: MediaStream, receiver: RTCRtpReceiver, mid: string, formats: readonly RTCRtpCodecParameters[]): boolean;
   pictureRemoved?(binding: PictureSignal, promoted?: MediaStream): void;
   retire?(flowId: string): void;
-  outgoingFailed?(flowId: string): void;
+  outgoingFailed?(flowId: string, state?: "capacity_unavailable"): void;
+  outgoingUnsupported?(flowId: string, codec?: SenderVideoCodec): void;
   connected(): void;
   connectionStateChanged?(): void;
   disconnected?(): void;
   roomData(ready: boolean): void;
   failed(resourcesReleased: boolean): void;
   data?(kind: "control" | "chunk", data: string | Uint8Array): void;
-  dataState?(ready: boolean): void;
+  dataState?(ready: boolean, canCancel?: () => boolean): void;
   input?(channel: RTCDataChannel | null): void;
 }
 
@@ -213,18 +252,29 @@ function sectionSends(transceiver: RTCRtpTransceiver): boolean {
   return transceiver.currentDirection === "sendonly" || transceiver.currentDirection === "sendrecv";
 }
 
+/** The tracks this flow carries. */
+function sources(owner: OutgoingBinding): MediaStreamTrack[] {
+  return [...new Set(owner.senders.map(binding => binding.source))];
+}
+
+/** The picture this flow sends now. */
+function sendingPicture(owner: OutgoingBinding): SenderBinding | undefined {
+  return owner.senders.find(({ source, sender, transceiver }) => source.kind === "video" && sender.track && sectionSends(transceiver));
+}
+
+const NONE: ReadonlySet<string> = new Set();
+
 /** One physical pair with independent outgoing media and incoming receivers. */
 export class ChannelTransport {
   readonly pc: RTCPeerConnection;
   private sending = new Map<string, OutgoingBinding>();
-  private pausedEncodings = new WeakMap<RTCRtpSender, boolean[]>();
-  private stableSenders: Map<RTCRtpSender, MediaStreamTrack | null> | null = null;
+  private stableSenders: Set<SenderBinding> | null = null;
   private remoteIds = new Map<string, string>();
   private frameBaselines = new Map<string, ReadonlyMap<string, number | null> | null>();
   private receiving = new Map<string, MediaStream>();
-  private applyingRemote = false;
+  private applyingRemote?: Array<() => void>;
   private ignoreOffer = false;
-  private pendingOffer: { payload: ChannelSignal; senders: Map<RTCRtpSender, MediaStreamTrack | null> } | null = null;
+  private pendingOffer: { payload: ChannelSignal; senders: ReadonlySet<SenderBinding>; answered?: (accepted: boolean) => void } | null = null;
   private pendingStop = new Set<RTCRtpTransceiver>();
   private localOfferFailed = false;
   private answer: ChannelSignal | null = null;
@@ -236,12 +286,12 @@ export class ChannelTransport {
   private readonly lifetime = new AbortController();
   private get closed(): boolean { return this.lifetime.signal.aborted; }
   private remotePicture?: PictureSignal;
-  private trial?: PictureTrial;
   private established = false;
   private releaseDebug: () => void;
   private rooms = new Set<string>();
   private channel: RTCDataChannel | null = null;
   private bulk: RTCDataChannel | null = null;
+  private bulkReopenPending = false;
   private input: RTCDataChannel | null = null;
   private inputEnabled = false;
   private writers = new Map<"control" | "chunk", ChannelWriter>();
@@ -253,8 +303,7 @@ export class ChannelTransport {
     if (this.closed || !output || output.failed || output.paused) return [];
     const main = output.kind === "screen" ? "video" : "audio";
     if (!output.senders.some(({ source }) => source.kind === main && source.readyState === "live")) return [];
-    // A sender sends, and has a rate, while it carries a track on a section that sends: not a candidate not yet taken,
-    // nor a supply or a floor its receiver does not ask for.
+    // A sender sends, and has a rate, while it carries a track on a section that sends.
     return output.senders.filter(({ sender, transceiver }) => sender.track && sectionSends(transceiver))
       .map(({ sender, source, lifetime }) => ({ sender, source, track: sender.track, lifetime: lifetime.signal }));
   }
@@ -265,12 +314,12 @@ export class ChannelTransport {
     const binding = owner?.senders.find(item => item.source.kind === "video");
     if (!owner?.profile || owner.paused || owner.fixedVideoCodec || !binding) return false;
     if (!owner.editing && this.pc.connectionState === "connected") {
-      this.refreshVideoSize(flowId, owner, owner.profile);
+      this.refreshVideoSize(owner, owner.profile);
     }
     return true;
   }
 
-  private refreshVideoSize(id: string, owner: OutgoingBinding, profile: VideoSenderProfile): boolean {
+  private refreshVideoSize(owner: OutgoingBinding, profile: VideoSenderProfile): boolean {
     let changed = false;
     for (const binding of owner.senders) {
       const { source, sender } = binding;
@@ -287,61 +336,92 @@ export class ChannelTransport {
       if ((high.scaleResolutionDownBy ?? 1) === size.scale &&
         (size.lowerRate === undefined || encodings[0]!.maxBitrate === size.lowerRate)) continue;
       changed = true;
-      binding.limitation = undefined;
+      owner.limitation = undefined;
       this.enqueue(async () => {
         if (binding.attemptedSize !== size) return;
         if (owner.profile === profile && binding.source === source && sender.track === track && !owner.editing && !owner.paused) {
-          await this.applyVideoProfile(id, owner, binding, profile);
+          await this.applyVideoProfile(owner, binding, profile);
         } else binding.attemptedSize = undefined;
       });
     }
     return changed;
   }
 
+  forgetScreenLimit(flowId: string): void {
+    const owner = this.sending.get(flowId);
+    if (!owner) return;
+    owner.limitation = undefined;
+    for (const sender of owner.senders) {
+      interruptProgress(sender);
+      sender.pooled?.forgetLimitation();
+    }
+  }
+
   /** The window this screen's sender vouches for since its last reading, for the route owner, or null where it can vouch for none. */
   async screenLimited(flowId: string): Promise<LimitedWindow | null> {
     const owner = this.sending.get(flowId);
-    const binding = owner?.senders.find(binding => binding.source.kind === "video");
-    if (!owner || !binding) return null;
-    if (owner.paused || this.pc.connectionState !== "connected" || !this.ownsSender(flowId, owner, binding)) {
-      binding.limitation = undefined;
+    if (!owner) return null;
+    const binding = sendingPicture(owner);
+    if (!binding || owner.paused || this.pc.connectionState !== "connected" || !this.ownsSender(owner, binding)) {
+      owner.limitation = undefined;
       return null;
     }
     const pooled = binding.pooled?.limited();
     if (pooled !== undefined) {
-      binding.limitation = undefined;
+      owner.limitation = undefined;
       return pooled;
     }
-    const source = binding.source, track = binding.sender.track, profile = owner.profile, previous = binding.limitation;
-    const report = await waitForConnectionOperation(binding.lifetime.signal, () => binding.sender.getStats()).catch(() => null);
-    if (!this.ownsSender(flowId, owner, binding) || owner.paused || this.pc.connectionState !== "connected"
-      || binding.source !== source || binding.sender.track !== track || owner.profile !== profile || binding.limitation !== previous) return null;
-    if (!report) { binding.limitation = undefined; return null; }
-    if (profile && !owner.fixedVideoCodec && !owner.editing && this.refreshVideoSize(flowId, owner, profile)) return null;
+    const source = binding.source, track = binding.sender.track, profile = owner.profile;
+    // A first read also needs an identity: a failed handoff can restore the same track before it resolves.
+    if (owner.limitation?.track !== track || owner.limitation.profile !== profile) owner.limitation = { track, profile };
+    const previous = owner.limitation;
+    const report = await waitForConnectionOperation(binding.lifetime.signal, () => sampleRtcStats(binding.sender)).catch(() => null);
+    if (!this.ownsSender(owner, binding) || owner.paused || this.pc.connectionState !== "connected"
+      || sendingPicture(owner) !== binding || binding.source !== source || binding.sender.track !== track
+      || owner.profile !== profile || owner.limitation !== previous) return null;
+    debugScreenProgress(binding.sender, source, report);
+    if (!report) { owner.limitation = undefined; return null; }
+    if (profile && !owner.fixedVideoCodec && !owner.editing && this.refreshVideoSize(owner, profile)) return null;
     const { encodings } = binding.sender.getParameters();
     const ceiling = encodings.reduce((sum, encoding) => sum + (encoding.active === false ? 0 : encoding.maxBitrate ?? Infinity), 0);
-    const { window, sample } = bandwidthLimited(report, binding.limitation,
+    const { window, sample } = bandwidthLimited(report, previous.sample,
       target => Number.isNaN(target) ? null : target < ceiling);
-    binding.limitation = sample;
+    owner.limitation = sample && { track, profile, sample };
     return window;
   }
 
-  outgoingMetrics(report: RTCStatsReport, flowIds: ReadonlySet<string>): Array<{ flowId: string; metrics: ConnectionMetrics }> {
+  // The same RTP counters can outlive a track replacement. A read belongs
+  // to the sender that was active when the panel requested it.
+  senderProgress(flowId: string) {
+    const output = this.sending.get(flowId);
+    if (!output || output.kind !== "screen" || output.paused || output.failed || this.pc.connectionState !== "connected") return;
+    const video = sendingPicture(output);
+    if (!video || (output.replacement && !output.replacement.includes(video.source))) return;
+    return video.progress ??= videoProgressProbe("sender-progress", video.sender);
+  }
+
+  outgoingMetrics(report: RTCStatsReport, flowIds: ReadonlySet<string>,
+    progress?: ReadonlyMap<string, ReturnType<typeof videoProgressProbe> | undefined>): Array<{ flowId: string; metrics: ConnectionMetrics }> {
     return [...this.sending].flatMap(([flowId, binding]) => {
       if (!flowIds.has(flowId)) return [];
-      const video = binding.senders.find(value => value.source.kind === "video");
-      const track = binding.senders.find(value => value.source.kind === (binding.kind === "screen" ? "video" : "audio"))?.sender.track;
+      const video = sendingPicture(binding);
+      const audio = binding.senders.find(value => value.source.kind === "audio")?.sender.track;
+      const track = binding.kind === "screen" ? video?.sender.track : audio;
       if (!track) return [];
       // Picture counters belong to the producer while this sender uses its clock.
       if (video && track !== video.encoded?.track) {
         debugTrackSample(video.source, { flowId, role: "source", senderTrackId: track.id });
         debugTrackSample(senderCaptureTrack(track), { flowId, role: "sender-input", senderTrackId: track.id });
       }
-      const audio = binding.senders.find(value => value.source.kind === "audio")?.sender.track;
-      return collectTrackConnectionMetrics(report, "send", binding.metrics ??= new Map(), {
+      const readings = collectTrackConnectionMetrics(report, "send", binding.metrics ??= new Map(), {
         kind: binding.kind === "screen" ? "video" : "audio", trackIdentifier: track.id,
         audioTrackIdentifier: audio?.id ?? null,
-      }).map(metrics => ({ flowId, metrics: video?.pooled?.metrics(metrics) ?? metrics }));
+      });
+      // Pool projection substitutes the encoder's loopback row for picture quality.
+      // The packet counters belong to this connection's original outbound row.
+      const started = progress?.get(flowId);
+      if (started && started === video?.progress) started(report, panelVideoRows(report, readings));
+      return readings.map(metrics => ({ flowId, metrics: video?.pooled?.metrics(metrics) ?? metrics }));
     });
   }
 
@@ -368,7 +448,10 @@ export class ChannelTransport {
     };
     this.pc.onconnectionstatechange = () => {
       if (this.pc.connectionState !== "connected") {
-        for (const owner of this.sending.values()) for (const binding of owner.senders) binding.limitation = undefined;
+        for (const owner of this.sending.values()) {
+          owner.limitation = undefined;
+          for (const sender of owner.senders) interruptProgress(sender);
+        }
       }
       if (this.pc.connectionState === "connected") {
         this.established = true;
@@ -386,13 +469,18 @@ export class ChannelTransport {
         options.disconnected?.();
       } else if (this.pc.connectionState === "closed") options.input?.(null);
       options.connectionStateChanged?.();
-      this.reviewPicture();
     };
     this.pc.ondatachannel = ({ channel }) => {
-      if (this.pc.connectionState === "failed") { channel.close(); return; }
+      if (this.closed || this.pc.connectionState === "failed" || this.pc.connectionState === "closed"
+        || channel.readyState === "closing" || channel.readyState === "closed") { channel.close(); return; }
       if (channel.label === "piik-input") {
         if (this.input) channel.close(); else this.installInput(channel);
         return;
+      }
+      // DCEP can deliver the replacement before the old bulk channel's close event.
+      if (this.options.polite && channel.label === "piik-file" && this.bulk
+        && (this.bulk.readyState === "closing" || this.bulk.readyState === "closed")) {
+        this.retireBulk(this.bulk, false);
       }
       // DCEP can precede this endpoint's room projection on a media carrier.
       // Keep at most one physical channel per lane; room leases admit its data.
@@ -410,17 +498,21 @@ export class ChannelTransport {
     };
   }
 
-  private receiverBindings(next?: ReadonlyMap<string, string>): Array<{ flowId: string; trackIds: string[] }> {
+  private receiverBindings(next?: ReadonlyMap<string, string>, stopped?: ReadonlySet<MediaStreamTrack>): Array<{ flowId: string; trackIds: string[] }> {
     return [...this.receiving].flatMap(([streamId, stream]) => {
       const flowId = this.remoteIds.get(streamId);
-      return flowId && next?.get(streamId) !== flowId ? [{ flowId, trackIds: stream.getTracks().map(track => track.id) }] : [];
+      if (!flowId) return [];
+      const withdrawn = next?.get(streamId) !== flowId;
+      if (!withdrawn && !stopped) return [];
+      const trackIds = stream.getTracks().filter(track => withdrawn || stopped?.has(track)).map(track => track.id);
+      return trackIds.length ? [{ flowId, trackIds }] : [];
     });
   }
 
   private retainReceiverStats(bindings: ReturnType<ChannelTransport["receiverBindings"]>, sample: () => Promise<RTCStatsReport>): void {
     const pairId = this.options.identity?.pairId, history = this.options.receiverHistory?.();
     if (!pairId || !bindings.length || !history) return;
-    history.retainReceiverStats(boundedDiagnosticSample(sample()).then(async report => {
+    history.retainReceiverStats(sample().then(async report => {
       const recorded: (Promise<void> | void)[] = [];
       report.forEach(row => {
         if (row.type !== "inbound-rtp" || (row.kind !== "audio" && row.kind !== "video")) return;
@@ -535,6 +627,12 @@ export class ChannelTransport {
   }
 
   private reportFileDataReady(): void {
+    if (this.bulkReopenPending && this.isRoomDataReady()) {
+      this.bulkReopenPending = false;
+      try { this.ensureBulkChannel(); }
+      catch (error) { debugError("webrtc", "bulk-channel-reopen-failed", error, { ...this.options.identity }); }
+      return;
+    }
     if (this.isFileDataReady()) this.options.dataState?.(true);
   }
 
@@ -551,9 +649,25 @@ export class ChannelTransport {
     return writer;
   }
 
+  private retireBulk(channel: RTCDataChannel, opened: boolean): void {
+    this.writers.get("chunk")?.close();
+    this.writers.delete("chunk");
+    this.bulk = null;
+    // An established lane may close while control is temporarily disconnected.
+    this.bulkReopenPending = opened && !this.options.polite;
+    channel.close();
+    if (!["failed", "closed"].includes(this.pc.connectionState)) {
+      // A pull may already be queued before control opens. Only its original
+      // queue can order a cancel ahead of the replacement pull.
+      const control = this.writers.get("control");
+      this.options.dataState?.(false, () => !!control && this.writers.get("control") === control && control.canQueue());
+    }
+    if (this.bulkReopenPending) this.reportFileDataReady();
+  }
+
   private installChannel(channel: RTCDataChannel): void {
     const bulk = channel.label === "piik-file";
-    if (bulk) this.bulk = channel; else this.channel = channel;
+    if (bulk) { this.bulk = channel; this.bulkReopenPending = false; } else this.channel = channel;
     let opened = channel.readyState === "open";
     const kind = bulk ? "chunk" : "control";
     const writer = this.writer(kind);
@@ -567,18 +681,9 @@ export class ChannelTransport {
     };
     const failed = () => {
       if (!current()) return;
+      if (bulk) return this.retireBulk(channel, opened);
       writer.close();
       this.writers.delete(kind);
-      if (bulk) {
-        this.bulk = null;
-        channel.close();
-        if (!["failed", "closed"].includes(this.pc.connectionState)) this.options.dataState?.(false);
-        if (opened && this.isRoomDataReady()) {
-          try { this.ensureBulkChannel(); }
-          catch (error) { debugError("webrtc", "bulk-channel-reopen-failed", error, { ...this.options.identity }); }
-        }
-        return;
-      }
       this.channel = null;
       this.failRoomData();
       channel.close();
@@ -600,13 +705,14 @@ export class ChannelTransport {
 
   cancelChunks(label: string): void { this.writers.get("chunk")?.cancel(label); }
 
-  async sendData(kind: "control" | "chunk", data: LaneData, labels?: readonly string[]): Promise<void> {
+  async sendData(kind: "control" | "chunk", data: LaneData, labels?: readonly string[], control?: ControlAdmission): Promise<void> {
     const lifetime = this.dataLifetime.signal;
     if (!this.rooms.size || lifetime.aborted) throw new Error("peer_data_unavailable");
     if (kind === "chunk") this.ensureBulkChannel();
-    try { await this.writer(kind).send(data, labels); }
+    try { await this.writer(kind).send(data, labels, control); }
     catch (error) {
-      if (lifetime.aborted || ["failed", "closed"].includes(this.pc.connectionState)) throw new Error("peer_data_unavailable");
+      if (lifetime.aborted) throw new DOMException("peer_data_unavailable", "AbortError");
+      if (["failed", "closed"].includes(this.pc.connectionState)) throw new Error("peer_data_unavailable");
       throw error;
     }
   }
@@ -628,107 +734,210 @@ export class ChannelTransport {
     this.writers.clear();
     const channels = [this.channel, this.bulk];
     this.channel = this.bulk = null;
+    this.bulkReopenPending = false;
     for (const channel of channels) channel?.close();
     this.options.dataState?.(false);
   }
 
-  setOutgoing(streams: ReadonlyMap<string, OutgoingMedia>, resourcesReleased = false): boolean {
+  /** Keep an established relay during preflight without starting a copy for a new viewer. */
+  negotiatedRelayCodec(flowId: string, stream: MediaStream, previous?: MediaStreamTrack): BrowserVideoCodecPreference | undefined {
+    const output = this.sending.get(flowId);
+    if (!output?.fixedVideoCodec || !output.codec || output.failed || output.unsupported || output.paused
+      || this.pc.connectionState !== "connected") return;
+    const video = stream.getVideoTracks().find(track => track.readyState === "live");
+    if (!video || output.replacement && !output.replacement.includes(video)) return;
+    const picture = sendingPicture(output);
+    if (!previous) {
+      if (picture && this.stableSenders?.has(picture) && output.codec.strict && picture.lockedCodec === output.codec.primary
+        && video === picture.source && picture.sender.track?.readyState === "live") return output.codec;
+      return;
+    }
+    // The new upstream track can have just one frame. Only an existing child
+    // with the same negotiated sound can follow it before the new decoder reports.
+    const sound = stream.getAudioTracks();
+    if (stream.getVideoTracks().length !== 1 || sound.length > 1) return;
+    const sent = output.senders.find(binding => binding.source.kind === "audio");
+    if (sent ? !this.stableSenders?.has(sent) || !sectionSends(sent.transceiver) ||
+      sent.sender.track !== sound[0] || sent.source !== sound[0] || sent.source.readyState !== "live" : sound.length) return;
+    // A video-only fallback offer can still be awaiting its answer while sound is live.
+    const binding = picture ?? (sent && !output.codec.strict ? output.senders.find(sender =>
+      sender.source.kind === "video" && sender.transceiver.direction === "sendonly"
+      && sender.transceiver.currentDirection === null && sender.sender.track) : undefined);
+    if (!binding || binding.source !== previous && binding.source !== video) return;
+    if (!this.stableSenders?.has(binding) && (!sent || output.codec.strict)) return;
+    return binding.relayEdit?.target ?? output.codec;
+  }
+
+  /** Follow a committed Auto decision on an established relay. A rejected edit falls back
+   * to a new video section on the next projection. It cannot roll back the publisher. */
+  followRelayAuto(id: string, stream: MediaStream, target: BrowserVideoCodecPreference,
+    signal: AbortSignal, refresh: () => void): BrowserVideoCodecPreference {
+    const owner = this.sending.get(id);
+    const picture = owner && sendingPicture(owner);
+    if (!owner?.codec?.strict || !picture || target.strict || signal.aborted) return target;
+    const current = picture.relayEdit;
+    if (current) return current.pending && current.signal === signal && current.target === target
+      && stream.getVideoTracks().includes(picture.source) ? owner.codec : target;
+    const previous = this.negotiatedRelayCodec(id, stream);
+    if (!previous || owner.replacement || this.pendingOffer || this.pc.signalingState !== "stable") return target;
+    const edit = { target, signal, pending: true };
+    picture.relayEdit = edit;
+    const finish = (applied: boolean) => {
+      if (signal.aborted || !this.ownsSender(owner, picture) || picture.relayEdit !== edit) return;
+      if (applied) {
+        picture.relayEdit = undefined;
+        picture.lockedCodec = undefined;
+        owner.codec = target;
+      } else edit.pending = false;
+      refresh();
+    };
+    void this.configureVideoCodec(id, target.primary, target.vp8Fallback, false, signal).then(
+      outcomes => finish(outcomes.length === 1 && outcomes[0] === "applied"), () => finish(false));
+    return previous;
+  }
+
+  /** `returning`: the voices whose room lost its writer a moment ago. Their senders stay, and send nothing until the room
+   *  admits the same voice again. */
+  setOutgoing(streams: ReadonlyMap<string, OutgoingMedia>, resourcesReleased = false, returning: ReadonlySet<string> = NONE): boolean {
     if (this.closed) return false;
-    if (resourcesReleased || [...this.sending].some(([id, output]) => !output.failed && !streams.has(id)) || [...streams].some(([id, { stream }]) => {
+    for (const [id, { voice, stream }] of streams) {
+      if (voice === undefined || !stream || this.sending.get(id)?.senders.length) continue;
+      const owner = [...this.sending.values()].find(output => output.voice === voice && !output.failed && !streams.has(output.id));
+      if (!owner) continue;
+      // The same senders go on. The next offer gives them their new name.
+      this.sending.get(id)?.lifetime.abort();
+      this.sending.delete(owner.id);
+      this.sending.set(owner.id = id, owner);
+      this.localOfferFailed = false;
+      this.offer(owner);
+    }
+    const waits = ({ voice, failed }: OutgoingBinding) => !failed && voice !== undefined && returning.has(voice);
+    if (resourcesReleased || [...this.sending].some(([id, output]) => !output.failed && !streams.has(id) && !waits(output)) || [...streams].some(([id, { stream, pendingInput }]) => {
+      if (pendingInput) return false;
       const output = this.sending.get(id);
       if (output?.failed) return false;
-      const previous = output?.rejectedTracks ?? output?.stream.getTracks();
-      const tracks = stream?.getTracks() ?? [];
+      const previous = output && (output.rejectedTracks ?? sources(output));
+      const tracks = output?.unsupported ? stream?.getAudioTracks() ?? [] : stream?.getTracks() ?? [];
       return !previous || previous.length !== tracks.length || tracks.some(track => !previous.includes(track));
     })) this.retryOffer();
     let released = false;
     for (const [id, previous] of this.sending) {
       if (streams.has(id)) continue;
+      if (waits(previous)) {
+        this.setPaused(previous, true);
+        continue;
+      }
       released ||= previous.senders.length > 0;
+      previous.lifetime.abort();
       for (const sender of previous.senders) this.removeSender(sender);
-      for (const track of previous.stream.getTracks()) previous.stream.removeTrack(track);
       this.sending.delete(id);
     }
-    for (const [id, { kind, stream, profile, audioBitrate, codec, fixedVideoCodec, voiceBitrate, paused = false, better }] of streams) {
+    for (const [id, { kind, stream, voice, profile, audioBitrate, codec, fixedVideoCodec, voiceBitrate, paused = false, pendingInput }] of streams) {
+      if (pendingInput) continue;
       let output = this.sending.get(id);
+      // A relay follows the upstream lock even after negotiation. A live publisher
+      // changes its sender in place; only an unanswered offer can be replaced.
+      const locked = output?.senders.find(binding => binding.lockedCodec);
+      const cancelled = locked?.relayEdit && (locked.relayEdit.signal.aborted || paused
+        || !stream?.getVideoTracks().includes(locked.source) || codec !== output?.codec);
+      // A refused relay has no remaining sender, but its refusal belongs to the old lock.
+      const previousLock = output?.failed === "capacity_unavailable" ? output.codec?.primary
+        : output?.unsupported ?? locked?.lockedCodec;
+      const nextLock = codec?.strict ? codec.primary : undefined;
+      const replace = cancelled || output?.pausingVoice && stream && output.senders.some(sender => !stream.getTracks().includes(sender.source))
+        || previousLock !== nextLock
+        && (fixedVideoCodec || (locked && !this.stableSenders?.has(locked)));
+      if (output?.unsupported && output.unsupported !== nextLock) {
+        output.unsupported = undefined;
+        output.unconfirmed = false;
+        output.rejectedTracks = undefined;
+        this.retryOffer();
+      } else if (output && replace && output.failed !== "failed") {
+        // Reopening the same relay picture in Auto need not stop its negotiated sound.
+        const tracks = stream?.getTracks();
+        if (fixedVideoCodec && locked && !nextLock && !output.replacement && tracks
+          && (tracks.includes(locked.source) || codec && locked.relayEdit?.target === codec)
+          && output.senders.some(s => s.source.kind === "audio" && s.source.readyState === "live"
+            && tracks.includes(s.source) && sectionSends(s.transceiver))) {
+          output.senders = output.senders.filter(binding => {
+            if (binding.source.kind === "audio") return true;
+            this.removeSender(binding);
+            return false;
+          });
+          output.limitation = undefined;
+          output.rejectedTracks = undefined;
+        } else {
+          output.lifetime.abort();
+          for (const binding of output.senders) this.removeSender(binding);
+          output = undefined;
+        }
+        this.retryOffer();
+      }
       if (!output) {
-        output = { kind, stream: new MediaStream(), senders: [], failed: false, paused };
+        output = { id, kind, voice, lifetime: new AbortController(), stream: new MediaStream(), senders: [], paused };
         this.sending.set(id, output);
       }
       output.codec = codec;
       output.fixedVideoCodec = fixedVideoCodec;
-      output.better = better;
-      // A judgement lasts while the viewer goes on with the flow, as Native keeps it: what it takes up again is judged anew.
-      if (!better) for (const sender of output.senders) sender.tried = undefined;
       if (output.failed) continue;
-      if (profile && (!output.profile || !videoQualitySettingsEqual(output.profile, profile))) {
+      if (profile && (output.refreshProfile || !output.profile || !videoQualitySettingsEqual(output.profile, profile))) {
         output.profile = profile;
+        output.refreshProfile = false;
         const owner = output;
         for (const sender of owner.senders) if (sender.source.kind === "video") {
-          sender.limitation = undefined;
-          finishStartup(sender);
-          this.enqueue(() => this.applyVideoProfile(id, owner, sender, profile));
+          sender.queuedProfile = profile;
+          this.enqueue(() => {
+            if (sender.queuedProfile === profile) sender.queuedProfile = undefined;
+            return this.applyVideoProfile(owner, sender, profile);
+          });
         }
       }
-      if (output.paused !== paused) {
-        output.paused = paused;
-        const owner = output;
-        for (const sender of owner.senders) {
-          // A limited window covers only time the copy was sent.
-          sender.limitation = undefined;
-          if (sender.sender.track && sender.sender.track !== sender.source) sender.sender.track.enabled = !paused;
-          this.observeStartup(id, owner, sender);
-          sender.encoded?.setPaused(paused);
-          sender.pooled?.setPaused(paused);
-          this.enqueue(() => this.applyPaused(id, owner, sender));
-        }
-      }
+      this.setPaused(output, paused);
       const bitrate = kind === "voice" ? voiceBitrate ?? DEFAULT_ROOM_VOICE_BITRATE : screenAudioBitrate(audioBitrate);
       if (output.audioBitrate !== bitrate) {
         output.audioBitrate = bitrate;
         const owner = output;
         for (const sender of owner.senders) if (sender.source.kind === "audio") {
-          this.enqueue(() => this.applyAudioBitrate(id, owner, sender));
+          this.enqueue(() => this.applyAudioBitrate(owner, sender));
         }
       }
-      const tracks = stream?.getTracks() ?? [];
+      const tracks = output.unsupported ? stream?.getAudioTracks() ?? [] : stream?.getTracks() ?? [];
       if (output.replacement || output.senders.some(sender => tracks.some(track =>
         track.kind === sender.source.kind && track !== sender.source))) {
         if (output.replacement?.length === tracks.length && tracks.every(track => output.replacement!.includes(track))) continue;
         const owner = output;
         owner.replacement = tracks;
         this.enqueue(async () => {
-          if (this.sending.get(id) !== owner || owner.replacement !== tracks || owner.failed) return;
+          if (!this.owns(owner) || owner.replacement !== tracks || owner.failed) return;
           try {
             const retained: SenderBinding[] = [];
             for (const track of tracks) {
               const sender = owner.senders.find(sender => sender.source.kind === track.kind && !retained.includes(sender));
               if (sender) {
-                if (sender.source !== track) await this.replaceSource(id, owner, sender, track);
-                if (this.closed || this.sending.get(id) !== owner) return;
+                if (sender.source !== track) await this.replaceSource(owner, sender, track);
+                if (!this.owns(owner)) return;
                 retained.push(sender);
               } else {
-                owner.stream.addTrack(track);
-                const added = this.addSender(id, owner, track, codec);
+                const added = this.addSender(owner, track, codec);
                 retained.push(added);
                 owner.senders.push(added);
                 if (track.kind === "audio") {
-                  await this.applyAudioBitrate(id, owner, added);
+                  await this.applyAudioBitrate(owner, added);
                 }
-                if (owner.paused) await this.applyPaused(id, owner, added);
+                if (owner.paused) await this.applyPaused(owner, added);
               }
             }
             for (const sender of owner.senders) if (!retained.includes(sender)) this.removeSender(sender);
             owner.senders = retained;
-            for (const previous of owner.stream.getTracks()) if (!tracks.includes(previous)) owner.stream.removeTrack(previous);
-            for (const track of tracks) if (!owner.stream.getTracks().includes(track)) owner.stream.addTrack(track);
+            if (owner.voice && owner.replacement === tracks) {
+              for (const sender of retained) await this.applyPaused(owner, sender);
+            }
           } catch (error) {
-            if (!this.closed && this.sending.get(id) === owner && owner.replacement === tracks) {
-              this.failOutput(id, owner);
-              debugError("webrtc", "sender-replace-failed", error, { ...this.options.identity, flowId: id });
+            if (this.owns(owner) && owner.replacement === tracks) {
+              this.retireOutput(owner, error instanceof UnsupportedVideoCodec ? codec?.primary : undefined);
+              debugError("webrtc", "sender-replace-failed", error, { ...this.options.identity, flowId: owner.id });
             }
           } finally { if (owner.replacement === tracks) owner.replacement = undefined; }
-          this.reviewPicture();
         });
         continue;
       }
@@ -739,164 +948,146 @@ export class ChannelTransport {
       for (const track of tracks) {
         if (!output.senders.some(sender => sender.source === track)) {
           try {
-            output.stream.addTrack(track);
-            const sender = this.addSender(id, output, track, codec);
+            const sender = this.addSender(output, track, codec);
             output.senders.push(sender);
             if (track.kind === "audio") {
               const owner = output;
-              this.enqueue(() => this.applyAudioBitrate(id, owner, sender));
+              this.enqueue(() => this.applyAudioBitrate(owner, sender));
             }
             if (output.paused) {
               const owner = output;
-              this.enqueue(() => this.applyPaused(id, owner, sender));
+              this.enqueue(() => this.applyPaused(owner, sender));
             }
           } catch (error) {
-            attached = false;
             debugError("webrtc", "sender-attach-failed", error, { ...this.options.identity, flowId: id, kind: track.kind });
-            this.rejectSenders(id, output, output.senders.slice(previousCount), tracks);
+            if (error instanceof UnsupportedVideoCodec) {
+              this.retireOutput(output, codec?.primary);
+              if (output.failed) break;
+              continue;
+            }
+            attached = false;
+            this.rejectSenders(output, output.senders.slice(previousCount), tracks);
             break;
           }
         }
       }
       if (attached) output.senders = output.senders.filter(sender => {
         if (tracks.includes(sender.source)) return true;
-        output.stream.removeTrack(sender.source);
         this.removeSender(sender);
         released = true;
         return false;
       });
     }
-    this.reviewPicture();
     return released;
   }
 
-  private ownsSender(id: string, owner: OutgoingBinding, binding: SenderBinding): boolean {
-    return !this.closed && this.sending.get(id) === owner && !owner.failed && owner.senders.includes(binding);
+  private owns(owner: OutgoingBinding): boolean {
+    return !this.closed && this.sending.get(owner.id) === owner;
   }
 
-  /**
-   * The connection refused these senders. Their flow goes on with the rest while its main kind is still live, and fails otherwise.
-   * A better picture has no life without its floor, and refused beside a floor that works it only ends its trial.
-   */
-  private rejectSenders(id: string, output: OutgoingBinding, rejected: SenderBinding[], attempted = output.stream.getTracks()): void {
-    const trial = this.trial;
-    if (trial && rejected.includes(trial.floor) && !rejected.includes(trial.candidate)) rejected = [...rejected, trial.candidate];
-    else if (trial && rejected.includes(trial.candidate) && !rejected.includes(trial.floor)) {
-      this.endTrial(trial, true);
-      rejected = rejected.filter(binding => binding !== trial.candidate);
-      if (!rejected.length) return;
-    }
-    // A supply is refused as a candidate is: with its floor, or alone beside a floor that works.
-    if (rejected.some(binding => binding.source.kind === "video" && !binding.supply)) {
-      rejected = [...rejected, ...output.senders.filter(binding => binding.supply && !rejected.includes(binding))];
-    } else if (rejected.some(binding => binding.supply)) {
-      for (const binding of rejected) if (binding.supply) this.endSupply(output, binding, true);
-      rejected = rejected.filter(binding => !binding.supply);
-      if (!rejected.length) return;
-    }
+  private ownsSender(owner: OutgoingBinding, binding: SenderBinding): boolean {
+    return this.owns(owner) && !owner.failed && owner.senders.includes(binding);
+  }
+
+  /** The connection refused these senders. Their flow goes on with the rest while its main kind is still live, and fails otherwise. */
+  private rejectSenders(output: OutgoingBinding, rejected: SenderBinding[], attempted = sources(output)): void {
     output.rejectedTracks = [...attempted];
     const kept = output.senders.filter(binding => !rejected.includes(binding));
     const main = output.kind === "screen" ? "video" : "audio";
     if (!kept.some(binding => binding.source.kind === main && binding.sender.track?.readyState === "live")) {
-      this.failOutput(id, output);
+      this.retireOutput(output);
       return;
     }
     for (const binding of rejected) this.removeSender(binding);
     output.senders = kept;
-    for (const track of output.stream.getTracks()) if (!kept.some(binding => binding.source === track)) output.stream.removeTrack(track);
   }
 
-  private failOutput(id: string, owner: OutgoingBinding): void {
-    if (this.closed || this.sending.get(id) !== owner || owner.failed) return;
-    owner.failed = true;
-    for (const binding of owner.senders) this.removeSender(binding);
-    owner.senders = [];
-    for (const track of owner.stream.getTracks()) owner.stream.removeTrack(track);
-    this.options.outgoingFailed?.(id);
+  private retireOutput(owner: OutgoingBinding, codec?: SenderVideoCodec, origin: "local" | "remote" | "unconfirmed" = "local"): void {
+    if (!this.owns(owner) || owner.failed) return;
+    // A local relay refusal needs another sender. A viewer refusal keeps the sound on this path.
+    if (!codec) owner.failed = "failed";
+    else if (owner.fixedVideoCodec && origin === "local") owner.failed = "capacity_unavailable";
+    if (owner.failed) owner.lifetime.abort();
+    owner.unsupported = owner.failed ? undefined : codec;
+    owner.unconfirmed = origin === "unconfirmed";
+    owner.senders = owner.senders.filter(binding => {
+      if (owner.unsupported && binding.source.kind === "audio" && binding.transceiver.currentDirection !== "stopped") return true;
+      this.removeSender(binding);
+      return false;
+    });
+    this.reportOutputFailure(owner);
   }
 
-  /** A sender that cannot go on fails its flow. A better picture on trial or supplied only ends: the floor works. */
-  private failSender(id: string, owner: OutgoingBinding, binding: SenderBinding): void {
-    if (this.trial?.candidate === binding) this.endTrial(this.trial, true);
-    else if (binding.supply) this.endSupply(owner, binding, true);
-    else this.failOutput(id, owner);
+  private reportOutputFailure(owner: OutgoingBinding): void {
+    if (owner.unconfirmed) this.options.outgoingUnsupported?.(owner.id);
+    else if (owner.unsupported) this.options.outgoingUnsupported?.(owner.id, owner.unsupported);
+    else if (owner.failed === "capacity_unavailable") this.options.outgoingFailed?.(owner.id, owner.failed);
+    else this.options.outgoingFailed?.(owner.id);
   }
 
-  private cloneVideo(id: string, owner: OutgoingBinding, source: MediaStreamTrack): MediaStreamTrack {
+  private cloneVideo(owner: OutgoingBinding, source: MediaStreamTrack): MediaStreamTrack {
     const hint = screenContentHint(owner.profile?.degradationPreference, owner.profile?.displaySource);
     const track = cloneSenderVideoTrack(source, hint, ended => {
       const binding = owner.senders.find(binding => binding.sender.track === ended);
-      if (binding) this.failSender(id, owner, binding);
+      if (binding) this.retireOutput(owner);
     });
     track.enabled = !owner.paused;
     return track;
   }
 
-  private commitSenderTrack(sender: RTCRtpSender): void {
-    if (this.stableSenders?.has(sender)) this.stableSenders.set(sender, sender.track);
-    if (this.pendingOffer?.senders.has(sender)) this.pendingOffer.senders.set(sender, sender.track);
-  }
-
-  private async encodedVideoFrames(binding: SenderBinding, signal = binding.lifetime.signal): Promise<Map<string, number>> {
-    const frames = new Map<string, number>();
-    try {
-      const report = await waitForConnectionOperation(signal, () => binding.sender.getStats());
-      report.forEach((row, id) => {
-        if (row.type === "outbound-rtp" && row.kind === "video" && Number.isFinite(row.framesEncoded))
-          frames.set(id, row.framesEncoded);
-      });
-    } catch { /* Statistics can be unavailable during negotiation. */ }
-    return frames;
-  }
-
-  private async replaceSource(id: string, owner: OutgoingBinding, binding: SenderBinding, source: MediaStreamTrack): Promise<void> {
+  private async replaceSource(owner: OutgoingBinding, binding: SenderBinding, source: MediaStreamTrack): Promise<void> {
     const previous = binding.sender.track;
     const isolated = !!binding.encoded || previous !== binding.source;
-    const profile = source.kind === "video" && owner.profile ? this.held(binding, owner.profile) : undefined;
+    const profile = source.kind === "video" && owner.profile ? owner.profile : undefined;
     const armStartup = !!profile && needsStartupVideoProfile(profile);
-    const baseline = armStartup && previous ? await this.encodedVideoFrames(binding) : undefined;
-    if (!this.ownsSender(id, owner, binding)) return;
-    const next = isolated ? this.cloneVideo(id, owner, source) : source;
+    if (!this.ownsSender(owner, binding)) return;
+    const next = isolated ? this.cloneVideo(owner, source) : source;
     let retained = false;
     try {
-      await waitForConnectionOperation(binding.lifetime.signal, () => binding.sender.replaceTrack(next));
-      if (!this.ownsSender(id, owner, binding)) return;
+      await replaceSenderTrack(binding, next);
+      if (!this.ownsSender(owner, binding)) return;
       const pooled = binding.pooled;
       binding.pooled = undefined;
       finishStartup(binding);
+      // A source can leave and return between polls on the same RTP sender.
+      if (previous && owner.metrics) {
+        for (const [key, sample] of owner.metrics) {
+          if (sample.media?.trackIdentifier === previous.id || sample.sound?.trackIdentifier === previous.id) owner.metrics.delete(key);
+        }
+      }
       binding.source = source;
       binding.attemptedSize = undefined;
-      binding.capture = isolated && source.kind === "video" && owner.profile ? { track: next, profile: owner.profile } : undefined;
-      binding.limitation = undefined;
+      // The clone inherited the ceiling from before replaceTrack, even if the owner changed it while waiting.
+      binding.capture = isolated && profile ? { track: next, profile } : undefined;
       retained = true;
       pooled?.dispose();
       if (isolated && next.readyState === "ended") throw new Error("Replacement video track ended");
-      const attached = this.attachPool(id, owner, binding);
+      const attached = this.attachPool(owner, binding);
       if (armStartup && attached?.carrierScale() === undefined) {
-        binding.startup = { baseline };
-        this.observeStartup(id, owner, binding);
+        // The old source can encode until replaceTrack completes. Sample now without
+        // delaying startup protection or the next replacement on this queue.
+        binding.startup = new StartupFrames(previous ? binding.sender : undefined);
+        this.observeStartup(owner, binding);
       }
-      if (source.kind === "video" && owner.profile) await this.applyVideoProfile(id, owner, binding, owner.profile);
-      if (!this.ownsSender(id, owner, binding)) return;
-      this.commitSenderTrack(binding.sender);
+      if (source.kind === "video" && owner.profile) await this.applyVideoProfile(owner, binding, owner.profile);
     } finally {
       if (isolated) {
         if (!retained) stopSenderVideoTrack(next);
-        if ((retained || !this.ownsSender(id, owner, binding)) && previous !== next && previous !== binding.encoded?.track) stopSenderVideoTrack(previous);
+        if ((retained || !this.ownsSender(owner, binding)) && previous !== next && previous !== binding.encoded?.track) stopSenderVideoTrack(previous);
       }
     }
   }
 
-  private async applyAudioBitrate(id: string, owner: OutgoingBinding, binding: SenderBinding): Promise<void> {
-    if (!this.ownsSender(id, owner, binding)) return;
+  private async applyAudioBitrate(owner: OutgoingBinding, binding: SenderBinding): Promise<void> {
+    if (!this.ownsSender(owner, binding)) return;
     const sender = binding.sender;
     const parameters = sender.getParameters();
     if (!parameters.encodings.length) return;
     try { await waitForConnectionOperation(binding.lifetime.signal, () => configureAudioSender(sender, owner.audioBitrate!)); }
-    catch (error) { if (this.ownsSender(id, owner, binding)) debugError("webrtc", "audio-bitrate-failed", error, { ...this.options.identity, flowId: id }); }
+    catch (error) { if (this.ownsSender(owner, binding)) debugError("webrtc", "audio-bitrate-failed", error, { ...this.options.identity, flowId: owner.id }); }
   }
 
-  private addSender(id: string, owner: OutgoingBinding, source: MediaStreamTrack, codec?: BrowserVideoCodecPreference, allowPool = true): SenderBinding {
+  private addSender(owner: OutgoingBinding, source: MediaStreamTrack, codec?: BrowserVideoCodecPreference, allowPool = true): SenderBinding {
     const video = owner.kind === "screen" && source.kind === "video";
     const profile = owner.profile;
     const layered = !!this.options.canReceiveVideoLayers;
@@ -904,44 +1095,59 @@ export class ChannelTransport {
     const encodings = video && profile ? screenShareEncodings(profile, source.getSettings(), layered, owner.fixedVideoCodec)
       : layered ? [{ rid: "q", scaleResolutionDownBy: 2 }, { rid: "h", scaleResolutionDownBy: 1 }] : [{}];
     if (!layered) delete encodings[0].rid;
-    const switchable = video && codec && !owner.fixedVideoCodec
+    // A strict first offer must not negotiate an alternative before sender readback.
+    const lockedCodec = video && codec?.strict ? codec.primary : undefined;
+    const switchable = video && codec && !lockedCodec && !owner.fixedVideoCodec
       ? switchableCodecPreferences(codec.primary) : undefined;
     if (switchable) for (const encoding of encodings) Object.assign(encoding, { codec: switchable[0] });
-    const track = video ? this.cloneVideo(id, owner, source) : source;
+    const track = video ? this.cloneVideo(owner, source) : source;
     let binding: SenderBinding | undefined;
     try {
+      // If the first m-section is rejected, Chromium cannot move RTCP mux
+      // onto the bundled data channel. Keep an independent, silent RTP section.
+      if (owner.kind === "screen" && codec?.strict && !this.pc.localDescription && !this.pc.remoteDescription
+        && !this.pc.getTransceivers().length) {
+        this.pc.addTransceiver("audio", { direction: "inactive" });
+      }
       const transceiver = this.pc.addTransceiver(track, { direction: "sendonly", streams: [owner.stream],
         ...(video ? { sendEncodings: encodings } : {}) });
       const sender = transceiver.sender;
       const actual = (switchable || pooled) ? sender.getParameters().encodings as Array<RTCRtpEncodingParameters & { codec?: RTCRtpCodec }> : undefined;
-      const codecSelection = !!(actual && codec && actual.length === encodings.length && actual.every(e => e.codec && matchesVideoCodec(e.codec, codec.primary)));
-      binding = { sender, transceiver, source, codecSelection,
+      const codecSelection = !!(!lockedCodec && actual && codec && actual.length === encodings.length && actual.every(e => e.codec && matchesVideoCodec(e.codec, codec.primary)));
+      binding = { sender, transceiver, source, codecSelection, lockedCodec,
         initialCodec: codecSelection ? codec : undefined, lifetime: new AbortController(),
         ...(video && profile ? { capture: { track, profile } } : {}) };
+      let offered: RTCRtpCodec[] | undefined;
       if (switchable && codecSelection) transceiver.setCodecPreferences(switchable);
-      else if (video && codec && !applyVideoCodecPreference(transceiver, codec)) throw new Error("video_codec_unsupported");
+      else if (video && codec) {
+        offered = applyVideoCodecPreference(transceiver, codec);
+        if (!offered) {
+          if (lockedCodec) throw new UnsupportedVideoCodec("video_codec_unsupported");
+          throw new Error("video_codec_unsupported");
+        }
+      }
       const selectedCodec = actual?.[0]?.codec;
-      // Without per-encoding codec readback, the pool checks the negotiated codec from its stats.
-      if (pooled && (!selectedCodec || supportsPoolCodec(selectedCodec))) {
+      // With no encoding readback, only claim the stream if a pooled format is possible.
+      if (pooled && (!offered || offered.some(supportsPoolCodec)) && (!selectedCodec || supportsPoolCodec(selectedCodec))) {
         // Attach synchronously while the encoded stream is still claimable.
         const active = binding;
         try {
           binding.encoded = new BrowserEncodingOutput(sender, () => {
-            if (this.ownsSender(id, owner, active)) this.failOutput(id, owner);
-          }, { flowId: id });
+            if (this.ownsSender(owner, active)) this.retireOutput(owner);
+          }, { flowId: owner.id });
         } catch (error) {
           this.removeSender(binding);
           binding = undefined;
-          debugError("webrtc", "encoding-pool-attach-failed", error, { ...this.options.identity, flowId: id });
-          return this.addSender(id, owner, source, codec, false);
+          debugError("webrtc", "encoding-pool-attach-failed", error, { ...this.options.identity, flowId: owner.id });
+          return this.addSender(owner, source, codec, false);
         }
         binding.encoded.setPaused(owner.paused);
-        this.attachPool(id, owner, binding);
+        this.attachPool(owner, binding);
       }
       if (video && profile) {
         const added = binding;
-        if (added.pooled?.carrierScale() === undefined && needsStartupVideoProfile(profile)) added.startup = {};
-        this.enqueue(() => this.applyVideoProfile(id, owner, added, profile));
+        if (added.pooled?.carrierScale() === undefined && needsStartupVideoProfile(profile)) added.startup = new StartupFrames();
+        this.enqueue(() => this.applyVideoProfile(owner, added, profile));
       }
       return binding;
     } catch (error) {
@@ -951,243 +1157,21 @@ export class ChannelTransport {
     }
   }
 
-  /** The better family this sender sends, where the format chosen for it is a better picture's. */
-  private betterCodec(binding: SenderBinding): BetterVideoCodec | undefined {
-    const encodings = binding.sender.getParameters().encodings as Array<RTCRtpEncodingParameters & { codec?: RTCRtpCodec }>;
-    return BETTER_VIDEO_CODECS.find(family => encodings.length > 0
-      && encodings.every(encoding => encoding.codec && matchesVideoCodec(encoding.codec, family)));
-  }
-
-  /**
-   * Ends a trial its flow no longer allows, then offers one where a viewer has proved a floor not yet judged. One trial a pair.
-   * A receiver that takes layers is Native: it forwards what it receives and proves nothing itself, so it is declared supplies.
-   */
-  private reviewPicture(): void {
-    if (this.closed) return;
-    if (this.options.canReceiveVideoLayers) { this.reviewSupplies(); return; }
-    if (this.trial && !(this.pc.connectionState === "connected" && this.trial.owner.better === "offer"
-      && !this.trial.owner.editing && this.trial.owner.codec?.better.includes(this.trial.family))) this.endTrial(this.trial, false);
-    if (!this.dueFloor()) return;
-    // Offered from the queue, where no offer of this side is being made: the next one carries the candidate whole.
-    this.enqueue(async () => {
-      const initial = this.dueFloor();
-      if (!initial) return;
-      const [flowId, owner, floor, family, codecs] = initial;
-      const source = floor.source, profile = owner.profile!, mode = owner.codec!;
-      const stillDue = () => {
-        if (this.closed || this.pendingOffer || this.pc.signalingState !== "stable") return false;
-        const due = this.dueFloor();
-        if (!due) return false;
-        if (due[1] === owner && due[2] === floor && due[3] === family && floor.source === source
-          && owner.profile === profile && owner.codec?.primary === mode.primary) return true;
-        this.reviewPicture();
-        return false;
-      };
-      const granted = await this.granted(floor, profile);
-      if (!stillDue()) return;
-      this.offerPicture(flowId, owner, floor, family, codecs, granted);
-    });
-  }
-
-  /**
-   * What the SDK grants this floor now, no more than the flow's ceiling. A report that names no grant, or a grant of
-   * nothing, measures no pair: the flow's ceiling stands in, and the trial is held to the flow's own low layer.
-   */
-  private async granted(floor: SenderBinding, profile: VideoSenderProfile): Promise<number> {
-    const report = await waitForConnectionOperation(floor.lifetime.signal, () => floor.sender.getStats()).catch(() => undefined);
-    return (report && nativeVideoBudget(videoOutbound(report), profile.maxBitrate)) || profile.maxBitrate;
-  }
-
-  /**
-   * The settings a sender is held to, on its connection and in the pool that may encode for it: the flow's, or the
-   * trial's for a candidate that is not the flow's picture yet.
-   */
-  private held(binding: SenderBinding, profile: VideoSenderProfile): VideoSenderProfile {
-    return this.trial?.candidate === binding ? trialProfile(profile, this.trial.granted) : profile;
-  }
-
-  /** The first flow that may be offered a better picture now, with the family and the formats its candidate would carry. */
-  private dueFloor(): [string, OutgoingBinding, SenderBinding, BetterVideoCodec, RTCRtpCodec[]] | undefined {
-    if (this.trial || this.pc.connectionState !== "connected") return;
-    for (const [id, owner] of this.sending) {
-      const floor = owner.senders.find(binding => binding.source.kind === "video");
-      // A floor already sending a better picture has moved: its viewer proved that picture.
-      if (owner.better !== "offer" || owner.editing || owner.failed || owner.replacement || !owner.profile || !owner.codec || !floor || !floor.codecSelection
-        || floor.source.readyState !== "live" || !this.stableSenders?.has(floor.sender) || this.betterCodec(floor)) continue;
-      for (const family of this.untried(owner.codec, owner.profile, floor)) {
-        const codecs = betterCodecPreferences(owner.codec.primary, family);
-        if (codecs) return [id, owner, floor, family, codecs];
-      }
-    }
-  }
-
-  /** The better families a choice tries that this floor's source and these settings are not judged for, in the order they are tried. */
-  private untried(codec: BrowserVideoCodecPreference, profile: VideoSenderProfile, floor: SenderBinding): BetterVideoCodec[] {
-    const judged = floor.tried?.source === floor.source && videoQualitySettingsEqual(floor.tried.profile, profile) ? floor.tried.families : [];
-    return codec.better.filter(family => !judged.includes(family));
-  }
-
-  /** Judges a family for a source and settings, beside those already judged for the same. */
-  private judge(floor: SenderBinding, source: MediaStreamTrack, profile: VideoSenderProfile, family: BetterVideoCodec): void {
-    const judged = floor.tried?.source === source && videoQualitySettingsEqual(floor.tried.profile, profile) ? floor.tried.families : [];
-    floor.tried = { source, profile, families: [...judged.filter(other => other !== family), family] };
-  }
-
-  /**
-   * A sender of a better family beside a floor, on a stream of its own. It carries no track, so sends nothing, until
-   * its receiver takes it. Its section is sendonly from the start: a Browser's section names its stream only while it
-   * offers to send (RFC 8829, 5.2.1), and a receiver that has not asked for it declines it in its answer.
-   */
-  private betterSender(profile: VideoSenderProfile, floor: SenderBinding, family: BetterVideoCodec, codecs: RTCRtpCodec[]): SenderBinding {
-    const encodings = screenShareEncodings(profile, floor.source.getSettings(), false);
-    delete encodings[0].rid;
-    Object.assign(encodings[0], { codec: codecs[0] });
-    const stream = new MediaStream();
-    const transceiver = this.pc.addTransceiver("video", { direction: "sendonly", streams: [stream], sendEncodings: encodings });
-    try {
-      transceiver.setCodecPreferences(codecs);
-      const actual = transceiver.sender.getParameters().encodings as Array<RTCRtpEncodingParameters & { codec?: RTCRtpCodec }>;
-      if (actual.length !== 1 || !actual[0].codec || !matchesVideoCodec(actual[0].codec, family)) throw new Error("video_codec_unsupported");
-    } catch (error) {
-      this.stopTransceiver(transceiver);
-      throw error;
-    }
-    return { sender: transceiver.sender, transceiver, source: floor.source, codecSelection: true, lifetime: new AbortController(), stream };
-  }
-
-  private offerPicture(id: string, owner: OutgoingBinding, floor: SenderBinding, family: BetterVideoCodec, codecs: RTCRtpCodec[], granted: number): void {
-    let made: SenderBinding | undefined;
-    try {
-      const candidate = made = this.betterSender(trialProfile(owner.profile!, granted), floor, family, codecs);
-      if (this.options.videoPool && supportsBrowserEncoding() && supportsPoolCodec(codecs[0])) candidate.encoded = new BrowserEncodingOutput(candidate.sender, () => {
-        if (this.ownsSender(id, owner, candidate)) this.failSender(id, owner, candidate);
-      }, { flowId: id });
-      owner.senders.push(candidate);
-      this.trial = { flowId: id, owner, floor, candidate, family, granted, accepted: false, started: false,
-        deadline: setTimeout(() => { if (this.trial?.candidate === candidate) this.endTrial(this.trial, true); }, SCREEN_PREPARE_MS) };
-      // After a local offer that failed the connection's own request for one is not heard: the candidate asks.
-      this.retryOffer();
-    } catch (error) {
-      if (made) this.stopTransceiver(made.transceiver);
-      this.judge(floor, floor.source, owner.profile!, family);
-      debugError("webrtc", "picture-offer-failed", error, { ...this.options.identity, flowId: id, family });
-      // No offer of this side follows a candidate that was never made: the next family is looked for here.
-      this.reviewPicture();
-    }
-  }
-
-  /** The answer to the offer that carried the trial: the viewer took it, or the trial is over. */
-  private pictureAnswered(payload: ChannelSignal): void {
-    const trial = this.trial;
-    if (!trial?.offered || trial.offered.exchangeId !== payload.exchangeId) return;
-    const { flowId: id, owner, candidate } = trial, receipt = payload.picture;
-    if (receipt?.state !== "accepted" || !samePictureAttempt(trial.offered, receipt) || !this.stableSenders?.has(candidate.sender)
-      || !candidate.sender.getParameters().codecs.some(codec => matchesVideoCodec(codec, trial.family))) { this.endTrial(trial, true); return; }
-    trial.accepted = true;
-    if (trial.started) return;
-    trial.started = true;
-    this.enqueue(async () => {
-      if (this.trial !== trial) return;
-      // The candidate takes its picture as any sender takes a new source; a copy it did not take is released there.
-      try { await this.replaceSource(id, owner, candidate, candidate.source); }
-      catch (error) {
-        debugError("webrtc", "picture-start-failed", error, { ...this.options.identity, flowId: id });
-        this.endTrial(trial, true);
-      }
-    });
-  }
-
-  /** The viewer's word on the picture it accepted: shown, so it becomes the flow's video and the floor retires, or failed. */
-  private pictureReceipt(receipt: PictureSignal): void {
-    const trial = this.trial;
-    if (!trial?.offered || !samePictureAttempt(trial.offered, receipt) || (receipt.state !== "presented" && receipt.state !== "failed")) return;
-    if (receipt.state === "failed" || !trial.accepted) { this.endTrial(trial, true); return; }
-    clearTimeout(trial.deadline);
-    this.trial = undefined;
-    // Sound stays on the flow's first stream, and the flow now names both. What its viewer judged stays with the flow's picture.
-    trial.candidate.tried = trial.floor.tried;
-    trial.owner.senders = trial.owner.senders.filter(binding => binding !== trial.floor);
-    this.removeSender(trial.floor);
-    // The picture it now is takes the flow's whole ceiling.
-    this.enqueue(async () => { if (trial.owner.profile) await this.applyVideoProfile(trial.flowId, trial.owner, trial.candidate, trial.owner.profile); });
-    this.offer();
-  }
-
-  /** Withdraws the candidate. A trial the viewer judged or that ran out its wait is spent: its family is not offered again, and the next one is. */
-  private endTrial(trial: PictureTrial, spent: boolean): void {
-    if (this.trial !== trial) return;
-    if (spent) this.judge(trial.floor, trial.floor.source, trial.owner.profile!, trial.family);
-    trial.owner.senders = trial.owner.senders.filter(binding => binding !== trial.candidate);
-    this.removeOptionalSender(trial.candidate);
-  }
-
-  /**
-   * Declares beside each floor the better pictures its carrier may ask for: one sender a family the flow's choice
-   * tries, this Browser can send and this source and settings are not judged for. The carrier asks and stops asking
-   * by the direction of that section, and proves the picture with its own page. This side learns only whether it is
-   * asked, and a supply lives while its flow, source and choice do.
-   */
-  private reviewSupplies(): void {
-    let changed = false;
-    for (const [id, owner] of this.sending) {
-      const floor = owner.senders.find(binding => binding.source.kind === "video" && !binding.supply), profile = owner.profile;
-      const families = floor && profile && owner.codec && owner.better && !owner.failed && !owner.replacement
-        ? this.untried(owner.codec, profile, floor) : [];
-      for (const binding of owner.senders) if (binding.supply && !families.includes(binding.supply)) {
-        this.endSupply(owner, binding);
-        changed = true;
-      }
-      if (!floor || !profile) continue;
-      for (const family of families) {
-        const codecs = owner.senders.some(binding => binding.supply === family) ? undefined : supplyCodecPreferences(family);
-        if (!codecs) continue;
-        try {
-          const supply = this.betterSender(profile, floor, family, codecs);
-          supply.supply = family;
-          owner.senders.push(supply);
-          changed = true;
-        } catch (error) {
-          this.judge(floor, floor.source, profile, family);
-          debugError("webrtc", "supply-declare-failed", error, { ...this.options.identity, flowId: id, family });
-        }
-      }
-    }
-    // After a local offer that failed the connection's own request for one is not heard: what changed here asks.
-    if (changed) this.retryOffer();
-  }
-
-  /** A supply its receiver asks for takes its picture as any sender takes a new source. */
-  private async startSupply(id: string, owner: OutgoingBinding, supply: SenderBinding): Promise<void> {
-    if (!this.ownsSender(id, owner, supply) || supply.sender.track || !sectionSends(supply.transceiver)) return;
-    try { await this.replaceSource(id, owner, supply, supply.source); }
-    catch (error) {
-      debugError("webrtc", "supply-start-failed", error, { ...this.options.identity, flowId: id, family: supply.supply });
-      this.endSupply(owner, supply, true);
-    }
-  }
-
-  /** Withdraws a supply's declaration. One this side could not start or hold is judged, and its family is not declared again. */
-  private endSupply(owner: OutgoingBinding, supply: SenderBinding, spent = false): void {
-    if (!owner.senders.includes(supply)) return;
-    const floor = owner.senders.find(binding => binding.source.kind === "video" && !binding.supply);
-    if (spent && floor && owner.profile) this.judge(floor, floor.source, owner.profile, supply.supply!);
-    owner.senders = owner.senders.filter(binding => binding !== supply);
-    this.removeOptionalSender(supply);
-  }
-
   /** Pool handoffs use the same queue as SDP, without turning a failed handoff into a pair failure. */
-  private senderOperation<T>(operation: () => Promise<T>): Promise<T> {
-    const work = this.operations.then(operation);
+  private senderOperation<T>(operation: () => Promise<T>, signal?: AbortSignal): Promise<T> {
+    const turn = this.operations;
+    const work = turn.then(operation);
     this.operations = work.then(() => {}, () => {});
-    return work;
+    // Only the wait for a turn is cancellable here. Once started, the sender owns its write and its errors.
+    return signal ? waitForConnectionOperation(signal, () => turn).then(() => work) : work;
   }
 
-  private attachPool(id: string, owner: OutgoingBinding, binding: SenderBinding): BrowserPooledSender | null | undefined {
+  private attachPool(owner: OutgoingBinding, binding: SenderBinding): BrowserPooledSender | null | undefined {
     const encoded = binding.encoded, pool = this.options.videoPool;
     if (!encoded || !pool || !owner.profile) return;
     const source = binding.source, sender = binding.sender;
     let member: BrowserPooledSender | null = null;
-    const owns = () => this.ownsSender(id, owner, binding) && binding.source === source && binding.pooled === member;
+    const owns = () => this.ownsSender(owner, binding) && binding.source === source && binding.pooled === member;
     const requestKey = () => this.senderOperation(async () => {
       if (!owns()) return;
       const request = sender.setParameters as (parameters: RTCRtpSendParameters,
@@ -1195,88 +1179,113 @@ export class ChannelTransport {
       await waitForConnectionOperation(binding.lifetime.signal,
         () => request.call(sender, sender.getParameters(), { encodingOptions: [{ keyFrame: true }] }));
     });
-    member = pool.create(source, sender, this.pc, this.held(binding, owner.profile), encoded,
+    member = pool.create(source, sender, this.pc, owner.profile, encoded,
       () => this.senderOperation(async () => {
         if (!owns()) return false;
         const previous = sender.track!;
         const previousScale = previous === encoded.track
           ? Math.max(1, (previous.getSettings?.().width ?? BROWSER_CARRIER_SIZE) / BROWSER_CARRIER_SIZE)
           : undefined;
+        const captureProfile = owner.profile!;
         const useCarrier = member?.carrierScale() !== undefined;
         const next = useCarrier ? encoded.track
-          : previous === encoded.track ? this.cloneVideo(id, owner, source) : previous;
-        const switchingToCarrier = next === encoded.track && previous !== encoded.track;
+          : previous === encoded.track ? this.cloneVideo(owner, source) : previous;
+        // A pause can end and resume while the carrier is being configured.
+        // Keep the ordinary source's progress off the temporary track until the handoff settles.
+        const previousStartup = useCarrier && previous !== next ? binding.startup : undefined;
+        if (previousStartup) finishStartup(binding);
         let parametersApplied = false;
         try {
           next.enabled = !owner.paused;
-          if (next !== encoded.track && !owner.fixedVideoCodec) await waitForConnectionOperation(binding.lifetime.signal, () => applyVideoCaptureProfile(next, owner.profile!));
+          if (next !== encoded.track && !owner.fixedVideoCodec) await waitForConnectionOperation(binding.lifetime.signal, () => applyVideoCaptureProfile(next, captureProfile));
           if (!owns()) return false;
-          if (switchingToCarrier) encoded.beginCarrierSwitch();
-          if (next !== previous) await waitForConnectionOperation(binding.lifetime.signal, () => sender.replaceTrack(next));
+          if (next !== previous) {
+            await replaceSenderTrack(binding, next);
+            owner.limitation = undefined;
+          }
           const nextScale = member?.carrierScale();
           const nextStartup = nextScale === undefined && !!binding.startup;
           const applied = await waitForConnectionOperation(binding.lifetime.signal,
-            () => configureVideoSender(sender, this.held(binding, owner.profile!), nextScale, nextStartup));
+            () => configureVideoSender(sender, owner.profile!, nextScale, nextStartup));
           parametersApplied = true;
           if (applied.mismatches.length) throw new Error("capture_quality_unsupported");
           if (!owns()) return false;
           if (next.readyState === "ended") throw new Error("Replacement video track ended");
-          if (next === encoded.track) finishStartup(binding);
-          binding.capture = next !== encoded.track && next !== binding.source ? { track: next, profile: owner.profile! } : undefined;
-          this.commitSenderTrack(sender);
+          binding.capture = next !== encoded.track && next !== binding.source ? { track: next, profile: captureProfile } : undefined;
           if (previous !== next && previous !== encoded.track) stopSenderVideoTrack(previous);
           owner.metrics = undefined;
           return true;
         } catch (error) {
-          if (switchingToCarrier) encoded.cancelCarrierSwitch();
           if (owns() && (sender.track !== previous || parametersApplied)) {
             try {
               binding.capture = undefined;
-              if (sender.track !== previous) await waitForConnectionOperation(binding.lifetime.signal, () => sender.replaceTrack(previous));
+              if (sender.track !== previous) await replaceSenderTrack(binding, previous);
               if (owns() && parametersApplied) {
-                const startup = previousScale === undefined && !!binding.startup;
+                const startup = previousScale === undefined && !!(previousStartup ?? binding.startup);
                 const restored = await waitForConnectionOperation(binding.lifetime.signal,
-                  () => configureVideoSender(sender, this.held(binding, owner.profile!), previousScale, startup));
+                  () => configureVideoSender(sender, owner.profile!, previousScale, startup));
                 if (restored.mismatches.length) throw new Error("capture_quality_unsupported");
               }
-            } catch { if (owns()) this.failSender(id, owner, binding); }
+            } catch { if (owns()) this.retireOutput(owner); }
           }
-          if (owns()) debugError("webrtc", "pooled-carrier-failed", error, { ...this.options.identity, flowId: id });
+          if (owns()) debugError("webrtc", "pooled-carrier-failed", error, { ...this.options.identity, flowId: owner.id });
           return false;
         } finally {
+          if (previousStartup && owns() && sender.track === previous) {
+            binding.startup = previousStartup;
+            this.observeStartup(owner, binding);
+          }
           if (next !== encoded.track && next !== previous && (!owns() || sender.track !== next)) stopSenderVideoTrack(next);
           if (!owns() && previous !== encoded.track) stopSenderVideoTrack(previous);
         }
-      }), requestKey, () => { if (owns()) this.failSender(id, owner, binding); });
+      }), requestKey, () => { if (owns()) this.retireOutput(owner); },
+      () => !!owner.editing || !!binding.queuedProfile);
     binding.pooled = member;
     if (!member) encoded.passthrough(requestKey);
     member?.setPaused(owner.paused);
     return member;
   }
 
-  private async applyPaused(id: string, owner: OutgoingBinding, binding: SenderBinding): Promise<void> {
-    if (!this.ownsSender(id, owner, binding)) return;
+  private setPaused(owner: OutgoingBinding, paused: boolean): void {
+    if (owner.paused === paused) return;
+    owner.paused = paused;
+    // A limited window covers only time the copy was sent.
+    owner.limitation = undefined;
+    for (const sender of owner.senders) {
+      interruptProgress(sender);
+      if (sender.sender.track && sender.sender.track !== sender.source) sender.sender.track.enabled = !paused;
+      this.observeStartup(owner, sender);
+      sender.encoded?.setPaused(paused);
+      sender.pooled?.setPaused(paused);
+      this.enqueue(() => this.applyPaused(owner, sender));
+    }
+  }
+
+  private async applyPaused(owner: OutgoingBinding, binding: SenderBinding): Promise<void> {
+    if (!this.ownsSender(owner, binding)) return;
     const sender = binding.sender;
-    const paused = owner.paused;
+    // A returning voice must not resume its former microphone while replaceTrack is pending.
+    const paused = owner.paused || !!(owner.voice && owner.replacement && !owner.replacement.includes(binding.source));
     binding.encoded?.setPaused(paused);
     binding.pooled?.setPaused(paused);
     if (sender.track && sender.track !== binding.source) sender.track.enabled = !paused;
     try {
       const parameters = sender.getParameters();
-      if (!parameters.encodings.length) return;
-      let active = this.pausedEncodings.get(sender);
-      if (paused && !active) {
-        active = parameters.encodings.map(encoding => encoding.active ?? true);
-        this.pausedEncodings.set(sender, active);
-      }
-      if (!active) return;
-      parameters.encodings.forEach((encoding, index) => { encoding.active = !paused && (active![index] ?? true); });
+      if (owner.voice && paused && !parameters.encodings.length) throw new Error("Voice pause has no encoding");
+      // An App repeats in every answer the layer states of the first offer it read, and the browser applies them.
+      // Compare with what the sender says now: that old pause must not outlast the resume.
+      if (parameters.encodings.every(encoding => (encoding.active ?? true) !== paused)) return;
+      for (const encoding of parameters.encodings) encoding.active = !paused;
+      if (owner.voice && paused) owner.pausingVoice = true;
       await waitForConnectionOperation(binding.lifetime.signal, () => sender.setParameters(parameters));
-      if (!paused) this.pausedEncodings.delete(sender);
-    } catch (error) { if (this.ownsSender(id, owner, binding)) debugError("webrtc", "sender-pause-failed", error, { ...this.options.identity, flowId: id }); }
+    } catch (error) {
+      if (!this.ownsSender(owner, binding)) return;
+      debugError("webrtc", "sender-pause-failed", error, { ...this.options.identity, flowId: owner.id });
+      if (owner.voice && paused && owner.paused) this.retireOutput(owner);
+    } finally { owner.pausingVoice = false; }
   }
 
-  private async applySenderCaptureProfile(owner: OutgoingBinding, binding: SenderBinding, profile: VideoSenderProfile): Promise<void> {
+  private async applySenderCaptureProfile(owner: OutgoingBinding, binding: SenderBinding, profile: VideoSenderProfile, restoring = false): Promise<void> {
     const track = binding.sender.track;
     if (owner.fixedVideoCodec || !track || track === binding.source || track === binding.encoded?.track) return;
     if (binding.capture?.track === track && sameCaptureCeiling(binding.capture.profile, profile)) return;
@@ -1284,22 +1293,30 @@ export class ChannelTransport {
       await waitForConnectionOperation(binding.lifetime.signal, () => applyVideoCaptureProfile(track, profile));
       if (binding.sender.track === track) binding.capture = { track, profile };
     } catch (error) {
+      // A clone may have accepted the edit before its sender refused it. The old
+      // output profile alone cannot restore that track on the next refresh.
+      if (restoring && binding.capture?.track === track && binding.sender.track === track && this.ownsSender(owner, binding)) {
+        debugError("webrtc", "quality-rollback-failed", error, { ...this.options.identity, flowId: owner.id });
+        this.retireOutput(owner);
+      }
       binding.capture = undefined;
       throw error;
     }
   }
 
-  private async applyVideoProfile(id: string, owner: OutgoingBinding, binding: SenderBinding, profile: VideoSenderProfile): Promise<void> {
-    const current = () => this.ownsSender(id, owner, binding);
-    if (!current()) return;
+  private async applyVideoProfile(owner: OutgoingBinding, binding: SenderBinding, profile: VideoSenderProfile): Promise<void> {
+    const current = () => this.ownsSender(owner, binding);
+    // An offered picture already has sendEncodings. replaceSource applies the
+    // latest profile once the receiver asks for the track.
+    if (!current() || !binding.sender.track) return;
     const sender = binding.sender;
     const layers = sender.getParameters().encodings.length;
     if (!layers) return;
     try {
       // Automatic projection owns no applied-setting acknowledgement. Pool
       // completion may need a carrier handoff on this same sender queue.
-      void binding.pooled?.updateProfile(this.held(binding, profile)).catch(error => {
-        if (current()) debugError("webrtc", "video-quality-failed", error, { ...this.options.identity, flowId: id });
+      void binding.pooled?.updateProfile(profile).catch(error => {
+        if (current()) debugError("webrtc", "video-quality-failed", error, { ...this.options.identity, flowId: owner.id });
       });
       await this.applySenderCaptureProfile(owner, binding, profile);
       if (!current()) return;
@@ -1307,30 +1324,30 @@ export class ChannelTransport {
         binding.attemptedSize = senderSize(binding, profile, layers);
       }
       const applied = await waitForConnectionOperation(binding.lifetime.signal,
-        () => configureVideoSender(sender, this.held(binding, profile), binding.pooled?.carrierScale(), !!binding.startup,
+        () => configureVideoSender(sender, profile, binding.pooled?.carrierScale(), !!binding.startup,
           owner.fixedVideoCodec ? null : binding.source));
       if (current() && applied.mismatches.length) {
-        debugEvent("webrtc", "video-quality-mismatch", { ...this.options.identity, flowId: id, parameters: applied.mismatches });
+        debugEvent("webrtc", "video-quality-mismatch", { ...this.options.identity, flowId: owner.id, parameters: applied.mismatches });
       }
     } catch (error) {
-      if (current()) debugError("webrtc", "video-quality-failed", error, { ...this.options.identity, flowId: id });
+      if (current()) debugError("webrtc", "video-quality-failed", error, { ...this.options.identity, flowId: owner.id });
     }
   }
 
-  private observeStartup(id: string, owner: OutgoingBinding, binding: SenderBinding): void {
+  private observeStartup(owner: OutgoingBinding, binding: SenderBinding): void {
     const pending = binding.startup;
     if (!pending) return;
     if (owner.paused) {
-      pending.observer?.abort();
-      pending.observer = undefined;
+      pending.stopObserving();
       return;
     }
-    if (pending.observer || !this.stableSenders?.has(binding.sender)) return;
-    const { baseline } = pending;
+    if (pending.observer || !this.stableSenders?.has(binding)) return;
     const startup = pending.observer = new AbortController();
     let timer: ReturnType<typeof setTimeout>;
+    let deadline: ReturnType<typeof setTimeout> | undefined;
     startup.signal.addEventListener("abort", () => {
       clearTimeout(timer);
+      clearTimeout(deadline);
       binding.source.removeEventListener("ended", ended);
       track?.removeEventListener("ended", ended);
     }, { once: true });
@@ -1339,101 +1356,186 @@ export class ChannelTransport {
     binding.source.addEventListener("ended", ended, { once: true });
     track?.addEventListener("ended", ended, { once: true });
     if (binding.source.readyState === "ended" || track?.readyState === "ended") return ended();
-    const sample = async () => {
-      if (startup.signal.aborted) return;
-      const frames = await this.encodedVideoFrames(binding, startup.signal);
-      if (startup.signal.aborted) return;
-      let encoded = 0;
-      for (const [stream, count] of frames) {
-        // A new sender starts at zero. replaceTrack can retain each RTP stream's
-        // counter, so an unknown one needs a first sample before counting progress.
-        const before = baseline ? baseline.get(stream) : 0;
-        if (before === undefined) {
-          baseline?.set(stream, count);
-          continue;
-        }
-        if (count < before) baseline?.set(stream, 0);
-        encoded = Math.max(encoded, count < before ? count : count - before);
-      }
-      if (encoded < STARTUP_VIDEO_ENCODED_FRAMES) {
-        timer = setTimeout(sample, STARTUP_FRAME_SAMPLE_MS);
-        return;
-      }
+    const release = (decision?: ReturnType<typeof screenStartupSample>) => {
       void this.senderOperation(async () => {
-        if (startup.signal.aborted || !this.ownsSender(id, owner, binding)) return;
+        if (startup.signal.aborted || !this.ownsSender(owner, binding)) return;
+        if (decision) debugEvent("webrtc", "screen-startup", decision);
         finishStartup(binding);
-        if (owner.profile) await this.applyVideoProfile(id, owner, binding, owner.profile);
+        if (owner.profile) await this.applyVideoProfile(owner, binding, owner.profile);
       });
+    };
+    const expired = () => release(screenStartupSample(binding.sender, "deadline"));
+    // Switching to balanced can restart initial drops while the target is
+    // rising. The deadline survives pause and runs even if getStats stalls.
+    const observe = () => {
+      if (pending.releaseBy !== undefined && deadline === undefined) {
+        const remaining = pending.releaseBy - performance.now();
+        if (remaining <= 0) return expired();
+        deadline = setTimeout(expired, remaining);
+      }
+      timer = setTimeout(sample, STARTUP_FRAME_SAMPLE_MS);
+    };
+    const sample = async () => {
+      const progress = this.senderProgress(owner.id);
+      const report = await waitForConnectionOperation(startup.signal,
+        () => pending.read(binding.sender, startup.signal)).catch(() => undefined);
+      if (startup.signal.aborted || !this.ownsSender(owner, binding)) return;
+      if (report) {
+        // A carrier handoff can still roll back to this track.
+        if (binding.sender.track !== track) return observe();
+        if (owner.fixedVideoCodec || this.options.canReceiveVideoLayers || owner.profile?.degradationPreference !== "balanced") return release();
+        const row = videoOutbound(report, false);
+        if (!row || row.active === false) return release();
+        const ceiling = owner.profile.maxBitrate;
+        const low = lowStartupTarget(report, ceiling, row);
+        if (low && pending.releaseBy !== undefined) return observe();
+        if (low) pending.releaseBy = performance.now() + STARTUP_TARGET_WAIT_MS;
+        // The sender may have stopped and resumed while getStats was pending.
+        // Only seed the ordinary copy watch within the same uninterrupted run.
+        if (progress && binding.progress === progress) debugScreenProgress(binding.sender, binding.source, report);
+        const decision = screenStartupSample(binding.sender, low ? "low-target" : "release", row, ceiling);
+        if (!low) return release(decision);
+        debugEvent("webrtc", "screen-startup", decision);
+      }
+      observe();
     };
     const connected = () => {
       if (this.pc.connectionState !== "connected") return;
       this.pc.removeEventListener("connectionstatechange", connected);
-      timer = setTimeout(sample, STARTUP_FRAME_SAMPLE_MS);
+      observe();
     };
     this.pc.addEventListener("connectionstatechange", connected, { signal: startup.signal });
     connected();
   }
 
-  /**
-   * An explicit source edit shares the negotiation queue, but cannot fail the pair. A better picture on trial is
-   * withdrawn unjudged before it, and the review after it offers one at the settings the edit leaves.
-   */
-  async configureVideo(id: string, settings: VideoSenderProfile): Promise<void> {
+  // Neither a departed viewer nor an output that already ended and was reported rolls back the source for everyone else.
+  private handleEditFailure(owner: OutgoingBinding, error: unknown): void {
+    if (owner.failed) return;
+    if (this.sending.get(owner.id) !== owner && error instanceof DOMException && error.name === "AbortError") return;
+    throw error;
+  }
+
+  /** An explicit source edit shares the negotiation queue, but cannot fail the pair. */
+  async configureVideo(id: string, settings: VideoSenderProfile, restoring = false): Promise<void> {
     const owner = this.sending.get(id);
-    if (!owner) return;
+    if (!owner || owner.failed) return;
     const profile = { ...settings, displaySource: owner.profile?.displaySource };
     owner.editing = (owner.editing ?? 0) + 1;
-    this.reviewPicture();
+    let wrote = false;
     try {
       const bindings = await this.senderOperation(async () => {
-        if (this.closed || this.sending.get(id) !== owner || owner.failed) return [];
+        if (!this.owns(owner) || owner.failed) return [];
         return owner.senders.filter(binding => binding.source.kind === "video" && binding.sender.getParameters().encodings.length);
-      });
+      }, owner.lifetime.signal);
       // A producer replacement commits through configureCarrier on the sender
       // queue. Await its acceptance outside that queue, then apply transport caps.
       await Promise.all(bindings.map(binding => binding.pooled?.updateProfile(profile)));
       await this.senderOperation(async () => {
-        if (this.closed || this.sending.get(id) !== owner || owner.failed) return;
-        for (const binding of bindings) if (this.ownsSender(id, owner, binding)) {
-          binding.limitation = undefined;
+        if (!this.owns(owner) || owner.failed) return;
+        for (const binding of bindings) if (this.ownsSender(owner, binding) && binding.sender.track) {
           binding.attemptedSize = undefined;
-          finishStartup(binding);
-          await this.applySenderCaptureProfile(owner, binding, profile);
-          if (!this.ownsSender(id, owner, binding)) continue;
+          await this.applySenderCaptureProfile(owner, binding, profile, restoring);
+          if (!this.ownsSender(owner, binding)) continue;
           const applied = await waitForConnectionOperation(binding.lifetime.signal,
-            () => configureVideoSender(binding.sender, profile, binding.pooled?.carrierScale(), false, binding.source));
+            () => configureVideoSender(binding.sender, profile, binding.pooled?.carrierScale(), !!binding.startup, binding.source));
+          // A successful write can be clamped, or a later sender can refuse
+          // the edit. Keep the committed profile until every readback agrees.
+          if (this.ownsSender(owner, binding)) wrote = true;
           if (applied.mismatches.length) throw new Error("capture_quality_unsupported");
         }
-        if (this.sending.get(id) === owner) owner.profile = profile;
-      });
+        if (this.owns(owner)) {
+          owner.profile = profile;
+          owner.refreshProfile = false;
+        }
+      }, owner.lifetime.signal);
+    } catch (error) {
+      if (wrote && this.owns(owner)) owner.refreshProfile = true;
+      this.handleEditFailure(owner, error);
     } finally {
       owner.editing--;
-      this.reviewPicture();
     }
   }
 
-  configureVideoCodec(id: string, family: BrowserVideoCodec, better: readonly BetterVideoCodec[] = []): Promise<SenderCodecOutcome[]> {
+  configureVideoCodec(id: string, family: SenderVideoCodec, vp8Fallback?: boolean, strict?: boolean, source?: AbortSignal): Promise<SenderCodecOutcome[]> {
     const owner = this.sending.get(id);
     if (!owner) return Promise.resolve([]);
-    // A candidate on trial and a supply are not the flow's picture, and a choice that no longer allows one has already ended it.
-    return Promise.all(owner.senders.filter(binding => binding.source.kind === "video" && binding !== this.trial?.candidate && !binding.supply).map(async (binding): Promise<SenderCodecOutcome> => {
+    const manual = strict ?? owner.codec?.strict;
+    // A rejected output has no live sender to edit. A new choice will attach
+    // one when the publication commits and refreshes the flow.
+    if (owner.unsupported) return Promise.resolve(manual && family === owner.unsupported ? ["refused"] : []);
+    const allowVp8 = !manual && family === "h264" && (vp8Fallback ?? owner.codec?.vp8Fallback);
+    return Promise.all(owner.senders.filter(binding => binding.source.kind === "video").map(async (binding): Promise<SenderCodecOutcome> => {
+      // A source replacement can retain the sender and its media section.
+      const signal = source ? anySignal([source, binding.lifetime.signal]) : binding.lifetime.signal;
+      if (signal.aborted) return "unavailable";
+      if (binding.lockedCodec) {
+        if (binding.lockedCodec === family || (allowVp8 && binding.lockedCodec === "vp8")) return "applied";
+        if (!await this.negotiateVideoCodecs(owner, binding, binding.lockedCodec, signal)) {
+          return signal.aborted ? "unavailable" : "refused";
+        }
+      }
       if (!binding.codecSelection) return "refused";
-      // A choice that still tries the better family a viewer proved leaves that picture. Otherwise return to the
-      // negotiated floor (allowing VP8 fallback when Auto/advanced permits it); a refused live edit keeps its working encoding.
-      const proved = this.betterCodec(binding);
-      if (proved && better.includes(proved)) return this.changeCodec(id, owner, binding, proved);
+      // Auto returns to a negotiated compatible format. A refused live edit keeps its working encoding.
       const negotiated = binding.sender.getParameters().codecs;
-      const floor = family === "h264" && owner.codec?.vp8Fallback
+      const floor = allowVp8
         ? floorVideoCodecs(family).find(candidate => negotiated.some(codec => matchesVideoCodec(codec, candidate))) ?? family
         : family;
-      return this.changeCodec(id, owner, binding, floor);
+      return this.changeCodec(owner, binding, floor, signal);
     }));
   }
 
+  /** A manual first offer named only one family. Keep it sending while the same
+   *  section negotiates alternatives. The answer needs the sender queue too. */
+  private async negotiateVideoCodecs(owner: OutgoingBinding, binding: SenderBinding, current: SenderVideoCodec, signal: AbortSignal): Promise<boolean> {
+    const preferences = switchableCodecPreferences(current);
+    if (!preferences || owner.fixedVideoCodec && !binding.relayEdit || !this.stableSenders?.has(binding)) return false;
+    try {
+      if (await this.changeCodec(owner, binding, current, signal) !== "applied") return false;
+      const exchange = await this.senderOperation(async () => {
+        if (signal.aborted || !this.ownsSender(owner, binding) || !this.stableSenders?.has(binding) ||
+            this.pc.signalingState !== "stable" || this.pendingOffer || this.localOfferFailed) return;
+        const senders = new Set([...this.sending.values()].flatMap(output => output.senders));
+        const tracks = this.outgoingTracks();
+        binding.transceiver.setCodecPreferences(preferences);
+        try {
+          await this.writeLocalOffer();
+        } catch (error) {
+          if (this.ownsSender(owner, binding)) applyVideoCodecPreference(binding.transceiver, manualVideoCodecPreference(current));
+          throw error;
+        }
+        if (this.closed) return;
+        const answer = new Promise<boolean>(answered => this.sendDescription(senders, tracks, { answered }));
+        return { answer };
+      }, signal);
+      if (!exchange) return false;
+      // A publisher can cancel a timed-out edit. A relay already follows a committed
+      // decision. While the offer waits for replay, the working section stays in use.
+      const waiting = binding.relayEdit ? signal : anySignal([signal, AbortSignal.timeout(SCREEN_PREPARE_MS)]);
+      const accepted = await waitForConnectionOperation(waiting, () => exchange.answer);
+      if (!accepted || signal.aborted || !this.ownsSender(owner, binding) || !this.stableSenders?.has(binding)) return false;
+      const codecs = binding.sender.getParameters().codecs;
+      if (!codecs.some(codec => matchesVideoCodec(codec, current))) return false;
+      // The relay keeps its old lock until the target parameter has been read back.
+      if (!binding.relayEdit) binding.lockedCodec = undefined;
+      binding.codecSelection = true;
+      return true;
+    } catch (error) {
+      if (!signal.aborted) debugError("webrtc", "codec-offer-failed", error, { ...this.options.identity, flowId: owner.id });
+      return false;
+    }
+  }
+
   /** Moves one sender to a family its section negotiated, through the pool where one may encode for it. */
-  private async changeCodec(id: string, owner: OutgoingBinding, binding: SenderBinding, target: SenderVideoCodec): Promise<SenderCodecOutcome> {
-    const apply = () => this.senderOperation(async (): Promise<SenderCodecOutcome> =>
-      this.ownsSender(id, owner, binding) ? changeSenderCodec(binding.sender, target, binding.lifetime.signal) : "unavailable");
+  private async changeCodec(owner: OutgoingBinding, binding: SenderBinding, target: SenderVideoCodec, signal: AbortSignal): Promise<SenderCodecOutcome> {
+    const apply = () => this.senderOperation(async (): Promise<SenderCodecOutcome> => {
+      if (signal.aborted || !this.ownsSender(owner, binding)) return "unavailable";
+      const result = await changeSenderCodec(binding.sender, target, signal);
+      if (result === "applied") binding.initialCodec = undefined;
+      return result;
+    }, signal).catch((error): SenderCodecOutcome => {
+      if (signal.aborted && error === signal.reason) return "unavailable";
+      throw error;
+    });
     if (!binding.pooled) return apply();
     try {
       return await binding.pooled.changeCodec(apply, target);
@@ -1444,32 +1546,27 @@ export class ChannelTransport {
 
   configureAudio(id: string, bitrate: number): Promise<void> {
     const owner = this.sending.get(id);
+    if (!owner || owner.failed) return Promise.resolve();
     return this.senderOperation(async () => {
-      if (this.closed || !owner || this.sending.get(id) !== owner || owner.failed) return;
+      if (!this.owns(owner) || owner.failed) return;
       for (const binding of owner.senders) if (binding.source.kind === "audio" && binding.sender.getParameters().encodings.length) {
         await waitForConnectionOperation(binding.lifetime.signal,
           () => configureAudioSender(binding.sender, bitrate));
       }
-      if (this.sending.get(id) === owner) owner.audioBitrate = bitrate;
-    });
+      if (this.owns(owner)) owner.audioBitrate = bitrate;
+    }, owner.lifetime.signal).catch(error => this.handleEditFailure(owner, error));
   }
 
   private removeSender(binding: SenderBinding): void {
     const { sender, transceiver, encoded, pooled } = binding;
-    // A trial lives while both its senders do, and whoever retires its floor retires the candidate with it.
-    if (this.trial && (this.trial.floor === binding || this.trial.candidate === binding)) {
-      clearTimeout(this.trial.deadline);
-      this.trial = undefined;
-    }
     finishStartup(binding);
     binding.lifetime.abort();
     encoded?.setPaused(true);
     binding.pooled = undefined;
     pooled?.dispose();
-    if (sender.track !== binding.source && sender.track !== encoded?.track) stopSenderVideoTrack(sender.track);
+    if (binding.source.kind === "video" && sender.track !== binding.source && sender.track !== encoded?.track) stopSenderVideoTrack(sender.track);
     encoded?.dispose();
-    this.stableSenders?.delete(sender);
-    this.pendingOffer?.senders.delete(sender);
+    this.stableSenders?.delete(binding);
     // A local output owns its send-only m-section, not the physical pair.
     // Stopping removes the old SSRCs from the next offer.
     this.stopTransceiver(transceiver);
@@ -1480,6 +1577,12 @@ export class ChannelTransport {
     if (transceiver.mid !== null) {
       this.pendingStop.delete(transceiver);
       transceiver.stop();
+      return;
+    }
+    // A rejected section can lose its MID after the browser has already
+    // stopped it. Assigning a direction then throws InvalidStateError.
+    if (transceiver.currentDirection === "stopped" || transceiver.direction === "stopped") {
+      this.pendingStop.delete(transceiver);
       return;
     }
     // Stopping an unassociated transceiver (mid === null) leaves Chromium stuck in
@@ -1499,14 +1602,6 @@ export class ChannelTransport {
     }
   }
 
-  private removeOptionalSender(binding: SenderBinding): void {
-    const confirmed = this.stableSenders?.has(binding.sender);
-    this.removeSender(binding);
-    // A confirmed sender must be retired at the peer even if a different offer failed.
-    // A sender removed while rolling back its first offer must not retry that failure.
-    if (confirmed) this.retryOffer();
-  }
-
   private retryOffer(): void {
     if (!this.localOfferFailed && ![...this.sending.values()].some(output => !output.failed && output.rejectedTracks)) return;
     this.localOfferFailed = false;
@@ -1514,84 +1609,120 @@ export class ChannelTransport {
     this.offer();
   }
 
-  private offer(): void {
+  private async writeLocalOffer(): Promise<void> {
+    const signal = this.lifetime.signal;
+    const offer = preferOpusStereoReceive(await waitForConnectionOperation(signal, () => this.pc.createOffer()));
+    await waitForConnectionOperation(signal, () => this.pc.setLocalDescription({ ...offer, sdp: normalizeVideoOfferSdp(offer.sdp!) }));
+  }
+
+  private offer(renamed?: OutgoingBinding): void {
+    const previousAnswer = this.answer;
     this.enqueue(async () => {
+      // A peer offer already in the queue may have carried the new voice name in our answer.
+      if (renamed && this.answer !== previousAnswer && this.answer?.tracks?.some(track =>
+        track.flowId === renamed.id && track.streamId === renamed.stream.id)) return;
       if (this.localOfferFailed || this.pc.signalingState !== "stable" || this.pendingOffer) return;
-      const senders = new Map([...this.sending.values()].flatMap(output => output.senders.map(({ sender }) => [sender, sender.track] as const)));
+      const senders = new Set([...this.sending.values()].flatMap(output => output.senders));
       const tracks = this.outgoingTracks();
-      const channel = this.channel, bulk = this.bulk;
+      const channel = this.channel, bulk = this.bulk, input = this.input;
       try {
-        const signal = this.lifetime.signal;
         // Agree on bundled RTP extension IDs before the two peers can race
         // audio-only and video-only offers. No track is sent or requested.
         if (!this.pc.localDescription && !this.pc.remoteDescription && (channel || bulk || this.input)
           && !this.pc.getTransceivers().length) {
           this.pc.addTransceiver(initialBundleKind(), { direction: "inactive" });
         }
-        const offer = preferOpusStereoReceive(await waitForConnectionOperation(signal, () => this.pc.createOffer()));
-        await waitForConnectionOperation(signal, () => this.pc.setLocalDescription({ ...offer, sdp: normalizeVideoOfferSdp(offer.sdp!) }));
+        await this.writeLocalOffer();
       } catch (error) {
         if (!this.stableSenders || this.pendingOffer || this.pc.signalingState !== "stable"
           || this.closed || ["failed", "closed"].includes(this.pc.connectionState)) throw error;
         this.localOfferFailed = true;
         const reverted: string[] = [];
-        for (const [id, output] of this.sending) {
-          // A supply its receiver declined was confirmed as it is: this offer carried nothing new of it.
-          const rejected = output.senders.filter(({ sender, supply, transceiver }) => senders.has(sender) && senders.get(sender) === sender.track
-            && this.stableSenders!.get(sender) !== sender.track && !(supply && transceiver.currentDirection === "inactive"));
+        for (const output of this.sending.values()) {
+          const rejected = output.senders.filter(binding => senders.has(binding) && !this.stableSenders!.has(binding));
           if (!rejected.length) continue;
-          reverted.push(id);
-          this.rejectSenders(id, output, rejected);
+          reverted.push(output.id);
+          this.rejectSenders(output, rejected);
         }
         debugError("webrtc", "local-offer-failed", error, { ...this.options.identity, flows: reverted });
         if ((this.channel && this.channel !== channel) || (this.bulk && this.bulk !== bulk)
-          || [...this.sending.values()].some(output => output.senders.some(({ sender }) => !senders.has(sender) || senders.get(sender) !== sender.track))) this.retryOffer();
+          || (!this.pc.sctp && this.input !== input && this.input?.readyState === "connecting")
+          || [...this.sending.values()].some(output => output.senders.some(binding => !senders.has(binding)))) this.retryOffer();
         return;
       }
       if (!this.closed) this.sendDescription(senders, tracks);
     }, () => ({ operation: "local-offer", flows: [...this.sending.keys()] }));
   }
 
-  private confirmSenders(senders: ReadonlyMap<RTCRtpSender, MediaStreamTrack | null>): void {
+  private confirmSenders(senders: ReadonlySet<SenderBinding>): void {
     const confirmed = this.stableSenders;
-    // An exchange that leaves a sender's section sending confirms it. One confirmed with this track, which its receiver
-    // then stops taking, is the same sender on the same section: it sends nothing until it is taken again.
-    this.stableSenders = new Map(this.pc.getTransceivers()
-      .filter(transceiver => senders.has(transceiver.sender) && senders.get(transceiver.sender) === transceiver.sender.track
-        && (sectionSends(transceiver)
-          || (transceiver.currentDirection === "inactive" && confirmed?.get(transceiver.sender) === transceiver.sender.track)))
-      .map(transceiver => [transceiver.sender, transceiver.sender.track]));
-    // An answer can stop and remove a rejected transceiver from getTransceivers().
-    // The binding still identifies the exact sender included in this exchange.
-    for (const [id, owner] of this.sending) {
-      const rejected = owner.senders.filter(({ sender, transceiver }) => senders.has(sender) && senders.get(sender) === sender.track
-        && transceiver.currentDirection === "stopped");
-      if (rejected.length) this.rejectSenders(id, owner, rejected);
+    // An exchange that leaves a sender's section sending confirms it. One confirmed before, which its receiver then
+    // stops taking, stays confirmed: it sends nothing until it is taken again.
+    this.stableSenders = new Set([...this.sending.values()].flatMap(output => output.senders).filter(binding => senders.has(binding)
+      && (sectionSends(binding.transceiver) || (binding.transceiver.currentDirection === "inactive" && confirmed?.has(binding)))));
+    // An answer can stop a rejected transceiver and remove it from getTransceivers(). Its binding still holds it.
+    for (const owner of this.sending.values()) {
+      // The receiver may leave and return to the same track between two samples.
+      if (owner.limitation && sendingPicture(owner)?.sender.track !== owner.limitation.track) owner.limitation = undefined;
+      for (const sender of owner.senders) if (!sectionSends(sender.transceiver)) interruptProgress(sender);
+      const first = owner.senders.find(binding => binding.lockedCodec && senders.has(binding) && !confirmed?.has(binding));
+      if (first?.lockedCodec) {
+        // A stopped section alone cannot tell us why the receiver declined it.
+        const stopped = first.transceiver.currentDirection === "stopped" || !first.sender.track;
+        const codecs = stopped ? [] : first.sender.getParameters().codecs;
+        if (!lockedCodecPreferences(first.lockedCodec, codecs)) {
+          this.retireOutput(owner, first.lockedCodec, codecs.length ? "remote" : "unconfirmed");
+          continue;
+        }
+      }
+      // A rejected Auto edit falls back on its own video section after the
+      // answer settles. Rejecting the whole output here would retire its sound.
+      const rejected = owner.senders.filter(binding => senders.has(binding) &&
+        binding.transceiver.currentDirection === "stopped" && !binding.relayEdit);
+      if (rejected.length) this.rejectSenders(owner, rejected);
     }
-    for (const [id, owner] of this.sending) for (const sender of owner.senders) if (this.stableSenders.has(sender.sender)) {
-      if (sender.supply && !sender.sender.track) this.enqueue(() => this.startSupply(id, owner, sender));
+    for (const owner of this.sending.values()) for (const sender of owner.senders) if (this.stableSenders.has(sender)) {
       const initial = sender.initialCodec;
       if (initial) {
-        sender.initialCodec = undefined;
         this.enqueue(async () => {
-          if (!this.ownsSender(id, owner, sender)) return;
-          const result = await changeSenderCodec(sender.sender, initial.primary, sender.lifetime.signal);
-          if (result !== "applied" && !(result === "not-negotiated" && initial.vp8Fallback) && this.ownsSender(id, owner, sender)) {
-            this.rejectSenders(id, owner, [sender]);
+          // A successful live edit supersedes the first offer even before
+          // the publisher commits the choice across all of its senders.
+          if (!this.ownsSender(owner, sender) || sender.initialCodec !== initial) return;
+          sender.initialCodec = undefined;
+          let result = await changeSenderCodec(sender.sender, initial.primary, sender.lifetime.signal);
+          // A switchable answer can include manual formats beside VP8 after dropping H264.
+          if (result === "not-negotiated" && initial.vp8Fallback && this.ownsSender(owner, sender)) {
+            result = await changeSenderCodec(sender.sender, "vp8", sender.lifetime.signal);
+          }
+          if (result !== "applied" && this.ownsSender(owner, sender)) {
+            this.rejectSenders(owner, [sender]);
           }
         });
       }
-      if (sender.source.kind === "audio") this.enqueue(() => this.applyAudioBitrate(id, owner, sender));
+      if (sender.source.kind === "audio") this.enqueue(() => this.applyAudioBitrate(owner, sender));
       if (sender.source.kind === "video" && owner.profile) {
-        this.enqueue(() => this.applyVideoProfile(id, owner, sender, owner.profile!));
-        this.observeStartup(id, owner, sender);
+        this.enqueue(() => this.applyVideoProfile(owner, sender, owner.profile!));
+        this.observeStartup(owner, sender);
       }
-      this.enqueue(() => this.applyPaused(id, owner, sender));
+      this.enqueue(() => this.applyPaused(owner, sender));
     }
   }
 
+  remoteStreamState(flowId: string, stream: MediaStream): "withdrawn" | "updating" | "current" {
+    if (this.remoteIds.get(stream.id) !== flowId) return "withdrawn";
+    return this.applyingRemote || this.receiving.get(stream.id) !== stream ? "updating" : "current";
+  }
+
   hasRemoteStream(flowId: string, stream: MediaStream): boolean {
-    return !this.applyingRemote && this.remoteIds.get(stream.id) === flowId && this.receiving.get(stream.id) === stream;
+    return this.remoteStreamState(flowId, stream) === "current";
+  }
+
+  // A probe may finish between the removal and addition of tracks in SRD.
+  // Recheck its owner against the settled bindings, only on success.
+  afterRemoteTracks(check: () => void): void {
+    if (this.closed) return;
+    if (this.applyingRemote) this.applyingRemote.push(check);
+    else check();
   }
 
   frameBaseline(flowId: string): ReadonlyMap<string, number | null> | null {
@@ -1600,9 +1731,9 @@ export class ChannelTransport {
 
   signal(payload: ChannelSignal): void {
     if (this.closed) return;
-    const description = !payload.resync ? payload.description : undefined;
+    const description = !payload.resync && payload.description ? withoutUnusedAudioRids(payload.description) : undefined;
     const candidate = !payload.resync && !description && !payload.picture ? payload.candidate : undefined;
-    const applyDescription = description ? receiveRemoteDescription(this.pc, withoutUnusedAudioRids(description)) : undefined;
+    const applyDescription = description ? receiveRemoteDescription(this.pc, description) : undefined;
     if (candidate) debugRemoteTrickle(this.pc, candidate, candidate.origin, "received");
     let operation = "signal";
     this.enqueue(async () => {
@@ -1622,36 +1753,48 @@ export class ChannelTransport {
           .filter(track => track.family === undefined)
           .map(track => [track.streamId, track.flowId]));
         // Freeze withdrawn receiver identities before SDP can remove or reassign their tracks.
-        this.retainReceiverStats(this.receiverBindings(remoteIds), async () => this.pc.getStats());
+        const stopped = stoppedSections(description);
+        const stoppedTracks = stopped.size ? new Set(this.pc.getTransceivers().flatMap(({ mid, receiver }) =>
+          mid && stopped.has(mid) ? receiver.track : [])) : undefined;
+        let beforeApply: Promise<RTCStatsReport> | undefined;
+        const sample = () => beforeApply ??= sampleRtcStats(this.pc);
+        this.retainReceiverStats(this.receiverBindings(remoteIds, stoppedTracks), sample);
         const flows = new Set(remoteIds.values());
         const added = [...flows].filter(id => !this.frameBaselines.has(id));
         if (added.length) {
-          let baseline: ReadonlyMap<string, number | null> | null = null;
-          try {
-            const samples = decodedVideoFrameSamples(await waitForConnectionOperation(this.lifetime.signal, () => this.pc.getStats()));
-            baseline = new Map(samples.map(({ id, framesDecoded }) => [id, framesDecoded]));
-          } catch { /* An unknown baseline requires observed progress, not transport failure. */ }
-          if (this.closed) return;
+          // Before the first video receiver there are no decoded counters to carry over.
+          let baseline: ReadonlyMap<string, number | null> | null = new Map();
+          if (this.pc.getReceivers().some(receiver => receiver.track.kind === "video")) {
+            try {
+              const report = await waitForConnectionOperation(this.lifetime.signal, sample);
+              baseline = new Map(decodedVideoFrameSamples(report).map(({ id, framesDecoded }) => [id, framesDecoded]));
+            } catch { baseline = null; } // Unknown counters require fresh progress.
+            if (this.closed) return;
+          }
           for (const id of added) this.frameBaselines.set(id, baseline);
         }
         this.remoteIds = remoteIds;
         // SRD can remove a stream's old video before adding its replacement.
-        this.applyingRemote = true;
+        const pending: Array<() => void> = [];
+        this.applyingRemote = pending;
         operation = "set-remote-description";
-        try { await waitForConnectionOperation(this.lifetime.signal, applyDescription); }
-        finally { this.applyingRemote = false; }
+        try {
+          if (stoppedTracks) this.freeTracks(stoppedTracks);
+          await waitForConnectionOperation(this.lifetime.signal,
+            () => applyDescription(keepSendingVideo(description, this.pc, this.stableSenders)));
+        } finally { this.applyingRemote = undefined; }
         operation = "apply-remote-tracks";
         if (this.closed) return;
         if (description.type === "answer") {
           this.confirmSenders(offered!.senders);
           this.stopPendingTransceivers();
           const sdp = offered!.payload.description?.sdp;
-          if (sdp) this.replayCandidates?.(sdp, true);
+          if (sdp) this.replayCandidates?.(sdp, "answered");
         }
-        if (description.type === "offer" || description.type === "answer") this.pendingOffer = null;
-        // The offer this side gave way on named the trial's exchange, and the viewer never read it. The trial ends unjudged, as Native's does.
-        if (collision && this.trial) this.endTrial(this.trial, false);
-        if (description.type === "answer") this.pictureAnswered(payload);
+        if (description.type === "offer" || description.type === "answer") {
+          this.pendingOffer = null;
+          offered?.answered?.(description.type === "answer");
+        }
         const promoted = oldPicture && remoteIds.get(oldPicture.streamId) === oldPicture.flowId;
         // Native announces withdrawal in its offers. Its answers can also confirm a committed stream.
         if (oldPicture && (description.type === "answer" ? promoted
@@ -1659,22 +1802,24 @@ export class ChannelTransport {
           this.remotePicture = undefined;
           this.options.pictureRemoved?.(oldPicture, promoted ? this.receiving.get(oldPicture.streamId) : undefined);
         }
+        const retired = new Set(previousIds.values());
         for (const [streamId, stream] of this.receiving) {
           const flowId = this.remoteIds.get(streamId);
-          if (flowId) this.options.receive(flowId, stream);
-          else if (!stream.getTracks().some(track => this.pc.getReceivers().some(receiver => receiver.track === track))) this.receiving.delete(streamId);
+          if (flowId) {
+            retired.delete(flowId);
+            this.options.receive(flowId, stream);
+          } else if (!stream.getTracks().some(track => this.pc.getReceivers().some(receiver => receiver.track === track))) this.receiving.delete(streamId);
         }
         for (const id of this.frameBaselines.keys()) if (!flows.has(id)) this.frameBaselines.delete(id);
-        for (const id of new Set(previousIds.values())) {
-          if (!flows.has(id)) this.options.retire?.(id);
-        }
+        // A flow can survive while its new MSID still awaits ontrack.
+        for (const id of retired) this.options.retire?.(id);
+        for (const check of pending) check();
         for (const candidate of this.candidates.splice(0)) await this.addCandidate(candidate);
         if (description.type === "offer") {
           // Only sections associated by the remote offer can appear in our answer.
           // Rolled-back and newly added streams belong to the next offer.
-          const senders = new Map([...this.sending.values()].flatMap(output => output.senders
-            .filter(({ transceiver }) => transceiver.mid !== null)
-            .map(({ sender }) => [sender, sender.track] as const)));
+          const senders = new Set([...this.sending.values()].flatMap(output => output.senders
+            .filter(({ transceiver }) => transceiver.mid !== null)));
           const tracks = this.outgoingTracks(senders);
           let accepted: PictureSignal | undefined;
           operation = "create-answer";
@@ -1705,16 +1850,19 @@ export class ChannelTransport {
               flowId: picture.flowId, streamId: picture.streamId, reason,
             });
           }
-          if (!this.closed) { this.confirmSenders(senders); this.stopPendingTransceivers(); this.sendDescription(senders, tracks, payload.exchangeId!, accepted); }
+          if (!this.closed) {
+            this.confirmSenders(senders);
+            this.stopPendingTransceivers();
+            this.sendDescription(senders, tracks, { exchangeId: payload.exchangeId, picture: accepted });
+          }
           this.offerChangedTracks(tracks, senders);
         } else this.offerChangedTracks(offered!.payload.tracks!, offered!.senders);
         if (!this.closed) this.recordNegotiation(description.type, payload);
-        this.reviewPicture();
-      } else if (payload.picture) {
-        this.pictureReceipt(payload.picture);
       } else if (candidate) {
-        if (this.ignoreOffer) debugRemoteTrickle(this.pc, candidate, candidate.origin, "ignoredGlare");
-        else if (this.pc.remoteDescription) await this.addCandidate(candidate);
+        // A colliding offer can reuse the current ICE generation. Keep trickle for its accepted sections.
+        if (this.ignoreOffer && !currentCandidateGeneration(this.pc, candidate)) {
+          debugRemoteTrickle(this.pc, candidate, candidate.origin, "ignoredGlare");
+        } else if (this.pc.remoteDescription) await this.addCandidate(candidate);
         else this.candidates.push(candidate);
       }
     }, () => ({ operation, exchangeId: payload.exchangeId, sdpType: payload.description?.type, flows: payload.tracks?.map(track => track.flowId) }));
@@ -1745,15 +1893,27 @@ export class ChannelTransport {
       this.replayCandidates = candidates;
       if (this.roomDataFailed) this.options.roomData(false);
       else this.reportRoomDataReady();
-      for (const [id, output] of this.sending) if (output.failed) this.options.outgoingFailed?.(id);
+      for (const output of this.sending.values()) if (output.failed || output.unsupported) this.reportOutputFailure(output);
       this.options.send({ resync: true });
       if (this.pendingOffer) this.resendOffer();
       else if (this.replayCandidates && this.pc.localDescription?.type === "answer" && this.answer) {
         // A lost answer can still be requested by a duplicate offer.
         this.replayDescription(this.answer);
       } else if (this.pc.localDescription?.sdp) {
-        this.replayCandidates?.(this.pc.localDescription.sdp, true);
+        this.replayCandidates?.(this.pc.localDescription.sdp, "flush");
       }
+    });
+  }
+
+  // Only the remote signaling socket returned. Its resync asks for a pending offer.
+  replayIce(replay: ReplayCandidates): void {
+    this.enqueue(async () => {
+      this.replayCandidates = replay;
+      if (this.pendingOffer) return;
+      const local = this.pc.localDescription;
+      // A colliding offer can leave the peer ignoring ICE until our answer arrives.
+      if (local?.type === "answer" && this.answer) this.replayDescription(this.answer, true);
+      else if (local?.sdp) replay(local.sdp, "flush");
     });
   }
 
@@ -1762,49 +1922,35 @@ export class ChannelTransport {
   }
 
   private replayDescription(payload: ChannelSignal, completed = false): void {
-    // SDP completes its original exchange; only current flow bindings, and a trial still on, may travel with it.
-    const current = this.outgoingTracks(), { picture, ...exchange } = payload;
-    this.options.send({ ...exchange, ...(picture && (picture.state !== "offered" || picture === this.trial?.offered) && { picture }),
+    // SDP completes its original exchange; only current flow bindings may travel with it.
+    const current = this.outgoingTracks();
+    this.options.send({ ...payload,
       tracks: payload.tracks?.filter(track => current.some(value => value.flowId === track.flowId && value.streamId === track.streamId)) });
-    if (payload.description?.sdp) this.replayCandidates?.(payload.description.sdp, completed);
+    if (payload.description?.sdp) this.replayCandidates?.(payload.description.sdp, completed ? "flush" : "pending");
   }
 
-  /**
-   * A flow names its stream, and a better picture's stream once that picture is its video. Each supply's stream is
-   * named with its family, in the order this side would have them asked for: the order its choice tries them.
-   */
-  private outgoingTracks(answer?: ReadonlyMap<RTCRtpSender, MediaStreamTrack | null>): NonNullable<ChannelSignal["tracks"]> {
-    return [...this.sending].filter(([, output]) => !output.failed).flatMap(([flowId, output]) => {
-      const senders = answer ? output.senders.filter(binding => answer.has(binding.sender)) : output.senders;
-      const streams = new Set(senders.filter(binding => binding !== this.trial?.candidate && !binding.supply).map(binding => binding.stream ?? output.stream));
-      if (!streams.size && !answer) streams.add(output.stream);
-      const supplies = (output.codec?.better ?? []).flatMap(family => senders.filter(binding => binding.supply === family));
-      return [...[...streams].map(stream => ({ flowId, streamId: stream.id })),
-        ...supplies.map(binding => ({ flowId, streamId: binding.stream!.id, family: binding.supply }))];
-    });
+  private outgoingTracks(answer?: ReadonlySet<SenderBinding>): NonNullable<ChannelSignal["tracks"]> {
+    return [...this.sending].filter(([, output]) => !output.failed && output.senders.some(binding => !answer || answer.has(binding)))
+      .map(([flowId, output]) => ({ flowId, streamId: output.stream.id }));
   }
 
-  private offerChangedTracks(tracks: NonNullable<ChannelSignal["tracks"]>, senders: ReadonlyMap<RTCRtpSender, MediaStreamTrack | null>): void {
+  private offerChangedTracks(tracks: NonNullable<ChannelSignal["tracks"]>, senders: ReadonlySet<SenderBinding>): void {
     // Screen audio can join an already negotiated video stream without changing its manifest.
     for (const output of this.sending.values()) {
-      if (!output.failed && output.senders.some(({ sender }) => !senders.has(sender))) return this.offer();
+      if (!output.failed && output.senders.some(binding => !senders.has(binding))) return this.offer();
     }
     const current = this.outgoingTracks();
     if (current.length !== tracks.length || current.some(track => !tracks.some(previous =>
       previous.flowId === track.flowId && previous.streamId === track.streamId))) this.offer();
   }
 
-  private sendDescription(senders: Map<RTCRtpSender, MediaStreamTrack | null>, tracks: NonNullable<ChannelSignal["tracks"]>, exchangeId: string = crypto.randomUUID(), picture?: PictureSignal): void {
+  private sendDescription(senders: ReadonlySet<SenderBinding>, tracks: NonNullable<ChannelSignal["tracks"]>, {
+    exchangeId = crypto.randomUUID(), picture, answered,
+  }: { exchangeId?: string; picture?: PictureSignal; answered?: (accepted: boolean) => void } = {}): void {
     const description = this.pc.localDescription;
-    if (!description || (description.type !== "offer" && description.type !== "answer")) return;
-    const trial = description.type === "offer" ? this.trial : undefined;
-    // Each offer that carries the candidate opens a new exchange for it: the viewer keys its proof to that.
-    if (trial?.candidate.transceiver.mid) {
-      trial.accepted = false;
-      picture = trial.offered = { flowId: trial.flowId, streamId: trial.candidate.stream!.id, exchangeId, state: "offered" };
-    }
+    if (!description || (description.type !== "offer" && description.type !== "answer")) return answered?.(false);
     const payload = { exchangeId, ...(picture && {picture}), description: { type: description.type, sdp: description.sdp }, tracks };
-    if (description.type === "offer") this.pendingOffer = { payload, senders };
+    if (description.type === "offer") this.pendingOffer = { payload, senders, answered };
     else if (description.type === "answer") this.answer = payload;
     this.replayDescription(payload, description.type === "answer");
   }
@@ -1812,6 +1958,14 @@ export class ChannelTransport {
   private enqueue(action: () => Promise<void>, context?: () => object): void {
     this.operations = this.operations.then(async () => { if (!this.closed) await action(); })
       .catch(error => { if (!this.closed) { debugError("webrtc", "negotiation-failed", error, { ...this.options.identity, ...context?.() }); this.fail(); } });
+  }
+
+  /** Takes out received tracks that are about to end. A video still showing an ended track paints a black frame; without
+   *  the track it stays on the last one, as with a withdrawn remote track. */
+  private freeTracks(stopped?: ReadonlySet<MediaStreamTrack>): void {
+    for (const stream of this.receiving.values()) for (const track of stream.getTracks()) {
+      if (!stopped || stopped.has(track)) stream.removeTrack(track);
+    }
   }
 
   private fail(): void {
@@ -1834,10 +1988,11 @@ export class ChannelTransport {
     this.pc.oniceconnectionstatechange = null;
     this.pc.onconnectionstatechange = null;
     this.pc.ondatachannel = null;
-    for (const owner of this.sending.values()) for (const binding of owner.senders) this.removeSender(binding);
-    // Closing ends received tracks, and a video still showing an ended track paints a black frame.
-    // Emptied streams leave their consumers on the last frame, as a withdrawn remote track does.
-    for (const stream of this.receiving.values()) for (const track of stream.getTracks()) stream.removeTrack(track);
+    for (const owner of this.sending.values()) {
+      owner.lifetime.abort();
+      for (const binding of owner.senders) this.removeSender(binding);
+    }
+    this.freeTracks();
     this.pc.close();
     this.sending.clear();
     this.receiving.clear();
@@ -1856,6 +2011,7 @@ class ChannelWriter {
   private channel?: RTCDataChannel;
   private closed = false;
   private resume?: ReturnType<typeof setTimeout>;
+  private drainQueued = false;
   private readonly pending = new Set<{
     data: LaneData; size: number; labels?: readonly string[];
     resolve: () => void; reject: (error: unknown) => void;
@@ -1863,7 +2019,10 @@ class ChannelWriter {
   readonly maxFrameBytes: number;
 
   constructor(private kind: "control" | "chunk") {
-    this.maxFrameBytes = data_frame_bytes(kind === "chunk");
+    this.maxFrameBytes = kind === "chunk" ? BULK_FRAME_BYTES : CONTROL_FRAME_BYTES;
+  }
+  canQueue(): boolean {
+    return !this.closed && this.channel?.readyState !== "closing" && this.channel?.readyState !== "closed";
   }
   install(channel: RTCDataChannel): void {
     this.channel = channel;
@@ -1873,12 +2032,15 @@ class ChannelWriter {
     channel.addEventListener("closing", this.close);
     this.drain();
   }
-  send(data: LaneData, labels?: readonly string[]): Promise<void> {
+  send(data: LaneData, labels?: readonly string[], control?: ControlAdmission): Promise<void> {
     const size = typeof data === "string" ? new TextEncoder().encode(data).length
       : "next_frame" in data ? this.maxFrameBytes : data.byteLength;
     if (size > this.maxFrameBytes) return Promise.reject(new Error(this.kind === "control" ? "control_frame_too_large" : "file_frame_too_large"));
     if (this.closed) return Promise.reject(new Error("data_channel_unavailable"));
-    if (this.kind === "control" && this.pending.size >= control_queue_frames()) return Promise.reject(new Error("data_channel_busy"));
+    if (this.kind === "control" && this.pending.size >= (control?.cancel ? CANCEL_QUEUE_FRAMES : CONTROL_QUEUE_FRAMES)) {
+      if (control) control.busy = true;
+      return Promise.reject(new Error("data_channel_busy"));
+    }
     return new Promise((resolve, reject) => {
       this.pending.add({ data, size, labels, resolve, reject });
       this.drain();
@@ -1891,11 +2053,15 @@ class ChannelWriter {
       this.pending.delete(frame);
       frame.resolve();
     }
-    this.drain();
+    // One projection may withdraw several scopes. Finish all drops before sending a sibling.
+    if (this.pending.size && !this.drainQueued) {
+      this.drainQueued = true;
+      queueMicrotask(() => { this.drainQueued = false; this.drain(); });
+    }
   }
   private drain = (): void => {
     const channel = this.channel;
-    if (channel?.readyState !== "open" || this.resume !== undefined) return;
+    if (this.drainQueued || channel?.readyState !== "open" || this.resume !== undefined) return;
     for (const frame of this.pending) {
       if (channel.bufferedAmount + frame.size > DATA_SEND_BUFFER_BYTES) break;
       this.pending.delete(frame);

@@ -1,7 +1,9 @@
 import type { ReceiverObservation } from "./media";
-import { anySignal } from "../lib/abort-signal";
+import type { DiagnosticTarget } from "../lib/linked-diagnostic";
+import type {} from "../ui/native-window";
+import { abortable, anySignal } from "../lib/abort-signal";
 import type { NativeCaptureSelection } from "../native/capture-selection";
-import { confirmTunnelAddressAction, confirmTemporaryAddressAction, tunnelAddressSchema, temporaryAddressSchema, type TunnelAddress,
+import { confirmAddressAction, tunnelAddressSchema, temporaryAddressSchema, type TunnelAddress,
   type TunnelAddressAction, type TemporaryAddress, type TemporaryAddressAction } from "../native/temporary-address";
 import { roomSummarySchema, watchByteSourceSchema, type WatchByteSource, type RoomSettings, type RoomSummary } from "./protocol";
 import { PRODUCT_VERSION, productVersionSchema } from "./product-version";
@@ -15,13 +17,13 @@ import type { AppPagePort, WatchListening, WatchMediaEvent, WatchMediaPatch, Wat
 import type { WatchByteResult } from "./watch-resource";
 import { z } from "zod";
 import { discoverLocalApp, type AppCompatibilityIssue, type AppDiscovery, type AppDiscoveryOptions } from "../native/discovery";
-import { captureCodec, nativeCaptureTargetSchema, nativeVideoCodecSchema, remoteControlStateSchema, remoteStopShortcutSchema, type NativeCaptureTarget, type EncodingExecution } from "../native/wire";
+import { captureCodec, nativeCaptureTargetSchema, nativeVideoCodecSchema, remoteControlStateSchema, remoteStopShortcutSchema, type NativeCaptureTarget, type EncodingExecution, type RemoteStopShortcut } from "../native/wire";
 import { remoteShortcutKeySchema, type RemoteControlMode } from "../remote-control/protocol";
 import type { QualityProfile } from "../media/quality";
 import { activateNativePicker, androidAppIntent, hasAndroidPickerHandoff } from "../native/activation";
-import { NativeRoomHosting } from "./hosting-api";
+import { NativeRoomHosting, noRestoreSpace } from "./hosting-api";
 import type { CaptureDevice } from "../media/capture-devices";
-import { pagePicksFloor, type BrowserVideoCodecMode, type SenderVideoCodec } from "../webrtc/video-codec";
+import { isBetterVideoCodec, type BrowserVideoCodecMode, type SenderVideoCodec } from "../webrtc/video-codec";
 import { boundedDiagnosticSample, debugError, debugEvent, debugOperation } from "../lib/debug";
 import { nativeVoiceShortcutEventSchema, nativeVoiceShortcutsReportSchema, type NativeVoiceShortcutsReport } from "../native/wire";
 import type { VoiceToggleAction, VoiceToggleShortcuts } from "./voice-shortcut-binding";
@@ -34,15 +36,18 @@ const openRoomResultSchema = z.discriminatedUnion("type", [
 
 const APP_REQUEST_BYTES = 256 * 1024;
 const SHORTCUT_ACTION_MAX_AGE_MS = 1_000;
+/** The App's `MAX_PREVIEW_BYTES`. */
+const APP_PREVIEW_BYTES = 64 * 1024;
 const endpointSchema = z.object({ service: z.enum(["piik-app", "piik-client"]), port: z.number().int().min(1).max(65535) });
 const identitySchema = endpointSchema.extend({ service: z.literal("piik-app"), ...productVersionSchema.shape });
 const legacyIdentitySchema = z.object({ protocol: z.number().int().positive() });
 const healthSchema = identitySchema.extend({ token: z.string().min(1).max(256).regex(/^[A-Za-z0-9_-]+$/),
   version: z.string().optional(), revision: z.string().optional(), packageTarget: z.string().optional(), pagePlayer: z.boolean().optional(),
-  canManageSiteAddress: z.boolean().optional(),
+  canManageSiteAddress: z.boolean().optional(), windowNavigation: z.boolean().optional(),
   externalScreenInputAvailable: z.boolean().optional(), backgroundVoiceShortcuts: z.boolean().optional(),
   captureSystemPicker: z.boolean().optional() });
-type AppHealth = z.infer<typeof healthSchema>;
+/** An App this page found and checked: its identity, its version, its token and what it offers. */
+export type AppHealth = z.infer<typeof healthSchema> & { managementURL?: string };
 const measured = z.number().finite().nonnegative();
 const nativeStreamMetricSchema = z.object({
   flowId: z.uuid(), publicationId: z.uuid(), selected: z.boolean(),
@@ -67,6 +72,8 @@ export const nativeConnectionMetricsSchema = z.object({
     pairId: z.uuid(), connectionId: z.uuid(), peerId: z.uuid(),
     sampleTimestampMs: measured.nullable(), ageMs: measured.nullable(),
     rttMs: measured.nullable(), bweBps: measured.nullable(), streams: nativeMetricStreamsSchema,
+    // Absent while the App has no selected path to judge, and from an App that does not report it.
+    relayed: z.boolean().optional(),
   })),
 });
 /** SDK sample clocks belong to each Native connectionId, never Browser performance time. */
@@ -90,7 +97,21 @@ const advertisedCodecs = z.array(z.string()).transform(codecs => codecs.flatMap(
   const known = nativeVideoCodecSchema.safeParse(codec);
   return known.success ? [known.data] : codec === "av1" ? ["av1" as const] : codec === "hevc" ? ["h265" as const] : [];
 }));
-const appCodecMode = (mode: BrowserVideoCodecMode) => mode === "h265" ? "hevc" : mode;
+/** A strict request must never be interpreted as a preference by an earlier App. */
+function captureEncoding(mode: BrowserVideoCodecMode, execution: EncodingExecution, strict: boolean) {
+  if (!strict && (isBetterVideoCodec(mode) || mode !== "auto" && execution === "hardware")) {
+    throw new Error("strict_encoding_unsupported");
+  }
+  const codecMode = mode === "h265" ? "strictHevc" : mode === "av1" ? "strictAv1" : mode;
+  const encodingExecution = mode === "auto" ? "auto" : execution === "hardware" ? "hardwareOnly" : execution;
+  return { codecMode, encodingExecution };
+}
+
+export function appliedCaptureCodec(name: string, requested: BrowserVideoCodecMode): SenderVideoCodec {
+  const codec = name === "hevc" ? "h265" : name === "av1" ? "av1" : captureCodec(name);
+  if (requested !== "auto" && requested !== codec) throw new Error("capture_codec_not_negotiated");
+  return codec;
+}
 const captureSourcesSchema = z.object({ sources: z.array(z.looseObject({ kind: z.string() })).transform((sources, ctx) => {
     const selectable: NativeCaptureTarget[] = [];
     let invalid = false;
@@ -105,20 +126,25 @@ const captureSourcesSchema = z.object({ sources: z.array(z.looseObject({ kind: z
     return selectable;
   }),
   windowIcons: z.record(z.string(), z.unknown()).optional().catch(undefined),
+  cloakedWindows: z.array(z.string()).transform(ids => new Set(ids)).optional().catch(undefined),
   codecs: advertisedCodecs,
   previewConcurrency: z.number().int().positive().optional(),
   softwareEncodingCodecs: advertisedCodecs,
+  hardwareEncodingCodecs: advertisedCodecs.optional(),
+  strictEncoding: z.boolean().optional(),
   liveEncoding: z.boolean().optional(),
   videoAdaptation: z.boolean(),
   renderEndpoints: z.array(z.object({ id: z.string(), label: z.string() })).nullish(),
   processAudio: z.boolean(), processAudioExclusion: z.boolean(), systemAudio: z.boolean(), captureBorderControl: z.boolean(), captureCursorControl: z.boolean().optional(), activationURL: z.string().url().max(512).optional() });
 export type NativeCaptureSources = z.infer<typeof captureSourcesSchema>;
 
-/** Software Auto and advanced formats need a compatible software encoder for the first picture. */
-export function supportsSoftwareCaptureEncoding(codecs: readonly SenderVideoCodec[], mode: BrowserVideoCodecMode): boolean {
-  return (mode === "auto" || codecs.includes(mode)) && (!pagePicksFloor(mode) || codecs.includes("h264") || codecs.includes("vp8"));
+/** Earlier Apps need a compatible encoder before attempting their advanced preference. */
+export function supportsSoftwareCaptureEncoding(codecs: readonly SenderVideoCodec[], mode: BrowserVideoCodecMode, strictEncoding = false): boolean {
+  const compatible = codecs.includes("h264") || codecs.includes("vp8");
+  if (mode === "auto") return compatible;
+  return codecs.includes(mode) && (strictEncoding || !isBetterVideoCodec(mode) || compatible);
 }
-export type NativeCaptureRequest = { publicationId: string; activationURL: string };
+export type NativeCaptureRequest = { kind: "screen" | "microphone"; publicationId: string; activationURL: string };
 const preparedCaptureSchema = z.object({ captureId: z.uuid(), sessionId: z.uuid(), codec: z.string().min(1) });
 export type PreparedNativeCapture = z.infer<typeof preparedCaptureSchema>;
 const externalInputSchema = z.object({ endpoint: z.string().url(), token: z.string().min(1).max(256) });
@@ -137,7 +163,7 @@ export type NativeExternalInput = z.infer<typeof externalInputSchema> & { state:
 export function externalInputError(input: Pick<NativeExternalInput, "state" | "error">): string | null {
   return input.error ?? (input.state === "error" ? "external_input_failed" : null);
 }
-const previewSchema = z.string().max(23 + 4 * Math.ceil(64 * 1024 / 3))
+const previewSchema = z.string().max(23 + 4 * Math.ceil(APP_PREVIEW_BYTES / 3))
   .regex(/^data:image\/jpeg;base64,[A-Za-z0-9+/]+={0,2}$/).nullable();
 const captureAudioFailureSchema = z.object({ type: z.literal("capture_audio_failed"), publicationId: z.uuid() });
 const pickerReadySchema = z.object({ type: z.literal("picker_ready"), requestId: z.uuid(), captureId: z.uuid() });
@@ -147,14 +173,24 @@ export type NativeSourceMicrophone = z.infer<typeof microphoneSchema>;
 const audioStateSchema = z.object({ sourceAudio: z.boolean(), microphone: microphoneSchema });
 const captureAudioStateSchema = z.object({ type: z.literal("capture_audio_state"), publicationId: z.uuid(), state: audioStateSchema });
 const inputControlStateSchema = remoteControlStateSchema.extend({
+  // The controller chooses its own intent. Neither wire identifier can contain a colon.
+  requests: remoteControlStateSchema.shape.requests.transform(requests => requests.map(request => ({
+    ...request, intent: request.id, id: `${request.peerId}:${request.id}`,
+  }))),
+  askBeforePermission: z.boolean().optional(),
   canSetStopShortcut: z.boolean(), stopShortcut: remoteShortcutKeySchema.nullable().optional(),
   // Omitted: fixed chord. Null: system-managed, unbound. Text: actual OS chord.
   stopShortcutLabel: z.string().min(1).max(512).nullable().optional(),
 });
-const stopShortcutSchema = remoteStopShortcutSchema.extend({ stopShortcutLabel: inputControlStateSchema.shape.stopShortcutLabel });
-export type ChannelStopShortcut = z.infer<typeof stopShortcutSchema>;
 export type ChannelRemoteControlState = z.infer<typeof inputControlStateSchema>;
-const inputStateSchema = z.object({ type: z.literal("input_state"), publicationId: z.uuid(), state: inputControlStateSchema });
+// A newer policy is descriptive. An invalid update for a known policy
+// cannot leave controls attached to stale authority.
+const inputStateSchema = z.object({
+  type: z.literal("input_state"), publicationId: z.uuid(),
+  state: inputControlStateSchema.or(z.object({
+    mode: z.string().min(1).refine(mode => !Object.hasOwn(inputControlStateSchema.shape.mode.enum, mode)),
+  }).transform(() => null)),
+});
 function compatibilityIssue(error: unknown): AppCompatibilityIssue | null {
   const code = error instanceof Error ? error.message : null;
   return code === "app-update" || code === "site-update" || code === "domain_update_required" ? code : null;
@@ -172,6 +208,7 @@ const nullResultCommands = new Set([
 ]);
 
 export type AppPageMediaSelection = string | NativePageMpdSelection | NativePageIndexedSelection;
+type SourceListener = (event?: "stopped" | { staleCatalog: string }) => void;
 
 const pageMediaChoicesSchema = z.array(z.union([
   nativePageMediaChoiceSchema,
@@ -180,11 +217,23 @@ const pageMediaChoicesSchema = z.array(z.union([
   }).transform(() => null),
 ])).transform(choices => choices.filter(choice => choice !== null));
 
+// A notification consumer must not retire unrelated captures. Keep authority,
+// capture ownership and correlated replies on the control link's strict path.
+function notifyLocal(kind: string, deliver: () => void): void {
+  try { deliver(); }
+  catch (error) { debugError("native", "notification-consumer-failed", error, { kind }); }
+}
+
+/** A message of the App that this page cannot read is dropped. The report says which kind it was. */
+function recordUnreadable(kind: string | undefined): void {
+  debugEvent("native", "notification-invalid", { kind });
+}
+
 export class AppPage implements AppPagePort {
   candidates: readonly NativePageCandidate[] = [];
   private lifetime = new AbortController();
   private listeners = new Map<(event: WatchMediaEvent) => void, string | undefined>();
-  private sourceListeners = new Set<() => void>();
+  private sourceListeners = new Set<SourceListener>();
   constructor(readonly id: string, public url: string, private request: (command: AppCommand, signal: AbortSignal) => Promise<unknown>,
     private dispose: () => void, private changed: () => void) {}
   private command(type: string, values: Record<string, unknown> = {}, signal?: AbortSignal): Promise<unknown> {
@@ -272,13 +321,20 @@ export class AppPage implements AppPagePort {
       if (bytes > APP_REQUEST_BYTES) throw new Error("watch_resource_limit");
       result = watchByteSourceSchema.extend({ format: z.literal("hls") });
     }
-    const value = await this.request(command, preparing);
+    const value = await this.request(command, preparing).catch(error => {
+      if (typeof selection !== "string" && "sourceId" in selection && error instanceof Error &&
+        ["watch_source_changed", "watch_resource_unavailable", "watch_source_retired"].includes(error.message)) {
+        this.notifySources({ staleCatalog: selection.sourceId });
+      }
+      throw error;
+    });
     preparing.throwIfAborted();
     return result.parse(value);
   }
   async inspectMpd(choiceId: string, signal: AbortSignal, candidateId?: string): Promise<NativePageMpdCatalog> {
     const choice = z.object({ choiceId: z.uuid() }).strict().parse({ choiceId });
-    return nativePageMpdCatalogSchema.parse(await this.mediaRead("inspect_mpd", { ...choice, candidateId }, signal));
+    return nativePageMpdCatalogSchema.parse(await this.mediaRead("inspect_mpd",
+      { ...choice, candidateId, ...(!candidateId && { retainCatalog: true }) }, signal));
   }
   async readMediaResource(sourceId: string, resourceId: string, offset: number, length: number | null, signal: AbortSignal): Promise<WatchByteResult> {
     const range = nativePageResourceReadSchema.parse({ sourceId, resourceId, offset, length });
@@ -307,24 +363,31 @@ export class AppPage implements AppPagePort {
       return value;
     } finally { reading.removeEventListener("abort", cancel); }
   }
-  async stopMedia(candidateId?: string): Promise<void> { await this.command("page_media_stop", { candidateId }); }
+  async stopMedia(candidateId?: string): Promise<void> {
+    await this.command("page_media_stop", { candidateId });
+    // Earlier Apps retire the active catalog along with the reader.
+    if (!candidateId) this.notifySources("stopped");
+  }
   listen(changed: (event: WatchMediaEvent) => void, candidateId?: string): () => void { this.listeners.set(changed, candidateId); return () => this.listeners.delete(changed); }
   private emitMedia(event: WatchMediaEvent, candidateId?: string, selected = this.selectedCandidateId): void {
     for (const [listener, candidate] of this.listeners)
-      if (event === "closed" || candidateId === (candidate ?? selected)) listener(event);
+      if (event === "closed" || candidateId === (candidate ?? selected)) notifyLocal("page_media", () => listener(event));
   }
-  listenMediaSources(changed: () => void): () => void { this.sourceListeners.add(changed); return () => this.sourceListeners.delete(changed); }
+  listenMediaSources(changed: SourceListener): () => void { this.sourceListeners.add(changed); return () => this.sourceListeners.delete(changed); }
+  private notifySources(event?: Parameters<SourceListener>[0]): void {
+    for (const listener of this.sourceListeners) notifyLocal("page_media_changed", () => listener(event));
+  }
   receive(event: z.infer<typeof nativePageEventSchema>): void {
     if (event.type === "page_share_requested") { this.onSharePicker?.(); return; }
     if (event.type === "page_closed") { this.retire(); return; }
-    if (event.type === "page_media_changed") { for (const listener of this.sourceListeners) listener(); return; }
+    if (event.type === "page_media_changed") { this.notifySources(); return; }
     if (event.type === "page_selection_lost") {
       this.candidates = this.candidates.filter(candidate => candidate.id !== event.candidateId);
       const selected = this.selectedCandidateId;
       if (selected === event.candidateId) this.selectedCandidateId = undefined;
       this.emitMedia("source-unavailable", event.candidateId, selected);
       if (selected === event.candidateId) {
-        for (const listener of this.sourceListeners) listener();
+        this.notifySources();
       }
       this.changed(); return;
     }
@@ -354,7 +417,7 @@ export class AppPage implements AppPagePort {
     this.emitMedia("closed");
     this.listeners.clear();
     this.sourceListeners.clear();
-    this.changed();
+    notifyLocal("page_closed", () => this.changed());
   }
 }
 
@@ -392,7 +455,7 @@ export async function readAppDefaultProfile(
   }
 }
 
-export async function discoverChannelAppHealth(options: AppDiscoveryOptions = {}): Promise<(AppHealth & { managementURL?: string }) | null> {
+export async function discoverChannelAppHealth(options: AppDiscoveryOptions = {}): Promise<AppHealth | null> {
   const health = await discoverLocalApp("health", (body, port) => {
     identity(body, port);
     return { ...healthSchema.parse(body), managementURL: `http://127.0.0.1:${port}/app` };
@@ -417,13 +480,13 @@ function readLauncherAddress(body: unknown, port: number): URL {
   return url;
 }
 
-export const channelAppDiscovery: AppDiscovery = {
+export const channelAppDiscovery: AppDiscovery<AppHealth> = {
   health: discoverChannelAppHealth,
-  navigation: signal => discoverLocalApp("connect-discovery", (body, port) => {
+  navigation: (signal, selectedPort) => discoverLocalApp("connect-discovery", (body, port) => {
     const url = readLauncherAddress(body, port);
     const { windowNavigation } = windowNavigationSchema.parse(body);
     return { url: url.href, windowNavigation };
-  }, { signal }, compatibilityIssue),
+  }, { signal, port: selectedPort }, compatibilityIssue),
   connect: (options = {}) => discoverLocalApp("connect-discovery", (body, port) => {
     const url = readLauncherAddress(body, port);
     url.searchParams.set("site", window.location.origin);
@@ -447,8 +510,8 @@ export type NativePreparation = z.infer<typeof preparationAttemptSchema>;
 const reboundSchema = z.object({ type: z.literal("capture_rebound"), previousPublicationId: z.uuid(), publicationId: z.uuid(), captureId: z.uuid(), sessionId: z.uuid(), roomId: z.string() });
 export type NativeCaptureRebound = z.infer<typeof reboundSchema>;
 
-const nativeEndpointSchema = z.object({ sessionId: z.uuid() });
-const nativeEndpointEventSchema = nativeEndpointSchema.extend({ type: z.literal("native_endpoint"), sessionId: z.uuid().nullable() });
+const helloResultSchema = z.object({ sessionId: z.uuid(), diagnosticInstance: z.uuid().optional() });
+const nativeEndpointEventSchema = z.object({ type: z.literal("native_endpoint"), sessionId: z.uuid().nullable() });
 
 type ChannelAppHandlers = {
   onEndpointChanged?: () => void;
@@ -464,8 +527,12 @@ type ChannelAppHandlers = {
   onRelayCapacity?: (capacity: NativeRelayCapacity) => void;
 };
 
+/** One capture the App runs. A rebound keeps the entry under its new publication; a replacement makes another. */
+export interface AppCapture { readonly id: string; readonly kind: "capture" | "external" }
+
 /** Hosting survives this link; captures selected through it belong to this page. */
 export class ChannelApp {
+  readonly diagnosticTarget: DiagnosticTarget;
   private address?: TemporaryAddress;
   get temporaryAddress(): TemporaryAddress | undefined {
     return this.connected && this.canManageSiteAddress ? this.address : undefined;
@@ -473,7 +540,7 @@ export class ChannelApp {
 
   async temporaryAddressAction(action: TemporaryAddressAction): Promise<void> {
     if (!this.temporaryAddress) throw new Error("temporary_address_unavailable");
-    confirmTemporaryAddressAction(action, await this.request({ type: "temporary_address", action }));
+    confirmAddressAction(await this.request({ type: "temporary_address", action }));
   }
 
   private tunnel?: TunnelAddress;
@@ -485,7 +552,7 @@ export class ChannelApp {
   /** A request names the node and the address it was made for, so the App refuses it once they have changed. */
   async tunnelAddressAction(tunnel: TunnelAddress, action: TunnelAddressAction, tunnelJoinKey?: string): Promise<void> {
     if (!this.tunnelAddress) throw new Error("tunnel_address_unavailable");
-    confirmTunnelAddressAction(await this.request({ type: "tunnel_address", action, tunnelServer: tunnel.server,
+    confirmAddressAction(await this.request({ type: "tunnel_address", action, tunnelServer: tunnel.server,
       ...(tunnel.url ? { url: tunnel.url } : {}), ...(tunnelJoinKey ? { tunnelJoinKey } : {}) }));
   }
 
@@ -502,10 +569,10 @@ export class ChannelApp {
   private authenticated = false;
   private endpoint: string | null = null;
   private readonly lifetime = new AbortController();
-  private captures = new Map<string, { id: string; kind: "capture" | "external" }>();
+  private readonly captures = new Map<string, AppCapture>();
   private externalInputs = new Map<string, NativeExternalInput & { started: boolean }>();
   private audioStates = new Map<string, z.infer<typeof audioStateSchema>>();
-  private prepared = new Map<string, { kind: "capture"; requestId: string } | {
+  private prepared = new Map<string, { kind: "capture"; requestId: string; committing?: boolean } | {
     kind: "external"; requestId?: string; event?: Extract<NativeExternalInputState, { state: "prepared" | "live" }>;
   }>();
   private cancelling = new Map<string, Promise<void>>();
@@ -513,8 +580,9 @@ export class ChannelApp {
   private renderEndpoints?: { id: string }[];
   private processAudioExclusion = false;
   private captureCursorControl = false;
-  private captureCodecs: NativeCaptureSources["codecs"] = [];
+  private captureCodecs?: NativeCaptureSources["codecs"];
   private liveEncoding = false;
+  private strictEncoding = false;
   private previewLimit = 1;
   private previewsInFlight = 0;
   private readonly previewQueue = new Set<() => void>();
@@ -530,7 +598,7 @@ export class ChannelApp {
   readonly captureSystemPicker: boolean;
   readonly backgroundVoiceShortcuts?: BackgroundVoiceShortcuts;
 
-  get connected(): boolean { return this.authenticated && this.socket.readyState === WebSocket.OPEN; }
+  get connected(): boolean { return !this.lifetime.signal.aborted && this.authenticated && this.socket.readyState === WebSocket.OPEN; }
   get admittedEndpoint(): string | null { return this.connected ? this.endpoint : null; }
   get screens(): ReadonlySet<string> {
     const ids = new Set(this.captures.keys());
@@ -539,9 +607,17 @@ export class ChannelApp {
   }
   hasCapture(publicationId: string): boolean { return this.captures.has(publicationId); }
   captureId(publicationId: string): string | undefined { return this.captures.get(publicationId)?.id; }
+  /** The captures the App runs for this page, by publication. */
+  get appCaptures(): ReadonlyMap<string, AppCapture> { return this.captures; }
   externalInput(publicationId: string) { return this.externalInputs.get(publicationId); }
-  supportsCaptureCodec(codec: NativeCaptureSources["codecs"][number]): boolean { return this.captureCodecs.includes(codec); }
-  get captureFormats(): readonly SenderVideoCodec[] { return this.captureCodecs; }
+  get supportsStrictEncoding(): boolean { return this.strictEncoding; }
+  get captureFormats(): readonly SenderVideoCodec[] | undefined { return this.captureCodecs; }
+  requireCaptureCodec(mode: BrowserVideoCodecMode, execution: EncodingExecution): void {
+    if (mode === "auto" || !isBetterVideoCodec(mode) && execution !== "hardware") return;
+    if (!this.captureCodecs) throw new Error("capture_unavailable");
+    if (!this.captureCodecs.includes(mode)) throw new Error("capture_codec_unsupported");
+    if (!this.strictEncoding) throw new Error("strict_encoding_unsupported");
+  }
   supportsLiveCaptureEncoding(publicationId: string): boolean {
     return this.connected && this.liveEncoding && this.captures.get(publicationId)?.kind === "capture";
   }
@@ -557,22 +633,20 @@ export class ChannelApp {
     for (const [requestId, { command, pickerURL }] of this.requests) {
       if (command.publicationId !== publicationId) continue;
       if (command.type === "prepare_capture" && pickerURL && this.screenPreparation(publicationId)?.requestId === requestId) {
-        return { publicationId, activationURL: pickerURL };
+        return { kind: "screen", publicationId, activationURL: pickerURL };
       }
       if (command.type === "capture_microphone" && this.captures.get(publicationId)?.id === command.captureId) {
         // An off command can supersede a device change before its reply arrives.
-        microphone = pickerURL ? { publicationId, activationURL: pickerURL } : undefined;
+        microphone = pickerURL ? { kind: "microphone", publicationId, activationURL: pickerURL } : undefined;
       }
     }
     return microphone;
   }
 
-  constructor(verifiedHealth: unknown, channelId: string, userId: string, credential: string, name: string,
+  constructor(health: AppHealth, channelId: string, userId: string, credential: string, name: string,
     private readonly handlers: ChannelAppHandlers) {
-    const identity = identitySchema.parse(verifiedHealth);
-    checkAppVersion(identity.major);
-    const health = healthSchema.parse(verifiedHealth);
     this.port = health.port;
+    this.diagnosticTarget = { port: this.port, signal: this.lifetime.signal };
     this.pagePlayer = health.pagePlayer === true;
     this.canManageSiteAddress = health.canManageSiteAddress === true;
     this.externalScreenInputAvailable = health.externalScreenInputAvailable === true;
@@ -605,23 +679,41 @@ export class ChannelApp {
       socket.onopen = () => {
         void this.request({ type: "hello", channelId, userId, credential, name }).then(result => {
           if (this.lifetime.signal.aborted) return;
-          const endpoint = nativeEndpointSchema.safeParse(result);
+          const endpoint = helloResultSchema.safeParse(result);
           if (!endpoint.success) throw new Error("invalid_app_response");
           this.endpoint = endpoint.data.sessionId;
+          // Keep the authenticated instance on this link and out of serialized views.
+          if (endpoint.data.diagnosticInstance !== undefined) {
+            Object.defineProperty(this.diagnosticTarget, "diagnosticInstance", { value: endpoint.data.diagnosticInstance });
+          }
           this.authenticated = true;
           resolve();
-        }).catch(error => { reject(error); lost("hello"); });
+        }).catch(error => {
+          // The App answered: it is this channel that the App cannot reach.
+          reject(error instanceof Error && error.message === "hosting_unavailable"
+            ? new Error("app_channel_unreachable", { cause: error }) : error);
+          lost("hello");
+        });
       };
     });
     socket.onmessage = ({ data }) => {
-      let failure: "schema" | "consumer" = "schema";
+      let failure: "schema" | "consumer" = "schema", kind: unknown;
       try {
         const reply = JSON.parse(String(data)) as { type?: unknown; id: string; result?: unknown; error?: string };
+        kind = reply.type;
+        if (this.lifetime.signal.aborted && reply.type !== undefined) return;
         if (reply.type !== undefined && typeof reply.type !== "string") throw new TypeError("invalid_app_notification_type");
         if (nativePageEventSchema.options.some(schema => schema.shape.type.value === reply.type)) {
-          const event = nativePageEventSchema.parse(reply);
-          failure = "consumer";
-          this.pages.get(event.pageId)?.receive(event);
+          const event = nativePageEventSchema.safeParse(reply);
+          if (!event.success) {
+            recordUnreadable(reply.type);
+            // A broken candidate list or lost selection must not leave a stale selection usable.
+            const pageId = (reply as { pageId?: unknown }).pageId;
+            if (typeof pageId === "string" && (reply.type === "page_candidates" || reply.type === "page_selection_lost"))
+              this.pages.get(pageId)?.retire();
+            return;
+          }
+          notifyLocal(event.data.type, () => this.pages.get(event.data.pageId)?.receive(event.data));
           return;
         }
         if (reply.type === "native_endpoint") {
@@ -634,37 +726,36 @@ export class ChannelApp {
         if (reply.type === "temporary_address") {
           if (!this.connected || !this.canManageSiteAddress) return;
           const address = temporaryAddressSchema.safeParse((reply as { address?: unknown }).address);
-          if (!address.success) return;
+          if (!address.success) { recordUnreadable(reply.type); return; }
           this.address = address.data;
-          failure = "consumer";
-          handlers.onPublicAddressChanged?.();
+          notifyLocal(reply.type, () => handlers.onPublicAddressChanged?.());
           return;
         }
         if (reply.type === "tunnel_address") {
           if (!this.connected || !this.canManageSiteAddress) return;
           const address = tunnelAddressSchema.nullable().safeParse((reply as { address?: unknown }).address);
-          if (!address.success) return;
+          if (!address.success) { recordUnreadable(reply.type); return; }
           this.tunnel = address.data ?? undefined;
-          failure = "consumer";
-          handlers.onPublicAddressChanged?.();
+          notifyLocal(reply.type, () => handlers.onPublicAddressChanged?.());
           return;
         }
         if (reply.type === "native_preparation") {
           if (this.lifetime.signal.aborted) return;
           const attempts = z.object({ attempts: z.array(z.unknown()) }).safeParse(reply);
+          if (!attempts.success) recordUnreadable(reply.type);
           this.preparation = (attempts.data?.attempts ?? []).flatMap(attempt => {
             const result = preparationAttemptSchema.safeParse(attempt);
             return result.success ? [result.data] : [];
           });
-          failure = "consumer";
-          handlers.onPreparationChanged?.();
+          notifyLocal(reply.type, () => handlers.onPreparationChanged?.());
           return;
         }
         if (reply.type === "relay_capacity") {
           if (this.lifetime.signal.aborted) return;
-          const { type: _type, ...capacity } = relayCapacityEventSchema.parse(reply);
-          failure = "consumer";
-          handlers.onRelayCapacity?.(capacity);
+          const event = relayCapacityEventSchema.safeParse(reply);
+          if (!event.success) { recordUnreadable(reply.type); return; }
+          const { type, ...capacity } = event.data;
+          notifyLocal(type, () => handlers.onRelayCapacity?.(capacity));
           return;
         }
         if (reply.type === "picker_ready") {
@@ -687,21 +778,23 @@ export class ChannelApp {
           return;
         }
         if (reply.type === "input_state") {
-          const event = inputStateSchema.safeParse(reply);
-          if (!event.success) return;
+          // A retired source has no authority here. A live source must not keep stale grants.
+          const publicationId = inputStateSchema.shape.publicationId.parse((reply as { publicationId?: unknown }).publicationId);
+          if (this.captures.get(publicationId)?.kind !== "capture" && !this.screenPreparation(publicationId)?.committing) return;
+          const { state } = inputStateSchema.parse(reply);
+          if (!state) return;
           failure = "consumer";
-          if (this.captures.has(event.data.publicationId) || this.prepared.has(event.data.publicationId)) handlers.onInputState?.(event.data.publicationId, event.data.state);
+          handlers.onInputState?.(publicationId, state);
           return;
         }
         if (reply.type === "voice_shortcut") {
           if (!this.backgroundVoiceShortcuts || !this.connected || !handlers.canReceiveVoiceShortcut?.()) return;
           const event = nativeVoiceShortcutEventSchema.safeParse(reply);
-          if (!event.success) return;
+          if (!event.success) { recordUnreadable(reply.type); return; }
           const timeDifference = Math.abs(Date.now() - event.data.activatedAtMs);
           if (timeDifference > SHORTCUT_ACTION_MAX_AGE_MS) return;
           const action = event.data.action === "toggle_microphone" ? "microphone" : "listening";
-          try { voiceShortcutListeners.forEach(listener => listener(action)); }
-          catch { debugEvent("native", "voice-shortcut-consumer-failed"); }
+          notifyLocal(reply.type, () => voiceShortcutListeners.forEach(listener => listener(action)));
           return;
         }
         if (reply.type === "capture_audio_failed") {
@@ -782,7 +875,10 @@ export class ChannelApp {
         if (reply.error) request.reject(reply.error === "input_authorization_cancelled" || reply.error === "capture_cancelled"
           ? new DOMException(reply.error, "AbortError") : new Error(reply.error));
         else request.resolve(reply.result);
-      } catch { lost(failure); }
+      } catch (error) {
+        debugError("native", "message-failed", error, { kind, phase: failure });
+        lost(failure);
+      }
     };
     socket.onclose = event => lost("socketclose", event);
     socket.onerror = () => { /* Close retires the connection and its requests. */ };
@@ -792,6 +888,7 @@ export class ChannelApp {
     const abort = () => { this.requests.get(id)?.reject(signal!.reason); this.requests.delete(id); };
     return new Promise<T>((resolve, reject) => {
       if (signal?.aborted) { reject(signal.reason); return; }
+      if (this.lifetime.signal.aborted && command.type !== "receiver_observation") { reject(this.lifetime.signal.reason); return; }
       if (this.socket.readyState !== WebSocket.OPEN) { reject(new Error("app_disconnected")); return; }
       this.requests.set(id, { command, resolve: value => resolve(value as T), reject });
       signal?.addEventListener("abort", abort, { once: true });
@@ -831,7 +928,7 @@ export class ChannelApp {
   }
 
   recordReceiver(pairId: string, flowId: string, observation: ReceiverObservation): Promise<void> | undefined {
-    if (!this.connected) return;
+    if (!this.authenticated || this.socket.readyState !== WebSocket.OPEN) return;
     const recorded = this.request<void>({ type: "receiver_observation", pairId, flowId, observation }).catch(() => {});
     this.retainReceiverStats(recorded);
     return recorded;
@@ -858,17 +955,10 @@ export class ChannelApp {
   async waitReady(signal?: AbortSignal): Promise<void> {
     signal?.throwIfAborted();
     this.readyWaiters++;
-    let abort: (() => void) | undefined;
     try {
-      if (signal) await new Promise<void>((resolve, reject) => {
-        abort = () => reject(signal.reason);
-        signal.addEventListener("abort", abort, { once: true });
-        void this.ready.then(resolve, reject);
-      });
-      else await this.ready;
+      await (signal ? abortable(this.ready, signal) : this.ready);
       signal?.throwIfAborted();
     } finally {
-      if (abort) signal?.removeEventListener("abort", abort);
       this.readyWaiters--;
       // An in-flight admission remains useful while another caller is waiting.
       if (signal?.aborted && this.readyWaiters === 0 && !this.connected && !this.lifetime.signal.aborted) {
@@ -899,7 +989,10 @@ export class ChannelApp {
   }
   async clearHostMedia() { await this.ready; return this.roomHosting.clearMedia(); }
   async snapshotRoom(roomId: string, signal?: AbortSignal): Promise<Blob> { await this.ready; return this.roomHosting.snapshot(roomId, signal); }
-  async restoreRoom(archive: Blob): Promise<RoomSummary> { await this.ready; return this.roomHosting.restore(archive); }
+  async restoreRoom(archive: Blob): Promise<RoomSummary> {
+    await this.ready;
+    return this.roomHosting.restore(archive).catch(noRestoreSpace("app_storage_full"));
+  }
 
   async sources(signal?: AbortSignal): Promise<NativeCaptureSources> {
     signal?.throwIfAborted();
@@ -942,6 +1035,7 @@ export class ChannelApp {
           Object.defineProperty(target, "appIcon", { value: icon });
         }
       }
+      // Respect the App’s slots, with one for older Apps and at most two outstanding requests from this page.
       this.previewLimit = Math.min(2, sources.previewConcurrency ?? 1);
       this.previewBatch.stopped = true;
       this.previewBatch = { stopped: false };
@@ -950,6 +1044,7 @@ export class ChannelApp {
       this.processAudioExclusion = sources.processAudioExclusion;
       this.captureCursorControl = sources.captureCursorControl === true;
       this.captureCodecs = sources.codecs;
+      this.strictEncoding = sources.strictEncoding === true;
       this.liveEncoding = sources.liveEncoding === true;
       complete("ready");
       return sources;
@@ -1024,7 +1119,7 @@ export class ChannelApp {
     const unlisten = this.cancelPreparationOnAbort(publicationId, preparation.requestId, signal);
     let reply: unknown;
     try {
-      reply = await this.request({ type: "prepare_capture", publicationId, roomId, target, audio, settings, codecMode: appCodecMode(codecMode), encodingExecution, showCaptureBorder,
+      reply = await this.request({ type: "prepare_capture", publicationId, roomId, target, audio, settings, ...captureEncoding(codecMode, encodingExecution, this.strictEncoding), showCaptureBorder,
         showCursor: this.captureCursorControl && (target.kind === "window" || target.kind === "display") ? showCursor : undefined,
         audioSettings: { bitrate: profile.maxAudioBitrate ?? 128_000, gain }, ...(excludeAudio ? { excludeAudio } : {}), renderEndpointId }, preparation.requestId);
     } catch (error) {
@@ -1105,14 +1200,11 @@ export class ChannelApp {
   }
 
   async setSourceMicrophone(publicationId: string, roomId: string, settings: NativeSourceMicrophone): Promise<void> {
-    const captureId = this.captures.get(publicationId)?.id;
-    if (!captureId) throw new Error("capture_unavailable");
     for (const request of this.requests.values()) {
       if (request.command.type === "capture_microphone" && request.command.publicationId === publicationId)
         request.pickerURL = null;
     }
-    const applied = microphoneSchema.parse(await this.request({ type: "capture_microphone", publicationId, captureId, roomId, settings }));
-    if (this.captures.get(publicationId)?.id !== captureId) throw new DOMException("Capture cancelled", "AbortError");
+    const applied = microphoneSchema.parse(await this.editCapture(publicationId, { type: "capture_microphone", roomId, settings }));
     this.audioStates.set(publicationId, { sourceAudio: this.audioStates.get(publicationId)?.sourceAudio ?? false, microphone: applied });
     this.handlers.onCaptureControlsChanged?.(publicationId);
   }
@@ -1154,19 +1246,23 @@ export class ChannelApp {
 
   async setCaptureEncoding(publicationId: string, codecMode: BrowserVideoCodecMode, encodingExecution: EncodingExecution, signal: AbortSignal) {
     if (!this.supportsLiveCaptureEncoding(publicationId)) throw new Error("capture_unavailable");
-    const result = await this.editCapture(publicationId, { type: "capture_encoding", codecMode: appCodecMode(codecMode), encodingExecution }, signal);
-    return captureCodec(z.object({ codec: z.string().min(1) }).parse(result).codec);
+    this.requireCaptureCodec(codecMode, encodingExecution);
+    const result = await this.editCapture(publicationId, { type: "capture_encoding",
+      ...captureEncoding(codecMode, encodingExecution, this.strictEncoding) }, signal);
+    return appliedCaptureCodec(z.object({ codec: z.string().min(1) }).parse(result).codec, codecMode);
   }
 
-  async commitCapture(publicationId: string, captureId: string): Promise<void> {
+  async commitCapture(publicationId: string, captureId: string, controlOff = false): Promise<AppCapture> {
     const prepared = this.prepared.get(publicationId);
     if (!prepared) throw new DOMException("Capture cancelled", "AbortError");
-    await this.request({ type: "commit_prepared_capture", publicationId, captureId });
+    if (prepared.kind === "capture") prepared.committing = true;
+    await this.request({ type: "commit_prepared_capture", publicationId, captureId, ...(controlOff && { controlOff }) });
     if (this.prepared.get(publicationId) !== prepared) throw new DOMException("Capture cancelled", "AbortError");
     this.prepared.delete(publicationId);
-    const kind = prepared.kind;
-    this.captures.set(publicationId, { id: captureId, kind });
-    if (kind === "external") this.audioStates.delete(publicationId);
+    const capture: AppCapture = { id: captureId, kind: prepared.kind };
+    this.captures.set(publicationId, capture);
+    if (capture.kind === "external") this.audioStates.delete(publicationId);
+    return capture;
   }
 
   async transferSource(publicationId: string, toSessionId: string): Promise<void> {
@@ -1250,22 +1346,15 @@ export class ChannelApp {
   }
 
   async inputPolicy(publicationId: string, policy: { mode: RemoteControlMode; password?: string; simultaneous?: boolean }): Promise<void> {
-    const captureId = this.captures.get(publicationId)?.id;
-    if (!captureId) throw new Error("capture_unavailable");
-    await this.request({ type: "input_policy", publicationId, captureId, ...policy });
-    if (this.captures.get(publicationId)?.id !== captureId) throw new DOMException("Capture replaced", "AbortError");
+    await this.editCapture(publicationId, { type: "input_policy", ...policy });
   }
 
-  async inputDecide(publicationId: string, controllerSessionId: string, intent: string, allow: boolean): Promise<void> {
-    await this.request({ type: "input_decide", publicationId, controllerSessionId, intent, allow });
+  async inputDecide(publicationId: string, controllerSessionId: string, intent: string, allow: boolean, stopShortcut?: number): Promise<void> {
+    await this.request({ type: "input_decide", publicationId, controllerSessionId, intent, allow, stopShortcut });
   }
 
-  async inputShortcut(publicationId: string, key: number): Promise<ChannelStopShortcut> {
-    const captureId = this.captures.get(publicationId)?.id;
-    if (!captureId) throw new Error("capture_unavailable");
-    const result = await this.request({ type: "input_shortcut", publicationId, key });
-    if (this.captures.get(publicationId)?.id !== captureId) throw new DOMException("Capture replaced", "AbortError");
-    return stopShortcutSchema.parse(result);
+  async inputShortcut(publicationId: string, key: number): Promise<RemoteStopShortcut> {
+    return remoteStopShortcutSchema.parse(await this.editCapture(publicationId, { type: "input_shortcut", key }));
   }
 
   stopCaptures(retained?: { has(publicationId: string): boolean }): void {
@@ -1276,24 +1365,31 @@ export class ChannelApp {
   }
 
   close(error?: Error): void {
+    if (this.lifetime.signal.aborted) return;
     const reason = error ?? new Error("app_disconnected");
-    if (!error && this.connected && this.receiverStats.size) {
-      // The App retires queued commands on socket close. Its reply confirms the checkpoint fact was recorded.
-      void boundedDiagnosticSample(Promise.allSettled(this.receiverStats)).catch(() => {}).finally(() => this.close(reason));
-      return;
-    }
+    const drain = !error && this.connected && this.receiverStats.size > 0;
     this.preparation = [];
     this.lifetime.abort(reason);
-    this.authenticated = false;
     this.captures.clear();
     this.externalInputs.clear();
     this.audioStates.clear();
     this.prepared.clear();
     this.socket.onclose = null;
-    this.socket.close();
     for (const page of this.pages.values()) page.retire();
     this.rejectReady(reason);
-    for (const request of this.requests.values()) request.reject(reason);
-    this.requests.clear();
+    const finish = () => {
+      this.authenticated = false;
+      this.socket.close();
+      for (const request of this.requests.values()) request.reject(reason);
+      this.requests.clear();
+    };
+    if (!drain) return finish();
+    // Only terminal receiver observations may outlive control, until the App acknowledges them.
+    for (const [id, request] of this.requests) {
+      if (request.command.type === "receiver_observation") continue;
+      this.requests.delete(id);
+      request.reject(reason);
+    }
+    void boundedDiagnosticSample(Promise.allSettled(this.receiverStats)).catch(() => {}).finally(finish);
   }
 }

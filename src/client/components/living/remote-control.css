@@ -1,36 +1,31 @@
 .lr-remote-input-surface { position: absolute; inset: 0; z-index: 3; cursor: default; touch-action: none; overflow: hidden; outline: 2px solid var(--primary); outline-offset: -2px; border-radius: inherit; }
 .lr-remote-input-surface.is-suspended { outline-color: var(--muted); cursor: default; pointer-events: none; }
 .lr-remote-input-surface.is-locked { cursor: none; }
-.lr-remote-viewer-control { position: relative; display: inline-flex; align-items: center; gap: 4px; min-width: 0; }
-.lr-remote-feedback { display: flex; align-items: center; gap: 5px; max-width: 180px; font-size: 12px; line-height: 1.3; color: inherit; }
-.lr-remote-feedback > svg { flex: none; }
 .lr-remote-trigger { display: inline-flex; position: relative; }
-.lr-remote-count { position: absolute; top: -4px; right: -3px; min-width: 20px; padding: 0 5px; border: 2px solid var(--paper); border-radius: 12px; background: var(--action-deep); color: var(--action-ink); font: 600 11px/16px var(--font); text-align: center; pointer-events: none; }
+.lr-remote-count { position: absolute; top: -4px; right: -3px; min-width: 20px; padding: 1px 5px; border: 2px solid var(--paper); border-radius: 12px; background: var(--action-deep); color: var(--action-ink); forced-color-adjust: none; font: 600 var(--type-badge-size)/var(--type-badge-line) var(--font); text-align: center; pointer-events: none; }
 .lr-remote-panel-body { padding-block: 14px 6px; }
 .lr-remote-panel-body > .lr-switch-item { margin-bottom: 12px; }
 .lr-remote-enable-pending { display: flex; align-items: center; justify-content: space-between; gap: 12px; margin-bottom: 12px; }
 .lr-remote-enable-pending > svg { color: var(--muted); }
 .lr-remote-panel-header { display: flex; align-items: center; gap: 10px; margin: -4px -4px 10px 0; }
-.lr-remote-panel-header strong { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; font-size: 14px; }
+.lr-remote-panel-header strong { display: flex; align-items: center; gap: 8px; flex: 1; min-width: 0; font-size: var(--type-label-size); line-height: var(--type-label-line); }
 .lr-remote-settings { display: grid; gap: 10px; padding: 12px 0; }
-.lr-remote-field-label { font-size: 12px; font-weight: 650; }
+.lr-remote-field-label { font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-strong); }
 .lr-remote-modes.lr-toggle { display: grid; }
 .lr-remote-modes > .lr-comic-tip-wrap { min-width: 0; }
-.lr-remote-modes button { min-width: 0; padding: 6px 4px; line-height: 1.3; white-space: normal; }
+.lr-remote-modes button { min-width: 0; padding: 6px 4px; line-height: var(--type-label-line); white-space: normal; }
 .lr-remote-policy-actions { display: flex; align-items: center; gap: 8px; }
 .lr-remote-settings > .lr-remote-policy-actions { display: grid; grid-auto-flow: column; grid-auto-columns: minmax(0, 1fr); }
 .lr-remote-settings > .lr-remote-policy-actions > * { min-width: 0; }
 .lr-remote-settings .lr-remote-policy-actions .lr-btn { width: 100%; }
 .lr-remote-policy-actions .lr-input { flex: 1; min-width: 0; }
 .lr-remote-policy-actions .lr-input input { min-width: 0; width: 100%; }
-.lr-remote-password p { display: flex; align-items: center; gap: 6px; color: var(--warn); margin: 8px auto 0; font-size: 12px; }
-.lr-remote-password p.is-bad { color: var(--danger-ink); }
+.lr-remote-password p { display: flex; align-items: center; gap: 6px; margin: 8px auto 0; font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 .lr-remote-password > * { max-width: 360px; margin-inline: auto; }
-.lr-remote-panel p { font-size: 12px; line-height: 1.5; margin: 0; }
-.lr-remote-panel p[role="alert"] { color: var(--danger-ink); }
-.lr-remote-request p, .lr-remote-panel p[role="alert"] { display: flex; align-items: center; gap: 6px; }
-.lr-remote-request p > svg, .lr-remote-panel p[role="alert"] > svg { flex: none; }
-.lr-remote-request .lr-remote-request-details { flex-wrap: wrap; gap: 4px 12px; margin: 0; font-size: 12px; line-height: 1.5; }
+.lr-remote-panel p { font-size: var(--type-caption-size); line-height: var(--type-caption-line); margin: 0; }
+.lr-remote-request p { display: flex; align-items: center; gap: 6px; }
+.lr-remote-request p > svg { flex: none; }
+.lr-remote-request .lr-remote-request-details { flex-wrap: wrap; gap: 4px 12px; }
 .lr-remote-panel-body > .lr-remote-note + .lr-remote-note { margin-top: 8px; }
 .lr-remote-panel .lr-remote-note > svg { vertical-align: middle; }
 .lr-remote-note, .lr-remote-request p { color: var(--muted); }
@@ -43,10 +38,9 @@
 .lr-remote-request.is-pending > .lr-remote-request-actions { grid-column: 1 / -1; }
 .lr-remote-request-actions > .lr-comic-tip-wrap { min-width: 0; }
 .lr-remote-request-actions .lr-btn { width: 100%; }
-.lr-remote-note kbd { white-space: nowrap; font: 12px var(--mono); }
+.lr-remote-note kbd { white-space: nowrap; font-family: var(--mono); }
 .lr-remote-shortcut-actual kbd { white-space: normal; overflow-wrap: anywhere; }
 .lr-remote-shortcut { margin-block: 12px; text-align: start; }
-.lr-remote-game-mouse { display: flex; justify-content: center; margin-top: 8px; }
 :is(.lr-remote-keyboard, .lr-remote-password) { grid-area: 3 / 1; z-index: 4; padding: 10px 12px 12px; background: var(--paper); color: var(--ink); border-top: 1px solid var(--control-edge); }
 :is(.lr-remote-keyboard, .lr-remote-password) .lr-input { padding: 0 10px; }
 :is(.lr-remote-keyboard, .lr-remote-password) input { font-size: 16px; }
@@ -64,16 +58,14 @@
   display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center;
   gap: 6px 14px; min-width: 0; min-height: var(--control-compact-size); margin: 0; padding: 6px 0;
 }
-.lr-remote-settings-fields > * + * { border-top: 1px solid var(--line); }
-.lr-remote-stick-mode { display: grid; gap: 6px; min-width: 0; padding-block: 8px; }
+.lr-remote-settings-fields > :not(:first-child) { border-top: 1px solid var(--line); }
 .lr-remote-settings-fields :is(.lr-remote-shortcut label, .lr-switch-item > label) {
   display: inline-flex; align-items: center; gap: 6px; margin: 0;
-  color: var(--ink); font-size: 13px; font-weight: 600; white-space: normal;
+  color: var(--ink); font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); white-space: normal;
 }
 .lr-remote-settings-fields .lr-remote-shortcut label svg { flex: none; color: var(--muted); }
 .lr-remote-settings-fields > .lr-switch-item > :is(svg, label) { grid-area: 1 / 1; }
 .lr-remote-settings-fields > .lr-switch-item > .lr-switch { grid-area: 1 / 2; justify-self: end; }
-.lr-remote-settings-fields > .lr-remote-game-mouse { margin: 0; justify-content: end; padding-block: 6px; }
 @container remote-keyboard-settings (max-width: 32ch) {
   .lr-remote-settings-fields > .lr-remote-shortcut { grid-template-columns: 1fr; justify-items: start; }
 }
@@ -102,15 +94,12 @@
 .lr-remote-text-field textarea { width: 100%; min-height: 96px; max-height: 30dvh; resize: vertical; padding: 0; border: 0; outline: 0; background: transparent; color: inherit; font: 16px/1.5 var(--mono); tab-size: 4; }
 .lr-remote-text-field textarea::placeholder { color: var(--muted); font-family: var(--font); opacity: 1; }
 .lr-remote-text-actions { display: flex; justify-content: end; }
-.lr-remote-keyboard .lr-remote-text-entry p[role="alert"] { color: var(--danger-ink); }
 .lr-remote-text-entry .lr-btn { flex: none; }
 .lr-remote-keyboard .lr-remote-text-entry p { margin: 0; text-align: start; }
-:is(.lr-remote-keys, .lr-remote-key-row) .lr-chip { justify-content: center; padding: 4px 0; width: 100%; min-width: 0; min-height: 38px; border-width: 1px; border-radius: 9px; font: 600 12px var(--mono); letter-spacing: 0; white-space: nowrap; touch-action: none; }
-.lr-remote-keyboard p { margin-block: 8px 0; text-align: center; color: var(--muted); font-size: 12px; line-height: 1.5; }
+:is(.lr-remote-keys, .lr-remote-key-row) .lr-chip { justify-content: center; padding: 4px 0; width: 100%; min-width: 0; min-height: 38px; border-width: 1px; border-radius: 9px; font: 600 var(--type-caption-size)/var(--type-caption-line) var(--mono); letter-spacing: 0; white-space: nowrap; touch-action: none; }
+.lr-remote-keyboard p { margin-block: 8px 0; text-align: center; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 .lr-panel-window .lr-remote-keyboard { min-height: 100dvh; border: 0; padding: 12px; }
 .lr-panel-window .lr-remote-keyboard > .lr-remote-panel-header { display: none; }
-/* In short fullscreen/theater viewports, keep the picture beside the keyboard
-   instead of spending the entire height on keys and playback controls. */
 @media (max-width: 580px) {
   .lr-remote-shortcuts { grid-template-columns: repeat(3, minmax(0, 1fr)); }
   .lr-remote-shortcuts:has(> :nth-child(4):last-child) { grid-template-columns: repeat(2, minmax(0, 1fr)); }
@@ -120,12 +109,7 @@
   .lr-remote-key-row { gap: 3px; }
   .lr-remote-key-layout.is-letters .lr-remote-key-row:not(:last-child) .lr-chip { flex-basis: calc((100% - 27px) / 10); }
 }
-@container media-stage (max-width: 720px) {
-  .lr-remote-feedback { position: absolute; top: -2px; right: -2px; justify-content: center; width: 18px; height: 18px; border-radius: 50%; background: var(--paper); box-shadow: 0 0 0 1px var(--control-edge); pointer-events: none; }
-  .lr-remote-feedback > span { position: absolute; width: 1px; height: 1px; padding: 0; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
-}
-
-.lr-remote-keyboard [role="tabpanel"] > .lr-switch-item { width: fit-content; margin: 10px auto 0; }
+.lr-remote-keyboard [role="tabpanel"] > .lr-switch-item { margin-block-start: 10px; }
 .lr-remote-mouse { --mouse-offset-x: 24px; --mouse-offset-y: 28px; --mouse-shell-width: 96px; --mouse-shell-height: 100px; position: absolute; inset: 0; z-index: 1; pointer-events: none; }
 .lr-remote-touch-cursor { position: absolute; left: var(--remote-x, 50%); top: var(--remote-y, 50%); z-index: 2; width: 22px; height: 28px; pointer-events: none; filter: drop-shadow(0 1px 2px var(--surface-shade)); }
 .lr-remote-touch-cursor path { fill: var(--piik-dark-ink); stroke: var(--piik-dark-wall); stroke-width: 1.5; stroke-linejoin: round; }
@@ -154,10 +138,11 @@
 .lr-remote-mouse-minimize:hover::before { background: var(--control-hover); }
 .lr-remote-mouse.has-virtual-mouse > .lr-remote-mouse-minimize { opacity: 1; visibility: visible; transform: none; pointer-events: auto; }
 .lr-remote-mouse-widget[data-dragging], .lr-remote-mouse-widget[data-dragging] > * { transition: none; }
-.lr-remote-mouse-shell button { display: grid; place-items: center; min-width: 0; padding: 0; border: 0; background: transparent; color: var(--ink); font: 600 11px var(--font); touch-action: none; }
+.lr-remote-mouse-shell button { display: grid; place-items: center; min-width: 0; padding: 0; border: 0; background: transparent; color: var(--ink); font: 600 var(--type-badge-size)/var(--type-badge-line) var(--font); touch-action: none; }
 .lr-remote-mouse-shell button:is(:hover, :focus-visible) { background: var(--control-hover); }
 .lr-remote-mouse-shell button:focus-visible, .lr-remote-mouse-wheel:focus-visible, .lr-remote-mouse-body:focus-visible { outline: 2px solid var(--action); outline-offset: -3px; }
-.lr-remote-mouse-shell button[aria-pressed="true"] { background: var(--control-selected); color: var(--control-selected-ink); box-shadow: inset 0 0 0 1px var(--action); }
+.lr-remote-mouse-shell button[aria-pressed="true"] { background: var(--control-selected); color: var(--control-selected-ink); box-shadow: inset 0 0 0 1px var(--action); forced-color-adjust: none; }
+@media (forced-colors: active) { .lr-remote-mouse-shell button[aria-pressed="true"]:focus-visible { outline-color: var(--control-selected-ink); outline-offset: -6px; } }
 .lr-remote-mouse-shell .lr-remote-mouse-left { grid-area: 1 / 1; border-right: 1px solid var(--line); }
 .lr-remote-mouse-right { grid-area: 1 / 2; }
 .lr-remote-mouse-body { grid-area: 2 / 1 / 3 / 3; position: relative; display: grid; place-items: center; min-height: 0; border-top: 1px solid var(--line); color: var(--muted); cursor: grab; touch-action: none; }
@@ -166,144 +151,7 @@
 .lr-remote-mouse-shell .lr-remote-mouse-wheel { position: absolute; left: calc(50% - 14px); top: 3px; z-index: 1; width: 28px; height: 44px; border-radius: 8px; cursor: ns-resize; touch-action: none; }
 .lr-remote-mouse-wheel::before { content: ""; position: absolute; left: calc(50% - 6px); top: 7px; box-sizing: border-box; width: 12px; height: 30px; border: 1px solid var(--control-edge); border-radius: 5px; background: repeating-linear-gradient(to bottom, transparent 0 3px, var(--line) 3px 4px) var(--wall-2); box-shadow: inset 0 1px 2px var(--surface-shade); }
 .lr-remote-mouse-wheel[aria-pressed="true"]::before { border-color: var(--action); }
-@media (prefers-reduced-motion: reduce) {
-  .lr-remote-mouse-widget, .lr-remote-mouse-widget > *, .lr-remote-mouse > .lr-remote-mouse-minimize { transition: none; }
-}
-:is([data-reduced-motion], [data-comic-reduced-motion]) .lr-remote-mouse-widget,
-:is([data-reduced-motion], [data-comic-reduced-motion]) .lr-remote-mouse-widget > *,
-:is([data-reduced-motion], [data-comic-reduced-motion]) .lr-remote-mouse > .lr-remote-mouse-minimize { transition: none; }
-.lr-remote-stick-area {
-  --stick-clearance: 8px;
-  position: absolute; inset: 0; container-type: size; pointer-events: none;
-}
-.lr-remote-direction {
-  --stick-size: clamp(72px, 24vmin, 92px);
-  --stick-group-width: calc(var(--stick-size) + 16px);
-  --stick-group-height: calc(var(--stick-size) + 6px + var(--control-compact-size));
-  --stick-travel-x: max(0px, calc(100cqw - var(--stick-group-width)));
-  --stick-travel-y: max(0px, calc(100cqh - var(--stick-group-height)));
-  --stick-park-top: max(0px, calc(var(--stick-travel-y) - var(--stick-clearance)));
-  --stick-top: var(--stick-park-top);
-  --stick-home-x: 0;
-  --stick-px: var(--stick-home-x);
-  position: absolute; left: calc(var(--stick-px) * var(--stick-travel-x)); top: var(--stick-top);
-  display: grid; grid-template: "pad" var(--stick-size) "handle" var(--control-compact-size) / 1fr;
-  inline-size: var(--stick-group-width);
-  justify-items: center; align-items: center; row-gap: 6px; pointer-events: none;
-}
-.lr-remote-direction[data-side="right"] { --stick-home-x: 1; }
-.lr-remote-direction[data-positioned] { --stick-top: calc(var(--stick-py) * var(--stick-travel-y)); }
-.lr-remote-direction > .lr-remote-stick { grid-area: pad; }
-.lr-remote-direction:not([data-docked]) > button {
-  --control-hover-transform: none;
-  --control-press-transform: none;
-  display: inline-flex;
-  align-items: center;
-  justify-content: center;
-}
-.lr-remote-direction:not([data-docked]) > button > span { width: 1ch; text-align: center; font-family: var(--mono); }
-.lr-remote-direction > button {
-  --stick-handle-lift: min(0px, calc(var(--stick-park-top) - var(--stick-grab-top, var(--stick-top))));
-  grid-area: handle; min-width: var(--control-compact-size); min-height: var(--control-compact-size);
-  translate: 0 var(--stick-handle-lift); cursor: grab; user-select: none;
-}
-.lr-remote-direction > button:active { cursor: grabbing; }
-.lr-remote-direction > button, .lr-remote-stick { pointer-events: auto; touch-action: none; }
-.lr-remote-stick {
-  position: relative;
-  width: var(--stick-size);
-  aspect-ratio: 1;
-  border-radius: 50%;
-  background: rgb(var(--piik-dark-paper-rgb) / .64);
-  color: var(--piik-dark-ink);
-  border: 1px solid color-mix(in srgb, currentColor 52%, transparent);
-  box-shadow: 0 0 0 1px rgb(var(--piik-dark-surface-shade-rgb) / .4);
-  user-select: none;
-}
-.lr-remote-stick span { position: absolute; font: 600 12px/1 var(--mono); text-shadow: 0 1px 2px var(--piik-dark-wall); }
-.lr-remote-stick span:is(:nth-child(1), :nth-child(3)) { left: 50%; translate: -50% 0; }
-.lr-remote-stick span:is(:nth-child(2), :nth-child(4)) { top: 50%; translate: 0 -50%; }
-.lr-remote-stick span:nth-child(1) { top: 6px; }
-.lr-remote-stick span:nth-child(2) { left: 6px; }
-.lr-remote-stick span:nth-child(3) { bottom: 6px; }
-.lr-remote-stick span:nth-child(4) { right: 6px; }
-.lr-remote-stick i {
-  position: absolute;
-  inset: 32%;
-  border-radius: 50%;
-  background: rgb(var(--piik-dark-paper-rgb) / .8);
-  border: 1px solid color-mix(in srgb, currentColor 75%, transparent);
-  box-shadow: 0 1px 2px var(--piik-dark-wall);
-  transform: translate(var(--stick-x, 0), var(--stick-y, 0));
-}
-.lr-remote-stick[data-contact] i { border-color: currentColor; }
-
-.lr-remote-direction[data-docked="left"] > button { justify-self: start; }
-.lr-remote-direction[data-docked="right"] > button { justify-self: end; }
-.lr-remote-direction[data-docked] > button {
-  /* Only the handle parks. Keep the captured tab under the finger until release. */
-  translate: calc((var(--stick-home-x) - var(--stick-grab-x, var(--stick-px))) * var(--stick-travel-x))
-    var(--stick-handle-lift);
-}
-/* Keep both edge pulls clear of the playback bar, including on narrow screens. */
-:has(> .lr-media-overlay.lr-media-controls) > .lr-remote-input-surface {
-  .lr-remote-stick-area { --stick-clearance: calc(var(--control-compact-size) + 24px); }
-  .lr-remote-direction {
-    --handle-width: calc(var(--control-compact-size) + 16px);
-    --stick-size: min(clamp(72px, 24vmin, 92px), max(44px, calc(50cqw - var(--handle-width) - 8px)));
-    --stick-group-width: calc(var(--handle-width) + 4px + var(--stick-size));
-    --stick-group-height: var(--stick-size);
-    column-gap: 4px; row-gap: 0;
-    grid-template: "handle pad" var(--stick-size) / var(--handle-width) var(--stick-size);
-  }
-  .lr-remote-direction[data-side="right"] {
-    grid-template-areas: "pad handle";
-    grid-template-columns: var(--stick-size) var(--handle-width);
-  }
-}
-.lr-remote-direction[data-touch-only] .lr-remote-stick {
-  background: transparent;
-  box-shadow: none;
-}
-.lr-remote-direction[data-touch-only] .lr-remote-stick > span { display: none; }
-.lr-remote-direction[data-touch-only] .lr-remote-stick > i {
-  visibility: hidden;
-  inset: 38%;
-  background: color-mix(in srgb, var(--piik-dark-wall) 75%, transparent);
-  border-color: var(--piik-dark-ink);
-  box-shadow: 0 0 0 1px var(--piik-dark-wall);
-}
-.lr-remote-direction[data-touch-only] .lr-remote-stick[data-contact] > i { visibility: visible; }
-.lr-remote-stick-wake[aria-expanded="true"]::before {
-  box-shadow: inset 0 0 0 1px var(--piik-dark-ink);
-}
-.lr-remote-direction > .lr-remote-stick-wake {
-  position: relative;
-  display: grid;
-  place-items: center;
-  width: 44px;
-  height: 44px;
-  border: 0;
-  padding: 0;
-  background: transparent;
-  box-shadow: none;
-  color: var(--ink);
-  cursor: grab;
-}
-.lr-remote-direction > .lr-remote-stick-wake > svg { display: none; }
 /* Picture-edge pulls use the dark television bezel palette in both themes. */
-.lr-remote-stick-wake > span {
-  position: absolute;
-  inset-inline-start: 1px;
-  z-index: 1;
-  width: 13px;
-  color: var(--piik-dark-ink);
-  text-align: center;
-  font: 700 10px/1 var(--mono);
-  pointer-events: none;
-}
-.lr-remote-direction[data-side="right"] .lr-remote-stick-wake > span { inset-inline-start: auto; inset-inline-end: 1px; }
-.lr-remote-stick-wake::before,
 .lr-remote-mouse-widget[data-docked] .lr-remote-mouse-mini::before {
   content: "";
   position: absolute;
@@ -314,7 +162,7 @@
   box-shadow: inset 0 0 0 1px #ffffff48, 0 1px 3px #0006;
   pointer-events: none;
 }
-:is(.lr-remote-direction, .lr-remote-mouse-widget)[data-docked="right"] { --remote-dock-inset: 10px 0 10px 29px; --remote-dock-radius: 10px 0 0 10px; }
+.lr-remote-mouse-widget[data-docked="right"] { --remote-dock-inset: 10px 0 10px 29px; --remote-dock-radius: 10px 0 0 10px; }
 .lr-remote-mouse-widget[data-docked="top"] { --remote-dock-inset: 0 10px 29px; --remote-dock-radius: 0 0 10px 10px; }
 .lr-remote-mouse-widget[data-docked="bottom"] { --remote-dock-inset: 29px 10px 0; --remote-dock-radius: 10px 10px 0 0; }
 .lr-remote-mouse-widget[data-docked] .lr-remote-mouse-mini::after {
@@ -331,8 +179,8 @@
 .lr-remote-mouse-widget[data-docked="right"] { --remote-mouse-symbol: 50% auto auto calc(100% - 7px); }
 .lr-remote-mouse-widget[data-docked="top"] { --remote-mouse-symbol: 7px auto auto 50%; }
 .lr-remote-mouse-widget[data-docked="bottom"] { --remote-mouse-symbol: calc(100% - 7px) auto auto 50%; }
-:is(.lr-remote-stick-wake, [data-docked] .lr-remote-mouse-mini):is(:hover, :focus-visible)::before {
+[data-docked] .lr-remote-mouse-mini:is(:hover, :focus-visible)::before {
   background: var(--piik-dark-wall);
   box-shadow: inset 0 0 0 1px var(--piik-dark-ink), 0 1px 3px #0006;
 }
-:is(.lr-remote-stick-wake, [data-docked] .lr-remote-mouse-mini):focus-visible { outline: none; }
+[data-docked] .lr-remote-mouse-mini:focus-visible { outline: none; }

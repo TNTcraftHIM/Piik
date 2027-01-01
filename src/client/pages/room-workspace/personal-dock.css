@@ -1,101 +1,85 @@
-.c3-personal { grid-column: 1; grid-row: 4; min-width: 0; background: var(--paper); padding-top: 8px; }
-.c3-identity { display: flex; align-items: center; gap: 8px; padding: 12px; }
-.c3-identity > .lr-comic-tip-wrap { flex: none; }
-.c3-popout-voice { min-width: 0; color: var(--muted); overflow-wrap: anywhere; }
-.c3-personal .c3-identity { padding-block: 8px; }
-.c3-identity .c3-profile-pawn,
-.c3-identity > .lr-comic-tip-wrap > .lr-btn { width: var(--button-size, var(--control-dense-size)); padding-inline: 0; }
-@media (any-pointer: coarse) {
-  .c3-identity .c3-profile-pawn,
-  .c3-identity > .lr-comic-tip-wrap > .lr-btn { --button-size: var(--control-compact-size); }
-}
-.c3-shell[data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-personal > :is(.c3-living-actions, .c3-identity) { width: calc(var(--workspace-rail) - 9px); max-width: 100%; }
-.c3-shell .c3-personal {
+.c3-personal {
+  --dock-inset: 12px;
+  --dock-row-inset: calc(var(--room-inset) - var(--dock-inset));
   grid-area: self;
   display: flex;
   flex-direction: column;
-  align-items: stretch;
   gap: 8px;
+  min-width: 0;
   min-height: 0;
   max-height: 65cqh;
   overflow: hidden auto;
-  --dock-inset: 12px;
-  --dock-row-inset: calc(var(--room-inset) - var(--dock-inset));
   padding: 8px var(--dock-inset) 10px;
-  border-inline-end: 1px solid var(--line);
   border-block-start: 1px solid var(--line);
   background: var(--surface-frame);
 }
-.c3-shell .c3-identity { min-width: 0; gap: 8px; padding: 4px 0 0 4px; }
+.c3-identity { display: flex; align-items: center; gap: 8px; min-width: 0; padding: 4px 0 0 4px; }
+.c3-identity > .lr-comic-tip-wrap { flex: none; }
+.c3-identity .c3-profile-pawn,
+.c3-identity > .lr-comic-tip-wrap > .lr-btn:not(:has(> .lr-cap)) { width: var(--button-size, var(--control-dense-size)); padding-inline: 0; }
+.c3-identity > .c3-profile-name { min-width: 0; flex: 1 1 auto; }
+.c3-identity .c3-personal-settings-btn:has(> .lr-cap) { flex: none; width: auto; padding-inline: 8px; gap: 5px; white-space: nowrap; }
+@media (any-pointer: coarse) {
+  .c3-identity .c3-profile-pawn,
+  .c3-identity > .lr-comic-tip-wrap > .lr-btn:not(:has(> .lr-cap)) { --button-size: var(--control-compact-size); }
+}
 /* The dock is a call screen: as on a phone's, everything on it is round. */
 .c3-living-actions { --button-radius: 999px; display: flex; flex-direction: column; align-items: stretch; gap: 8px; min-width: 0; }
 .c3-dock-end { display: contents; }
 /* The bar groups meet at the action row, below any room or share title. */
-.c3-shell:is([data-sidebars="phone"], [data-minimal]) .c3-living-actions { align-items: end; }
-.c3-shell:is([data-sidebars="list"], [data-sidebars="rail"][data-room-list-open]):not([data-minimal]) .c3-living-actions {
-  --dock-action-columns: minmax(0, 1fr) var(--control-compact-size);
+.c3-shell:is([data-sidebars="phone"], [data-personal-bar]) .c3-living-actions { align-items: end; }
+.c3-shell:not([data-sidebars="phone"], [data-sidebar-rail="folded"], [data-personal-bar]) .c3-living-actions {
   .c3-share-dock[data-density="rows"] { padding-inline: var(--dock-row-inset); }
   .c3-share-actions { width: 100%; }
-  /* A split action fills the row's columns; the voice pair keeps its own width beside its room's name. */
-  .lr-btn-split:has(.is-split-main) { display: grid; grid-template-columns: var(--dock-action-columns); width: 100%; }
-  .c3-voice-entry:has(> div > strong) {
+  .c3-voice-entry {
     display: grid;
     grid-template-columns: minmax(0, 1fr);
     gap: 4px 0;
     padding-inline: var(--dock-row-inset);
-    > div, > .c3-settings-error { grid-column: 1 / -1; }
-    > div { display: flex; gap: 8px; align-items: baseline; }
+    > div { grid-column: 1 / -1; }
+    > .c3-voice-entry-room { display: flex; gap: 8px; align-items: baseline; }
     > div small { flex: none; margin: 0; white-space: nowrap; }
     > div strong { min-width: 0; }
     > .lr-comic-tip-wrap > .lr-btn { width: 100%; }
   }
-  .lr-btn-split .is-split-main { justify-content: start; }
-  /* A quiet control that ends a row ends its glyph where the share button's frame ends. */
-  .c3-voice-room-actions > :last-child .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }
 }
 /* The face centres on the rail line and the name starts on the label line, as a room's mark and name do, so the
    face stays put when the sidebar folds. */
-.c3-shell:is([data-sidebars="list"], [data-sidebars="rail"][data-room-list-open]):not([data-minimal]) .c3-identity {
+.c3-shell:not([data-sidebars="phone"], [data-sidebar-rail="folded"], [data-personal-bar]) .c3-identity {
   padding-inline: var(--dock-row-inset);
   .c3-profile-name { padding-inline-start: max(0px, var(--workspace-rail-inset) - var(--room-inset)); }
-  /* As in the voice row, a quiet control that ends the row ends its glyph where the share button's frame ends. */
+  /* A quiet control that ends the row ends its glyph where the share button's frame ends. */
   > :last-child .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }
 }
 .c3-shell:not([data-sidebars="phone"]) .c3-identity {
-  .c3-profile-name, .c3-profile-pawn, > .lr-comic-tip-wrap > .lr-btn { --button-size: var(--control-compact-size); }
+  .c3-profile-name, .c3-profile-pawn, > .lr-comic-tip-wrap > .lr-btn:not(:has(> .lr-cap)) { --button-size: var(--control-compact-size); }
 }
 .c3-living-actions .c3-voice-entry { padding: 0; }
-.c3-living-actions .c3-voice-entry:has(> .c3-settings-error) {
-  max-width: 100%;
-  > .c3-settings-error { order: 1; overflow-wrap: anywhere; }
-}
 /* The room list keeps one row and the personal dock scrolls in the remaining rail space. */
-.c3-shell[data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-personal {
+.c3-shell[data-sidebar-rail="folded"]:not([data-personal-bar]) .c3-personal {
   max-height: none;
   padding-inline: 4px;
 }
-.c3-shell[data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) :is(.c3-living-actions, .c3-identity) { align-items: center; }
-.c3-shell[data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-identity { justify-content: center; padding-inline: 0; }
-.c3-shell[data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-share-list-inline > .c3-share-feedback > .c3-share-actions { justify-content: center; }
-.c3-shell[data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-living-actions .c3-voice-entry {
+.c3-shell[data-sidebar-rail="folded"]:not([data-personal-bar]) :is(.c3-living-actions, .c3-identity) { align-items: center; }
+.c3-shell[data-sidebar-rail="folded"]:not([data-personal-bar]) .c3-identity { justify-content: center; padding-inline: 0; }
+.c3-shell[data-sidebar-rail="folded"]:not([data-personal-bar]) .c3-share-list-inline > .c3-start-share { justify-content: center; }
+.c3-shell[data-sidebar-rail="folded"]:not([data-personal-bar]) .c3-living-actions .c3-voice-entry {
   flex-flow: column nowrap;
   gap: 4px;
-  > .c3-settings-error { flex: none; }
-  > div:has(> small), .lr-btn > .lr-cap { display: none; }
+  > .c3-voice-entry-room, > .lr-comic-tip-wrap > .lr-btn > .lr-cap { display: none; }
 }
-/* Stack a confirmation waiting in the App and its Cancel in the rail. */
-.c3-shell[data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-living-actions .lr-btn-split { flex-direction: column; align-items: stretch; }
-.c3-shell[data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-living-actions .lr-btn-split .lr-btn.is-split-main { border-radius: 999px 999px 0 0; }
-.c3-shell[data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-living-actions .lr-btn-split .lr-btn.is-split-more {
-  width: 100%; border-radius: 0 0 999px 999px;
-  border-inline-start-color: transparent; border-block-start-color: color-mix(in srgb, currentColor 44%, transparent);
+/* The voice pair stacks in the rail. */
+.c3-shell[data-sidebar-rail="folded"]:not([data-personal-bar]) .c3-living-actions .lr-btn-split { flex-direction: column; align-items: stretch; }
+.c3-shell[data-sidebar-rail="folded"]:not([data-personal-bar]) .c3-identity { flex-direction: column; gap: 4px; }
+.c3-shell[data-sidebar-rail="folded"]:not([data-personal-bar]) .c3-voice-room-layout[data-density="rail"] { grid-template-columns: minmax(0, 1fr); }
+.c3-shell[data-sidebar-rail="folded"]:not([data-personal-bar]) .c3-voice-room-row[data-direct] { width: 100%; }
+/* In a bar the heading above names the room. Beside another room's call the join names the one it leads to. */
+.c3-shell:is([data-sidebars="phone"], [data-personal-bar]) .c3-living-actions .c3-voice-entry > .c3-voice-entry-room {
+  order: 1;
+  flex: 0 1 auto;
+  > small { display: none; }
 }
-.c3-shell[data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-identity { flex-direction: column; gap: 4px; }
-.c3-shell[data-sidebars="rail"]:not([data-minimal]) .c3-voice-room-row[data-direct] { width: calc(var(--workspace-rail) - 9px); }
-.c3-shell[data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-voice-room-layout[data-density="rail"] { grid-template-columns: minmax(0, 1fr); }
-.c3-shell[data-sidebars="rail"]:not([data-room-list-open], [data-minimal]) .c3-voice-room-row[data-direct] { width: 100%; }
-/* In a bar the room is named by the heading above; my area in the dock names it, being apart from it. */
-.c3-shell:is([data-sidebars="phone"], [data-minimal]) .c3-living-actions .c3-voice-entry > div { display: none; }
+.c3-shell:is([data-sidebars="phone"], [data-personal-bar]) .c3-voice-entry:not(:has(+ .c3-voice-dock-rooms)) > .c3-voice-entry-room { display: none; }
 /* The room can scroll when a picture, composer and a wrapped dock outgrow it. The dock stays in front of everything
    in the room, the panel below a picture included, keeps its upper divider as the header keeps its lower one, and
    casts onto the room while there is more of it below. */
@@ -104,15 +88,18 @@
   inset-block-end: 0;
   z-index: 3;
   align-items: center;
-  justify-content: safe center;
+  justify-content: safe end;
   min-height: 56px;
   padding: 4px var(--room-inset) max(4px, env(safe-area-inset-bottom));
   border: 0;
   border-block-start: 1px solid var(--line);
 }
-.c3-shell[data-sidebars="phone"]:not([data-room-list-open]) .c3-identity:not(:focus-within),
-.c3-shell[data-sidebars="phone"][data-room-list-open] .c3-living-actions { display: none; }
+.c3-shell[data-sidebars="phone"]:not([data-room-list-open]) .c3-identity { display: none; }
+/* A call keeps its controls under the open room list. Joining, the room tool and sharing belong to the room. */
+.c3-shell[data-sidebars="phone"][data-room-list-open] :is(.c3-living-actions:not(:has(.c3-voice-dock-rooms)), .c3-voice-entry, .c3-dock-end) { display: none; }
+/* The bar stands on its foot, so the profile comes above the call, whose controls stay where the room puts them. */
 .c3-shell[data-sidebars="phone"] .c3-identity {
+  order: -1;
   width: 100%;
   padding-inline-start: 0;
   > :last-child .lr-btn.is-quiet { margin-inline-end: calc(-1 * var(--button-edge)); }
@@ -120,79 +107,156 @@
 .c3-shell[data-sidebars="phone"]:not([data-room-list-open], [data-overview]) .c3-living-actions {
   flex-flow: row wrap;
   width: 100%;
-  align-items: center;
+  align-items: end;
   justify-content: flex-end;
-  gap: 4px;
+  gap: 4px 2px;
   & > .c3-room-slot:not(:empty) { display: block; flex: 1 0 auto; min-width: 0; max-width: 100%; }
-  /* Keep the matched voice controls together and give feedback a line of its own. */
-  & > :is(.c3-room-slot:has(.c3-settings-error), .c3-popout-voice) { flex-basis: 100%; }
-  /* Chat and sharing wrap as one group. */
-  & > .c3-dock-end { display: flex; align-items: center; gap: 4px; max-width: 100%; }
+  /* The room tool and sharing wrap as one group. */
+  & > .c3-dock-end { display: flex; align-items: center; gap: 2px; max-width: 100%; }
   & .c3-share-dock { justify-content: flex-end; max-width: 100%; }
 }
-/* The overview keeps the voice row where the room puts it. */
-.c3-shell[data-sidebars="phone"][data-overview]:not([data-room-list-open]) .c3-living-actions { align-self: stretch; align-items: start; }
+/* The overview and the room list keep the voice row where the room puts it. */
+.c3-shell[data-sidebars="phone"]:is([data-overview], [data-room-list-open]) .c3-living-actions { align-self: stretch; align-items: start; }
+/* A voice in another room is named on a line above its controls. The line takes the width the controls have and adds
+   none, so a long name or a longer status never moves a button. */
 [data-sidebars="phone"] .c3-voice-room-row[data-direct] {
   display: flex;
+  flex: 1 1 auto;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 4px;
-  & > .c3-voice-room-info { min-width: 0; }
-  & > .c3-voice-room-actions { flex: none; flex-wrap: wrap; }
-  & .c3-voice-room-disclosure > span svg { display: none; }
-  &[data-current] > .c3-voice-room-info,
-  & > .c3-voice-room-status:has(> [data-status="joined"]) { display: none; }
-}
-/* Seven 44px targets (voice controls, other-room count, room tool and sharing) still fit a 320px room when
-   the worded count, outer dock inset and inter-control gaps yield in turn. */
-@container channel-living (width < 368px) {
-  [data-sidebars="phone"] .c3-voice-room-row[data-direct],
-  [data-sidebars="phone"] .c3-voice-room-row[data-direct] .c3-voice-room-actions { gap: 2px; }
-  .c3-shell[data-sidebars="phone"]:not([data-room-list-open], [data-overview]) .c3-personal { padding-inline: 4px; }
-  .c3-shell[data-sidebars="phone"]:not([data-room-list-open], [data-overview]) .c3-living-actions {
-    column-gap: 2px;
-    & > .c3-dock-end { gap: 2px; }
+  gap: 2px;
+  & > .c3-voice-room-info {
+    flex: 1 0 100%;
+    contain: inline-size;
+    flex-wrap: nowrap;
+    padding: 0;
+    & > .c3-voice-room-status {
+      flex: none;
+      max-width: 60%;
+      padding: 0;
+      & > small { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+    }
   }
+  &:not([data-current]) > .c3-voice-room-info { margin-block-start: 4px; }
+  & > .c3-voice-room-actions { flex-wrap: wrap; gap: 2px; }
+  & > .c3-voice-room-disclosure > span svg { display: none; }
+  /* The room on screen needs no name. While its voice connects the words follow the controls on their line, so the bar
+     keeps its height. */
+  &[data-current] > .c3-voice-room-info {
+    order: 1;
+    flex: 1 1 0;
+    & > .c3-voice-room-name { display: none; }
+    & > .c3-voice-room-status { flex: 0 1 auto; max-width: 100%; padding-inline-start: 6px; }
+  }
+  &[data-current] > .c3-voice-room-info:not(:has([data-status="joining"])) {
+    position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap;
+  }
+}
+/* Keep the action targets intact. Narrow rooms give up insets and gaps
+   before the room tools move together to the next line. */
+@container channel-living (width < 368px) {
+  .c3-shell[data-sidebars="phone"]:not([data-overview]) .c3-personal { padding-inline: 4px; }
 }
 @container channel-living (width < 420px) {
   [data-sidebars="phone"] .c3-voice-room-disclosure > span .lr-btn { width: var(--control-compact-size); padding: 0; }
   [data-sidebars="phone"] .c3-voice-room-disclosure > span .lr-btn .lr-cap { display: none; }
   [data-sidebars="phone"] .c3-voice-room-disclosure > span .lr-btn::after { content: var(--c3-voice-others); font-variant-numeric: tabular-nums; }
 }
-.c3-shell[data-minimal]:not([data-sidebars="phone"]) .c3-personal { background: var(--surface-room); }
-/* Keep identity at the bar's start and center the activity controls between flexible tracks when space allows. */
-.c3-shell[data-minimal]:not([data-sidebars="phone"]) .c3-personal {
-  display: grid;
-  grid-template-columns: minmax(calc(8ch + 26px + 2 * 8px + 20px + var(--control-compact-size)), 1fr) auto minmax(0, 1fr);
-  align-content: center;
+.c3-shell[data-personal-bar]:not([data-sidebars="phone"]) .c3-personal { background: var(--surface-room); }
+/* The person stands at the bar's start and the controls in its middle: the call on one side, what starts in the room on the
+   other. Each side keeps its first control at the middle and grows outwards, so no name, state or further control moves
+   the ones already there. */
+.c3-shell[data-personal-bar]:not([data-sidebars="phone"]) .c3-personal {
+  position: sticky;
+  inset-block-end: 0;
+  z-index: 3;
+  flex-direction: row;
+  /* A wrapped row needs its own height even when the picture has reached its minimum. */
+  height: max-content;
   align-items: end;
-  column-gap: 12px;
+  gap: 12px;
   min-height: var(--personal-bar-height);
   border-inline-end: 0;
   padding: 6px var(--room-inset);
-  container: living-bar / inline-size;
 }
 .c3-shell[data-sidebars="phone"]:not([data-room-list-open]) .c3-personal[data-identity-only] { display: none; }
-/* Words are the first thing a narrow bar gives up: the icons and their names for assistive technology stay. */
-@container living-bar (max-width: 860px) {
-  .c3-voice-room-actions .lr-btn:not(.c3-voice-play) .lr-cap { display: none; }
+/* The words of a tight bar give way in turn, the rarest control's first (PersonalDock, visual language: Space Priority).
+   The icons and their names stay. */
+.c3-personal[data-settings-icon] {
+  .c3-identity .c3-personal-settings-btn:has(> .lr-cap) { width: var(--control-compact-size); padding-inline: 0; }
+  .c3-personal-settings-btn > .lr-cap { display: none; }
 }
-[data-minimal]:not([data-sidebars="phone"]) .c3-personal .c3-identity {
-  grid-column: 1;
-  justify-self: start;
-  inline-size: calc(var(--room-list) - 2 * var(--room-inset) - 1px);
-  max-width: 100%;
+.c3-personal[data-voice-icons] {
+  .c3-voice-audio-controls > * > .lr-btn > .lr-cap { display: none; }
+  .c3-voice-room-row[data-direct] > .c3-voice-room-info > .c3-voice-room-status:has(> :is([data-status="joined"], [data-status="connected"])) { position: absolute; inline-size: 1px; block-size: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .c3-voice-room-disclosure > span .lr-btn { width: var(--control-compact-size); padding: 0; }
+  .c3-voice-room-disclosure > span .lr-btn :is(svg, .lr-cap) { display: none; }
+  .c3-voice-room-disclosure > span .lr-btn::after { content: var(--c3-voice-others); font-variant-numeric: tabular-nums; }
+}
+.c3-personal[data-share-icon] {
+  #c3-start-sharing:has(> .lr-cap) { width: var(--control-compact-size); padding-inline: 0; }
+  #c3-start-sharing > .lr-cap { display: none; }
+}
+[data-personal-bar]:not([data-sidebars="phone"]) .c3-personal .c3-identity {
+  flex: 0 1 auto;
   min-block-size: var(--control-compact-size);
   padding: 0;
   padding-inline-start: max(0px, var(--workspace-rail-inset) - var(--room-inset));
+  anchor-name: --bar-identity;
 }
-[data-minimal]:not([data-sidebars="phone"]) .c3-living-actions { grid-column: 2; flex-direction: row; flex-wrap: wrap; }
-/* A desktop's bar has one line: the room my voice is in, my other voice rooms, then the controls. */
-[data-minimal]:not([data-sidebars="phone"]) .c3-voice-room-row[data-direct] { display: flex; align-items: center; gap: 8px; }
-[data-minimal]:not([data-sidebars="phone"]) .c3-voice-room-row[data-direct] > .c3-voice-room-info { flex-direction: column; align-items: flex-start; flex-wrap: nowrap; max-width: 12em; padding-inline: 0 4px; }
-[data-sidebars="phone"] .c3-voice-room-row[data-direct] .c3-voice-room-actions .lr-btn:not(.c3-voice-play) .lr-cap { display: none; }
-[data-minimal]:not([data-sidebars="phone"]) .c3-voice-room-actions .lr-btn:has(> .lr-cap) > :is(.lr-glyph, .lr-voice-mic-level) {
+[data-personal-bar]:not([data-sidebars="phone"]) .c3-living-actions {
+  flex: none;
+  flex-flow: row wrap;
+  justify-content: flex-end;
+  margin-inline-start: auto;
+  /* A narrow bar has no room for a middle: everything ends at its end and joining comes first, where it moves nothing and
+     stands apart from the name of the room already joined. */
+  > .c3-dock-end > .c3-voice-entry { order: -1; margin-inline-end: 16px; }
+}
+/* What the controls take shows in the name's place, where the steps above are measured. After the last one that serves them
+   they leave room for the face, four characters of the name and the settings icon: names of rooms shorten, then a line wraps. */
+.c3-personal[data-share-icon] > .c3-living-actions { max-width: calc(100% - 166px); }
+@container channel-living (width >= 52rem) {
+  .c3-personal[data-voice-icons] > .c3-living-actions { max-width: calc(100% - 166px); }
+  [data-personal-bar]:not([data-sidebars="phone"]) .c3-living-actions {
+    flex-wrap: nowrap;
+    > .c3-dock-end {
+      display: flex; flex: none; align-items: end; gap: 8px; width: calc(50cqw - var(--room-inset) - 4px);
+      > .c3-share-dock { flex: none; }
+      > .c3-voice-entry { order: 0; min-width: 0; margin: 0; > .c3-voice-entry-room { display: block; } }
+    }
+  }
+}
+/* A desktop's bar has one line: the state of the room my voice is in, its name, my other voice rooms, then the controls. */
+[data-personal-bar]:not([data-sidebars="phone"]) .c3-voice-room-row[data-direct] {
+  display: flex; align-items: center; gap: 8px; anchor-name: --bar-call;
+  > .c3-voice-room-disclosure { order: 1; }
+  > .c3-voice-room-actions { order: 2; }
+}
+[data-personal-bar]:not([data-sidebars="phone"]) .c3-voice-room-row[data-direct] > .c3-voice-room-info { min-width: 0; padding: 0; &:not(:has(> .c3-voice-room-name)) { display: contents; } }
+[data-personal-bar]:not([data-sidebars="phone"]) .c3-voice-room-row[data-direct] > .c3-voice-room-info > .c3-voice-room-name { max-width: 12em; }
+/* A state lasts a moment and stands in the space the person and the call leave between them. Words that do not fit whole wrap
+   under the empty first item, out of sight; the connection's bars still tell. */
+[data-personal-bar]:not([data-sidebars="phone"]) .c3-voice-room-row[data-direct] .c3-voice-room-status {
+  position: absolute;
+  position-anchor: --bar-call;
+  inset-inline: calc(anchor(--bar-identity end) + 8px) calc(anchor(start) + 4px);
+  align-self: anchor-center;
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  block-size: var(--type-caption-line);
+  padding: 0;
+  overflow: clip;
+  &::before { content: ""; block-size: 100%; }
+  > small { flex: none; white-space: nowrap; }
+}
+[data-personal-bar]:not([data-sidebars="phone"]) .c3-profile-label strong { max-width: 12em; }
+.c3-shell[data-personal-bar] .c3-personal[data-voice-icons] .c3-voice-room-row[data-direct] > .c3-voice-room-info > .c3-voice-room-name { max-width: 6em; }
+[data-sidebars="phone"] .c3-voice-audio-controls > * > .lr-btn > .lr-cap { display: none; }
+[data-personal-bar]:not([data-sidebars="phone"]) .c3-voice-audio-controls > * > .lr-btn:has(> .lr-cap) > :is(.lr-glyph, .lr-voice-mic-level) {
   grid-area: 1 / 1;
 }
-[data-minimal]:not([data-sidebars="phone"]) .c3-voice-room-actions .lr-voice-mic-level {
+[data-personal-bar]:not([data-sidebars="phone"]) .c3-voice-room-actions .lr-voice-mic-level {
   position: static; transform: none;
 }

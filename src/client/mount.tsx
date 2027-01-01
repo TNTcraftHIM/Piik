@@ -26,7 +26,7 @@ class StartupBoundary extends Component<{ children: ReactNode }, { failed: boole
 }
 
 export async function mountApp(
-  loadPage: () => ComponentType | StartupRequirement | Promise<ComponentType | StartupRequirement>,
+  loadPage: () => ComponentType | StartupRequirement | Promise<ComponentType>,
 ): Promise<void> {
   const container = document.getElementById("root");
   if (!container) throw new Error("Application root was not found");
@@ -63,14 +63,6 @@ export async function mountApp(
       (error: unknown) => ({ ok: false as const, error }),
     );
     const Page = await pageOrPromise;
-    if (typeof Page === "string") {
-      render(<StartupFailure requirement={Page} />);
-      return;
-    }
-    if (Page === PageNotFound) {
-      render(<PageNotFound />);
-      return;
-    }
     const loaded = await localeResult;
     if (!loaded.ok) throw loaded.error;
     render(<Page />);

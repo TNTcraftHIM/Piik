@@ -63,7 +63,7 @@
 }
 .cp-permission-flow { display: grid; grid-template-columns: minmax(0, 1fr) 180px; align-items: start; gap: 24px; max-width: 1000px; }
 .cp-permission-viewer .lr-tv { width: 100%; margin-top: 0; }
-.cp-permission-viewer .lr-tv-screen { display: grid; grid-template-columns: minmax(0, 1fr); aspect-ratio: auto; }
+.cp-permission-viewer .lr-tv-screen { grid-template-columns: minmax(0, 1fr); aspect-ratio: auto; min-height: 0; }
 .cp-permission-viewer video { grid-area: 1 / 1 / 3 / 2; height: auto; aspect-ratio: 16 / 9; }
 .cp-permission-flow h3 { margin: 0 0 14px; font-size: 15px; }
 .cp-permission-host > p { color: var(--muted); font-size: 12px; line-height: 1.5; }

@@ -54,6 +54,11 @@ impl RoomBackup {
         Ok(backup)
     }
 
+    /// The copied database owns this identity, even if its live path was replaced.
+    pub fn snapshot_installation(&self) -> StoreResult<Uuid> {
+        self.store.history_lineage()
+    }
+
     pub fn metadata(&self) -> &RoomMetadata {
         &self.metadata
     }

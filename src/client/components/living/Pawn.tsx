@@ -6,7 +6,7 @@ import { Glyph, type GlyphName } from "../../ui/icons";
 import { microphoneLevelFill } from "../../room-voice/MicrophoneLevel";
 
 export interface PawnVoice { microphone: boolean; deafened?: boolean; level?: number }
-export interface PawnState { voice?: PawnVoice; collaboration?: boolean; host?: boolean; activity?: GlyphName; additionalActivity?: "plus" | "alert" }
+export interface PawnState { voice?: PawnVoice; host?: boolean; activity?: GlyphName; additionalActivity?: "plus" | "alert" }
 
 /** The accepted A silhouette, shared with the explanatory cast. */
 export function PersonShape({ eyes = true, gaze = 0, eyeClassName, host }: {
@@ -22,22 +22,21 @@ export function PersonShape({ eyes = true, gaze = 0, eyeClassName, host }: {
         <ellipse cx={26.8 + gaze} cy="14.1" rx="1.1" ry="1.5" />
       </>}
     </g> : null}
-    {host ? <HostMark x={18} y={0} width={12} /> : null}
+    {host ? <HostMark y={0} /> : null}
   </>;
 }
 
-function PawnAdornment({ voice, collaboration, activity, additionalActivity, host, avatar }: PawnState & { avatar?: boolean }) {
-  const emblem = collaboration ? "mouse" : activity;
+function PawnAdornment({ voice, activity, additionalActivity, host, avatar }: PawnState & { avatar?: boolean }) {
   // Keep the last worn symbol visible during its exit.
-  const [lastEmblem, setLastEmblem] = useState(emblem);
-  if (emblem && emblem !== lastEmblem) setLastEmblem(emblem);
-  const drawn = emblem ?? lastEmblem;
+  const [lastActivity, setLastActivity] = useState(activity);
+  if (activity && activity !== lastActivity) setLastActivity(activity);
+  const drawn = activity ?? lastActivity;
   const pointer = drawn === "mouse";
   const alert = additionalActivity === "alert";
   return <g className="lr-person-status" data-voice={voice ? "" : undefined}
     data-deafened={voice?.deafened || undefined} data-microphone={voice?.microphone || undefined}
     style={voice?.microphone && voice.level !== undefined ? { "--voice-level": `${microphoneLevelFill(voice.level) * 100}%` } as CSSProperties : undefined}
-    data-emblem={emblem ? "" : undefined} color="var(--person-ink, #263b43)" fill="none"
+    data-emblem={activity ? "" : undefined} color="var(--person-ink, #263b43)" fill="none"
     stroke="currentColor" strokeLinecap="round" strokeLinejoin="round">
     <g className="lr-person-headset">
       <g className="lr-person-neckband">
@@ -62,7 +61,7 @@ function PawnAdornment({ voice, collaboration, activity, additionalActivity, hos
       {!avatar && drawn === "alert" && <circle cx="24" cy="40" r="8" fill="var(--paper)" stroke="none" />}
       <g transform={avatar ? `translate(4.5 42.5)${pointer ? " rotate(-45 5.5 5.5)" : ""}`
         : pointer ? `translate(${additionalActivity ? 13.5 : 16.5} 32.5) rotate(-45 7.5 7.5)` : `translate(${additionalActivity ? 14 : 17} 33)`}>
-        {drawn && <Glyph name={drawn} size={avatar ? 11 : pointer ? 15 : 14} className={emblem === "loader" ? "lr-spin" : undefined} />}
+        {drawn && <Glyph name={drawn} size={avatar ? 11 : pointer ? 15 : 14} className={activity === "loader" ? "lr-spin" : undefined} />}
       </g>
       {additionalActivity && <g transform={avatar ? "translate(14 43)" : "translate(27 35)"} color={alert ? "var(--danger-ink)" : undefined}>
         {(avatar || alert) && <circle cx="5" cy="5" r={alert ? 7 : 4.5} fill="var(--paper)" stroke="none" />}
@@ -72,7 +71,7 @@ function PawnAdornment({ voice, collaboration, activity, additionalActivity, hos
   </g>;
 }
 
-export function PawnSvg({ color, host, identity, voice, collaboration, activity, additionalActivity, avatar, centered, portrait }: PawnState & {
+export function PawnSvg({ color, host, identity, voice, activity, additionalActivity, avatar, centered, portrait }: PawnState & {
   color: string; identity?: string; avatar?: string; centered?: boolean; portrait?: boolean;
 }) {
   const avatarClip = useId();
@@ -100,9 +99,9 @@ export function PawnSvg({ color, host, identity, voice, collaboration, activity,
         <circle cx="24" cy="33" r="17" />
         <image key={picture} className="lr-person-head lr-person-avatar" href={picture} x="7" y="16" width="34" height="34"
           preserveAspectRatio="xMidYMid slice" clipPath={`url(#${avatarClip})`} onError={() => setFailedAvatar(picture)} />
-        {host && <HostMark x={18} y={frameTop} width={12} />}
+        {host && <HostMark y={frameTop} />}
       </> : <PersonShape host={host} />}
-      <PawnAdornment host={host} voice={voice} collaboration={collaboration} activity={activity} additionalActivity={additionalActivity} avatar={!!picture} />
+      <PawnAdornment host={host} voice={voice} activity={activity} additionalActivity={additionalActivity} avatar={!!picture} />
     </g></g>
   </svg>;
 }

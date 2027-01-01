@@ -208,6 +208,27 @@ fn automatic_tracks_keep_equivalent_representations_in_every_period() -> Result<
 }
 
 #[test]
+fn video_language_must_agree_across_periods() -> Result<()> {
+    let xml = include_str!("../fixtures/auto-alternatives.mpd");
+    let video = r#"mimeType="video/mp4""#;
+    let tagged = xml.replace(video, r#"mimeType="video/mp4" lang="und""#);
+    let inspect = |xml| MpdSnapshot::inspect(Uuid::new_v4(), xml, base(), limits(), Arc::new(|| false));
+    let doc = inspect(tagged.clone())?;
+    let avc = doc.choices().iter().find(|c| c.info.label == "avc").unwrap();
+    assert_eq!(avc.info.language, "und");
+    let selected = doc.select_tracks(avc.id, None, true)?;
+    assert_eq!(selected.len(), 6);
+    let (_, manifest) = doc.project_selected(&[avc.id], Arc::new(|| false), bindings)?;
+    assert_eq!(manifest.matches(r#"lang="und""#).count(), 2);
+
+    let switched = inspect(tagged.replacen(r#"lang="und""#, r#"lang="fr""#, 1))?;
+    assert!(!switched.choices().iter().any(|c| c.info.label == "avc"));
+    assert!(switched.choices().iter().any(|c| c.info.label == "angle"));
+    assert!(switched.choices().iter().any(|c| c.info.label == "aac" && c.info.language == "en"));
+    Ok(())
+}
+
+#[test]
 fn oversized_automatic_projection_admits_only_default_resources() -> Result<()> {
     let xml = include_str!("../fixtures/oversized-alternatives.mpd");
     let stop: Cancelled = Arc::new(|| false);

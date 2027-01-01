@@ -1,4 +1,12 @@
-import { waitForConnectionOperation } from "../webrtc/connection-operation";
+import { sampleRtcStats, waitForConnectionOperation } from "../webrtc/connection-operation";
+import type { ChannelPair, ChannelPublication } from "./protocol";
+
+/** Only uninterrupted delivery to another participant can establish an uplink limit. */
+export function externalScreenCopies(publications: readonly ChannelPublication[], local: ReadonlySet<string>) {
+  const active = new Set(publications.filter(p => p.kind === "screen" && !p.paused).map(p => p.id));
+  return (flow: ChannelPair["outgoing"][number]) => flow.selected && !flow.presentation &&
+    !local.has(flow.id) && active.has(flow.publicationId);
+}
 
 export interface SenderRates {
   paths: Record<string, { availableBps?: number; sentBps?: number }>;
@@ -21,7 +29,7 @@ type Counters = Map<string, Counter>;
 
 export interface SenderRateSample {
   path: { id: string; availableBps: number | undefined; counters: Counters };
-  outputs: Map<string, { senders: readonly RateSender[]; counters: Counters; video: Counters }>;
+  outputs: Map<string, { senders: readonly RateSender[]; counters: Counters; video: Counters; continued?: boolean }>;
 }
 
 function rate(value: unknown): number | undefined {
@@ -60,11 +68,11 @@ function sameSenders(before: readonly RateSender[], current: readonly RateSender
 
 export async function sampleSenderRates(pc: RTCPeerConnection, flows: FlowSenders): Promise<SenderRateSample | undefined | null> {
   const [report, scoped] = await Promise.all([
-    pc.getStats().catch(() => null),
+    sampleRtcStats(pc).catch(() => null),
     Promise.all([...flows].map(async ([flowId, senders]) => {
       const reports = await Promise.all(senders.map(async ({ sender, track, lifetime }) => {
         if (track?.readyState !== "live") return;
-        return waitForConnectionOperation(lifetime, () => sender.getStats()).catch(() => undefined);
+        return waitForConnectionOperation(lifetime, () => sampleRtcStats(sender)).catch(() => undefined);
       }));
       return { flowId, senders, reports };
     })),
@@ -139,7 +147,10 @@ export function appendSenderRates(rates: SenderRates, pairId: string, current: S
       continue;
     }
     const before = previous?.outputs.get(id);
-    if (sentBps === undefined || !before || !sameSenders(before.senders, senders)) continue;
+    if (!before || !sameSenders(before.senders, senders)) continue;
+    // The same flow can have new senders even if its video track or RTP counters survive.
+    next.continued = true;
+    if (sentBps === undefined) continue;
     const bps = counterRate(next.counters, before.counters);
     if (bps === undefined) continue;
     const videoBps = counterRate(next.video, before.video);

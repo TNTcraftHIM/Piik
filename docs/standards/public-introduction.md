@@ -6,8 +6,8 @@ This file owns the website and README content structure. The
 ## One story, three readers
 
 Lead with friends sharing something worth seeing: a game, a drawing, a film or
-travel photos. The [copy guide](./naming.md#voice-and-terminology) owns
-Chinese/English voice and role labels. A visitor should
+travel photos. See the [copy guide](./copy.md) for Chinese and English voice
+and the [naming guide](./naming.md#voice-and-terminology) for role labels. A visitor should
 understand what Piik does, choose an entry and complete the first useful action.
 
 | Surface | Reader's question | Content |
@@ -100,10 +100,10 @@ only route to documentation.
 The release film must work without seeing an earlier film: establish screen
 sharing and how a friend joins before introducing new ways to interact.
 It can use bolder composition, but must show real operations and concrete
-benefits before its closing action. The [copy guide](./naming.md#voice-and-terminology)
+benefits before its closing action. The [copy guide](./copy.md)
 owns technical disclosure; a dramatic heading does not exempt copy from it.
 
-Film titles follow the [copy guide](./naming.md#voice-and-terminology) on
+Film titles follow the [copy guide](./copy.md) on
 headings and rendered headlines. Keep enough still time to read a title; do not
 solve overflow by shrinking an important caption beyond legibility.
 
@@ -141,7 +141,7 @@ only after an explicit action and has native buttons and a seek slider. Open it
 within the homepage, loading its single player on demand; closing it unloads
 playback. Fullscreen watching keeps touch controls available.
 Both READMEs share the friendly opening and room illustration; their other
-sections use the README register of the [copy guide](./naming.md#voice-and-terminology).
+sections use the README register of the [copy guide](./copy.md).
 
 Use a consistent README structure:
 a distinct brand opening, bold headings and key phrases, regular explanatory

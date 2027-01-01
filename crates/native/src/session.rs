@@ -81,14 +81,15 @@ async fn read_budgeted(
     let mut deadline = Instant::now() + SIGNALING_IDLE_TIMEOUT;
     loop {
         let message = time::timeout_at(deadline, reader.next()).await?;
-        deadline = Instant::now() + SIGNALING_IDLE_TIMEOUT;
+        let received = Instant::now();
+        deadline = received + SIGNALING_IDLE_TIMEOUT;
         match message {
             Some(Ok(Message::Text(text))) => {
                 let charge = text.len() + std::mem::size_of::<Incoming>();
                 // The session can finish admitted turns while its reader waits. Keep
                 // the last observed wire deadline across this wait and the next read.
                 let permit =
-                    time::timeout_at(deadline, budget.clone().acquire_many_owned(charge.try_into()?))
+                    time::timeout_at(received + SIGNALING_CAPACITY_TIMEOUT, budget.clone().acquire_many_owned(charge.try_into()?))
                         .await??;
                 messages
                     .try_send(Incoming {
@@ -107,7 +108,9 @@ async fn read_budgeted(
 
 // Firefox allows 20 seconds to open a WebSocket (network.websocket.timeout.open).
 const SIGNALING_CONNECT_TIMEOUT: Duration = Duration::from_secs(20);
-const SIGNALING_IDLE_TIMEOUT: Duration = Duration::from_secs(20);
+const SIGNALING_IDLE_TIMEOUT: Duration = piik_core::wire::WS_READ_TIMEOUT;
+const SIGNALING_CAPACITY_TIMEOUT: Duration = Duration::from_secs(20);
+const CARRIER_DRAIN_TIMEOUT: Duration = Duration::from_secs(20);
 
 // Count only the admitted socket's lifetime, excluding the queue drain after EOF.
 fn stable_signaling(welcome: Option<Instant>, end: Instant) -> bool {
@@ -161,7 +164,7 @@ impl RoomTurns {
         capture_binding(self.snapshot.borrow().as_ref()?, room_id)
     }
 
-    fn address(&self, packet: &ConversationPacket) -> Result<conversation::ConversationAddress> {
+    fn conversation_context(&self, packet: &ConversationPacket) -> Result<(conversation::ConversationAddress, bool)> {
         let current = self.snapshot.borrow();
         let snapshot = current
             .as_ref()
@@ -176,13 +179,14 @@ impl RoomTurns {
         if address.recipient != self.local || body.role != conversation::ConversationRole::Command {
             bail!("invalid_conversation_scope");
         }
-        Ok(address)
+        Ok((address, snapshot.channel.conversation_fanout))
     }
     fn dispatch_packet(
         hosted: &mut HostedRoom,
         local: Uuid,
         packet: ConversationPacket,
         address: conversation::ConversationAddress,
+        fanout: bool,
     ) -> Result<Vec<Command>> {
         if hosted.binding() != Some(address.binding_id) {
             bail!("room_host_offline");
@@ -202,19 +206,7 @@ impl RoomTurns {
                 output,
             });
         }
-        let (mut replies, broadcast) = outcome.delivery().map_err(anyhow::Error::msg)?;
-        if let Some(broadcast) = broadcast {
-            replies.extend(
-                conversation::other_readers(broadcast.address.recipient, hosted.current_readers())
-                    .map(|recipient| ConversationReply {
-                        address: conversation::ConversationAddress {
-                            recipient,
-                            ..broadcast.address.clone()
-                        },
-                        body: broadcast.body.clone(),
-                    }),
-            );
-        }
+        let (replies, broadcast) = outcome.delivery().map_err(anyhow::Error::msg)?;
         for reply in replies {
             if reply.address.recipient == local && address.recipient != local {
                 continue;
@@ -222,8 +214,27 @@ impl RoomTurns {
             let packet = ConversationPacket::from_message(&reply).map_err(anyhow::Error::msg)?;
             commands.push(Command::Conversation { packet });
         }
+        if let Some(notice) = broadcast {
+            Self::append_notice(&mut commands, local, hosted.current_readers(), &notice, fanout).map_err(anyhow::Error::msg)?;
+        }
         Ok(commands)
     }
+
+    // A notice has one body, including the inline pictures. Only its destination changes.
+    fn append_notice(
+        commands: &mut Vec<Command>,
+        local: Uuid,
+        readers: Vec<Uuid>,
+        notice: &ConversationReply,
+        fanout: bool,
+    ) -> Result<(), &'static str> {
+        let recipients = conversation::other_readers(notice.address.recipient, readers)
+            .filter(|&reader| reader != local)
+            .collect();
+        commands.extend(conversation::notice_commands(notice, recipients, fanout)?);
+        Ok(())
+    }
+
     fn disconnected(&mut self) {
         self.rooms.disconnected();
         if let Some(state) = self.snapshot.send_replace(None) {
@@ -232,47 +243,104 @@ impl RoomTurns {
     }
 }
 
-async fn collect_peer_event(
-    event: NativeEvent,
-    pairs: &BTreeSet<Uuid>,
-    socket: Option<&mut Writer<'_>>,
-) -> Result<Option<Uuid>> {
-    match event {
-        NativeEvent::Command(command) if current(pairs, &command) => {
-            if let Some(socket) = socket { write(socket, &command, None).await?; }
-        }
-        NativeEvent::CaptureEnded { publication_id, error } => {
-            if let Some(error) = error {
-                log::warn!("Native capture ended: {error}");
-            }
-            return Ok(Some(publication_id));
-        }
-        _ => {}
-    }
-    Ok(None)
+struct PeerEvents {
+    commands: mpsc::Receiver<NativeEvent>,
+    pairs: BTreeSet<Uuid>,
+    held: Vec<(Uuid, piik_core::wire::Signal)>,
+    offline: BTreeSet<Uuid>,
 }
 
-async fn process_peer(
-    event: NativeEvent,
-    commands: &mut mpsc::Receiver<NativeEvent>,
-    pairs: &BTreeSet<Uuid>,
-    room: &RoomTurns,
-    peers: &NativePeers,
-    pending: &BTreeMap<String, PendingCapture>,
-    socket: &mut Writer<'_>,
-) -> Result<()> {
-    if let Some(id) = collect_peer_event(event, pairs, Some(socket)).await? {
-        room.retire_orphan_publications(Some(id), commands, pairs, peers, pending, socket).await?;
-    }
+#[cfg(test)]
+pub(crate) async fn consume_offline_report(pair: Uuid, event: NativeEvent) -> Result<()> {
+    let mut events = PeerEvents::new(mpsc::channel(1).1);
+    events.pairs.insert(pair);
+    // Session::offline_peer drains current events without a signaling writer.
+    events.collect(event, None).await?;
+    assert!(events.take_ready().is_empty());
     Ok(())
+}
+
+impl PeerEvents {
+    fn new(commands: mpsc::Receiver<NativeEvent>) -> Self {
+        Self { commands, pairs: BTreeSet::new(), held: Vec::new(), offline: BTreeSet::new() }
+    }
+
+    fn set_pairs(&mut self, state: &Snapshot) {
+        self.pairs = state.pairs.iter().map(|pair| pair.id).collect();
+        self.held.retain(|(id, _)| self.pairs.contains(id));
+    }
+
+    // Room-scoped presence can omit the peer. Keep legacy delivery in that case.
+    fn update_presence(&mut self, state: &Snapshot) {
+        let offline: BTreeSet<_> = state.sessions.iter().filter(|s| !s.online).map(|s| s.id).collect();
+        self.offline = state.pairs.iter().filter(|p| offline.contains(&p.peer_id)).map(|p| p.id).collect();
+    }
+
+    fn ready(&self) -> bool {
+        self.held.iter().any(|(id, _)| !self.offline.contains(id))
+    }
+
+    fn take_ready(&mut self) -> Vec<(Uuid, piik_core::wire::Signal)> {
+        self.held.extract_if(.., |(id, _)| !self.offline.contains(id)).collect()
+    }
+
+    async fn collect(&mut self, event: NativeEvent, socket: Option<&mut Writer<'_>>) -> Result<Option<Uuid>> {
+        match event {
+            NativeEvent::Command(command) if current(&self.pairs, &command) => {
+                let socket = match &command {
+                    Command::Signal { pair_id, payload } if payload.candidate.is_some() => {
+                        if self.held.iter().any(|(id, prior)| id == pair_id && prior.candidate == payload.candidate) {
+                            return Ok(None);
+                        }
+                        socket.filter(|_| !self.offline.contains(pair_id))
+                    }
+                    _ => socket,
+                };
+                let frame = socket.map(|socket| (socket, command_frame(&command, None)));
+                // Move the original into the replay queue before the cancellable write.
+                let held = match command {
+                    Command::Signal { pair_id, payload } if payload.candidate.is_some() => {
+                        self.held.push((pair_id, payload));
+                        true
+                    }
+                    _ => false,
+                };
+                if let Some((socket, frame)) = frame {
+                    write_frame(socket, frame?).await?;
+                    if held { self.held.pop(); }
+                }
+            }
+            NativeEvent::CaptureEnded { publication_id, error } => {
+                if let Some(error) = error {
+                    log::warn!("Native capture ended: {error}");
+                }
+                return Ok(Some(publication_id));
+            }
+            _ => {}
+        }
+        Ok(None)
+    }
+
+    async fn process(
+        &mut self,
+        event: NativeEvent,
+        room: &RoomTurns,
+        peers: &NativePeers,
+        pending: &BTreeMap<String, PendingCapture>,
+        socket: &mut Writer<'_>,
+    ) -> Result<()> {
+        if let Some(id) = self.collect(event, Some(socket)).await? {
+            room.retire_orphan_publications(Some(id), self, peers, pending, socket).await?;
+        }
+        Ok(())
+    }
 }
 
 impl RoomTurns {
     async fn retire_orphan_publications(
         &self,
         ended: Option<Uuid>,
-        commands: &mut mpsc::Receiver<NativeEvent>,
-        pairs: &BTreeSet<Uuid>,
+        events: &mut PeerEvents,
         peers: &NativePeers,
         pending: &BTreeMap<String, PendingCapture>,
         socket: &mut Writer<'_>,
@@ -295,9 +363,9 @@ impl RoomTurns {
             let captures = loop {
                 tokio::select! {
                     result = &mut query => break result?,
-                    event = commands.recv() => {
+                    event = events.commands.recv() => {
                         let event = event.ok_or_else(|| anyhow!("native_peer_stopped"))?;
-                        if let Some(id) = collect_peer_event(event, pairs, Some(socket)).await?
+                        if let Some(id) = events.collect(event, Some(socket)).await?
                             .filter(|id| screens.contains(id)) {
                             next.insert(id);
                         }
@@ -348,9 +416,7 @@ struct Live {
     session: Uuid,
     room: RoomTurns,
     peers: NativePeers,
-    commands: mpsc::Receiver<NativeEvent>,
-    offline_candidates: Vec<(Uuid, piik_core::wire::Signal)>,
-    pairs: BTreeSet<Uuid>,
+    events: PeerEvents,
 }
 
 struct Session {
@@ -409,6 +475,24 @@ impl std::error::Error for OpenRoomError {}
 impl From<&str> for OpenRoomError {
     fn from(reason: &str) -> Self {
         Self::Operation(reason.to_owned())
+    }
+}
+
+// Only stable room outcomes cross the App/Server boundary. The storage owner retains
+// the platform details in its local diagnostic record.
+fn room_reply_error(error: anyhow::Error) -> String {
+    if error.is::<RoomStorageInUse>() {
+        return "room_storage_in_use".into();
+    }
+    let code = error.to_string();
+    match code.as_str() {
+        "invalid_room_id" | "room_already_exists" | "room_not_found" | "room_unavailable"
+        | "room_busy" | "hosting_unavailable" | "room_host_conflict" | "room_creation_restricted"
+        | "backup_owner_mismatch" | "backup_room_mismatch" | "invalid_backup_identity"
+        | "invalid_room_policy" | "invalid_identity_image" | "unsupported_backup_version"
+        | "unsupported_storage_version" | "invalid_storage_schema" | "storage_busy"
+        | "snapshot_cancelled" | "room_restore_acceptance_unconfirmed" => code,
+        _ => "storage_failed".into(),
     }
 }
 
@@ -507,11 +591,18 @@ impl OpeningRoom {
     }
 }
 
+/// Keep the export slot through the last archive write and temporary directory cleanup.
+/// Imports use RoomSnapshot directly and never take an export slot.
+pub struct RoomExport {
+    pub snapshot: RoomSnapshot,
+    pub permit: tokio::sync::OwnedSemaphorePermit,
+}
+
 pub struct SnapshotRoom {
     pub room_id: String,
     pub creator: Option<Uuid>,
     pub own_credential: Option<OwnCredential>,
-    pub result: oneshot::Sender<Result<RoomSnapshot, String>>,
+    pub result: oneshot::Sender<Result<RoomExport, String>>,
 }
 
 struct SnapshotJob {
@@ -595,6 +686,7 @@ pub struct PrepareCapture {
 
 pub struct CommitCapture {
     pub lifetime: CaptureLifetime,
+    pub control_off: bool,
     pub scope: CaptureScope,
     pub capture_id: Uuid,
     pub replacing: bool,
@@ -941,7 +1033,23 @@ impl HostCommand {
                 let _ = result.send(Err("hosting_unavailable".into()));
             }
             Self::LocalDiagnostics(result) => {
-                session.send_local_diagnostics(false, None, result);
+                // The reconnect loop also serves local commands, but has no admitted turn.
+                // Never wait here: this same loop delivers the completions that free slots.
+                if let Some(slots) = session.local_slots.as_ref().filter(|_| session.turn.is_none()) {
+                    let Ok(permit) = slots.clone().try_acquire_owned() else {
+                        let _ = result.send(LocalDiagnostics {
+                            snapshot: serde_json::json!({"admitted":false,"partial":true,"collectorError":"room_busy"}),
+                            reads: None,
+                            metrics: None,
+                        });
+                        return Ok(());
+                    };
+                    session.admit(Some(Arc::new(permit)));
+                    session.send_local_diagnostics(false, None, result);
+                    session.admit(None);
+                } else {
+                    session.send_local_diagnostics(false, None, result);
+                }
             }
             Self::ConnectionMetrics { result, .. } => {
                 let _ = result.send(Err("hosting_unavailable".into()));
@@ -1006,13 +1114,27 @@ impl Hosting {
 
     fn forwarding_limit(directory: &std::path::Path) -> Result<Option<u32>> {
         match std::fs::File::open(directory.join("forwarding-limit.json")) {
-            Ok(file) => {
-                Ok(serde_json::from_reader(file)?)
-            }
+            Ok(file) => match serde_json::from_reader(file) {
+                Ok(limit) => Ok(limit),
+                Err(error) if error.is_io() => Err(error.into()),
+                Err(_) => {
+                    // Auto could widen a saved limit. Leave the file untouched until an explicit Set.
+                    log::warn!(target: "piik.app", "Invalid forwarding-limit.json; forwarding disabled until set again");
+                    Ok(Some(0))
+                }
+            },
             Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(None),
             Err(e) => Err(e.into()),
         }
+        .map_err(|error| file_failure("read-forwarding-limit", error))
     }
+}
+
+fn file_failure(operation: &str, error: anyhow::Error) -> anyhow::Error {
+    log::warn!(target: "piik.app", "{}", serde_json::json!({"component":"storage",
+        "operation":operation,"backend":"file","outcome":"failed",
+        "error":piik_core::storage::storage_error_details(error.as_ref())}));
+    anyhow!("storage_failed")
 }
 
 /// The calling App or Server owns this hosting future independently of its pages.
@@ -1101,7 +1223,7 @@ impl Session {
         writer: Option<&mut Writer<'_>>,
     ) -> Result<()> {
         let rooms = &mut self.live.as_mut().unwrap().room.rooms;
-        rooms.completed(&done, &mut self.release_error);
+        rooms.completed(&mut self.release_error);
         let current = rooms
             .get(&done.id)
             .is_some_and(|s| Arc::ptr_eq(&s.identity, &done.identity));
@@ -1131,7 +1253,7 @@ impl Session {
     }
     #[cfg(test)]
     async fn flush_tests(&mut self, writer: &mut Writer<'_>) -> Result<()> {
-        while self.live.as_ref().is_some_and(|l| l.room.rooms.pending > 0) {
+        while self.live.as_ref().is_some_and(|l| l.room.rooms.has_pending_turns()) {
             let done = self
                 .live
                 .as_mut()
@@ -1245,7 +1367,7 @@ impl Session {
             }
         }
         self.live = None;
-        self.publish_relay_capacity();
+        publish_relay_capacity(self.hosting.as_ref(), None);
         while let Some(snapshot) = self.snapshot_jobs.last_mut() {
             snapshot.join().await;
             self.snapshot_jobs.pop();
@@ -1292,8 +1414,11 @@ impl Session {
                     let join = Command::Join {
                         snapshot_form: Default::default(),
                         can_patch_state: false,
+                        // The Server needs managed IDs on Welcome, even before writer registration, but no removal rows.
+                        can_page_room_removals: self.service_admission.is_some(),
                         version: PRODUCT_VERSION,
                         can_use_peer_transport: true,
+                        can_forward_strict_video: true,
                         can_prepare_udp: self.config.server_udp.is_none(),
                         can_receive_large_h264: crate::media::derived_codec(
                             &crate::media::RtpCodec::h264([0x42, 0xe0, 0x1f]),
@@ -1380,16 +1505,24 @@ impl Session {
         }
     }
 
+    fn discard_cancelled_restores(&mut self) {
+        self.opening.retain(|_, opening| {
+            !matches!(&opening.work, OpeningWork::AdmitRestore(request, ..) if request.result.is_closed())
+        });
+    }
+
     async fn wait_unadmitted<T>(
         &mut self,
         progress: impl Future<Output = T>,
         stop: &mut (impl Future<Output = ()> + Unpin),
     ) -> Result<Option<T>> {
+        // An outage can span many reconnect attempts without a Welcome.
+        self.discard_cancelled_restores();
         tokio::pin!(progress);
         loop {
             let stopped_source = self.stopped_capture();
             let (events, rooms) = match &mut self.live {
-                Some(live) => (Some(&mut live.commands), Some(&mut live.room.rooms.finished)),
+                Some(live) => (Some(&mut live.events.commands), Some(&mut live.room.rooms.finished)),
                 None => (None, None),
             };
             tokio::select! {
@@ -1412,7 +1545,7 @@ impl Session {
     async fn offline_peer(&mut self, event: Option<NativeEvent>) -> Result<()> {
         let event = event.ok_or_else(|| anyhow!("native_peer_stopped"))?;
         if let Some(live) = &mut self.live {
-            collect_offline_peer_event(event, &live.pairs, &mut live.offline_candidates).await?;
+            live.events.collect(event, None).await?;
         }
         Ok(())
     }
@@ -1518,7 +1651,7 @@ impl Session {
                     let stopped_source = self.stopped_capture();
                     let (peer_events, room_events, screen_copy) = match &mut self.live {
                         Some(live) => (
-                            Some(&mut live.commands),
+                            Some(&mut live.events.commands),
                             Some(&mut live.room.rooms.finished),
                             welcomed_at.is_some().then_some(&mut live.screen_copy),
                         ),
@@ -1533,23 +1666,19 @@ impl Session {
                         (request,permit) = async {let permit=local_slots.clone().acquire_owned().await.expect("local work capacity");(next_host_command(&mut self.hosting).await,permit)}, if !self.starting_service => {
                             self.admit(Some(Arc::new(permit)));
                             let request = request.ok_or_else(|| anyhow!("hosting_control_closed"))?;
-                            if welcomed_at.is_none() { request.unavailable(self).await?; }
-                            else { match request {
+                            if let (Some(_), Some(live)) = (welcomed_at, self.live.as_mut()) { match request {
                                 HostCommand::QuitImpact(result) => { let _ = result.send(self.quit_impact(true)); }
                                 HostCommand::LocalEndpoint(result) => {
-                                    let _ = result.send(self.live.as_ref().map(|live| live.session));
+                                    let _ = result.send(Some(live.session));
                                 },
                                 HostCommand::RelayCapacity { request, result } => self.relay_capacity(request, result, Some(socket)).await?,
                                 HostCommand::RegisterWatchReader { resource_id, reader, result } => {
-                                    let registered = if let Some(live) = &mut self.live {
-                                        live.peers.register_watch_reader(resource_id, reader).await.map(|retired| WatchReaderRegistration { session_id: live.session, retired })
-                                    } else { Err(anyhow!("hosting_unavailable")) };
+                                    let registered = live.peers.register_watch_reader(resource_id, reader).await.map(|retired| WatchReaderRegistration { session_id: live.session, retired });
                                     reply_to_request(result, registered)?;
                                 },
                                 HostCommand::RevokeWatchReader { resource_id } => {
-                                    if let Some(live) = &mut self.live {
-                                        live.peers.revoke_watch_reader(resource_id).await?;
-                                    }
+                                    // A closed inbox means the actor already retired its readers.
+                                    let _ = live.peers.revoke_watch_reader(resource_id).await;
                                 },
                                 HostCommand::ClearMedia(result) => self.clear_media(result),
                                 HostCommand::Describe(result) => {
@@ -1585,7 +1714,7 @@ impl Session {
                                     self.open_room(RoomInstall::Copy(snapshot, scratch), result)?;
                                 }
                                 HostCommand::Snapshot(request) => self.snapshot_room(request).await,
-                                HostCommand::Restore(request) => self.restore_room(request, socket).await?,
+                                HostCommand::Restore(request) => self.restore_room(request).await?,
                                 HostCommand::PrepareCapture(request) => self.prepare_capture(request, socket).await?,
                                 HostCommand::PrepareExternal(request) => self.prepare_external(request, socket).await?,
                                 HostCommand::AuthorizeInput { publication_id, room_id, result } => self.authorize_input(publication_id, room_id, result, socket).await?,
@@ -1593,7 +1722,7 @@ impl Session {
                                 HostCommand::TransferSource(request) => self.transfer_source(request, socket).await?,
                                 HostCommand::EditCapture(request) => self.edit_capture(request, socket).await?,
                                 HostCommand::PublishCaptureSettings(request) => self.publish_capture_settings(request, socket).await?,
-                            } }
+                            } } else { request.unavailable(self).await?; }
                             self.admit(None);
                         },
                         (pending, answer) = next_screen_copy(screen_copy) => {
@@ -1611,22 +1740,11 @@ impl Session {
                                 };
                                 if resolved {
                                     let snapshot = live.room.snapshot.borrow().clone();
-                                    let local_app = RelayCapacityState {
-                                        session_id: live.session,
-                                        relay_override: self.forwarding_limit,
-                                        seq: self.forwarding_seq,
-                                        min_valid_seq: self.min_valid_seq,
-                                        retained: live
-                                            .local_retained
-                                            .clone()
-                                            .or_else(|| live.confirmed_retained.clone()),
-                                    }
-                                    .local_forwarding();
                                     if let Some(state) = snapshot {
+                                        let local_app = live.relay_capacity(self.forwarding_limit, self.forwarding_seq, self.min_valid_seq).local_forwarding();
                                         live.apply_forwarding(
                                             state,
-                                            self.forwarding_limit,
-                                            Some(&local_app),
+                                            &local_app,
                                             &self.pending_captures,
                                             socket,
                                         )
@@ -1639,7 +1757,7 @@ impl Session {
                             if welcomed_at.is_none() { self.offline_peer(command).await?; return Ok(true); }
                             let command = command.ok_or_else(|| anyhow!("native_peer_stopped"))?;
                             if let Some(live) = &mut self.live {
-                                process_peer(command, &mut live.commands, &live.pairs, &live.room, &live.peers, &self.pending_captures, socket).await?;
+                                live.events.process(command, &live.room, &live.peers, &self.pending_captures, socket).await?;
                             }
                         },
                         message = incoming.recv() => {
@@ -1726,10 +1844,15 @@ impl Session {
                     .hosting
                     .as_ref()
                     .ok_or_else(|| anyhow!("hosting_unavailable"))?;
-                let file = tempfile::NamedTempFile::new_in(&hosting.directory)
-                    .map_err(crate::hosted_room::without_temp_path)?;
-                serde_json::to_writer(file.as_file(), &capacity)?;
-                file.persist(hosting.directory.join("forwarding-limit.json"))?;
+                // tempfile passes both paths directly to Win32 when publishing.
+                (|| -> Result<()> {
+                    let directory = std::fs::canonicalize(&hosting.directory)?;
+                    let file = tempfile::NamedTempFile::new_in(&directory)
+                        .map_err(crate::hosted_room::without_temp_path)?;
+                    serde_json::to_writer(file.as_file(), &capacity)?;
+                    file.persist(directory.join("forwarding-limit.json")).map_err(|failure| failure.error)?;
+                    Ok(())
+                })().map_err(|error| file_failure("save-forwarding-limit", error))?;
                 self.set_forwarding_limit(capacity, socket).await?;
             }
             self.relay_capacity_state()
@@ -1854,7 +1977,7 @@ impl Session {
                     self.restore_captures(socket).await?;
                     if let Some(live) = &mut self.live {
                         live.room.retire_orphan_publications(
-                            Some(publication), &mut live.commands, &live.pairs, &live.peers,
+                            Some(publication), &mut live.events, &live.peers,
                             &self.pending_captures, socket,
                         ).await?;
                     }
@@ -2058,7 +2181,7 @@ impl Session {
                 }
             }
             (ReplyResult::Done, OpeningRoom { work: OpeningWork::AdmitRestore(request, local, _), .. }) => {
-                self.install_room_backup(request, local, socket).await?
+                self.install_room_backup(request, local).await?
             }
             (unexpected, opening) => {
                 let code = match (&opening.work, unexpected) {
@@ -2261,9 +2384,7 @@ impl Session {
                             snapshot,
                         },
                         peers,
-                        commands: receiver,
-                        offline_candidates: Vec::new(),
-                        pairs: BTreeSet::new(),
+                        events: PeerEvents::new(receiver),
                     });
                 } else {
                     self.files = candidates.into_iter().map(|(file, _)| file).collect();
@@ -2281,6 +2402,7 @@ impl Session {
                     live.room.retained_forwarding = None;
                 }
                 self.admit(self.turn.clone());
+                if let Some(live) = &mut self.live { live.events.update_presence(&state); }
                 if resumed {
                     // Replay current input presence on the resumed signaling socket.
                     let live = self.live.as_mut().unwrap();
@@ -2305,14 +2427,11 @@ impl Session {
                 }
                 if resumed {
                     let live = self.live.as_mut().unwrap();
-                    let candidates = std::mem::take(&mut live.offline_candidates);
-                    live.await_peer(&self.pending_captures, socket, |peers| peers.resync(candidates)).await?;
+                    live.resync(&self.pending_captures, socket).await?;
                 }
                 // The caller may have gone away while disconnected. Only uncommitted
                 // restores can be abandoned before replaying admission.
-                self.opening.retain(|_, opening| {
-                    !matches!(&opening.work, OpeningWork::AdmitRestore(request, ..) if request.result.is_closed())
-                });
+                self.discard_cancelled_restores();
                 let rooms = &mut self.live.as_mut().unwrap().room.rooms;
                 for id in rooms.keys().cloned().collect::<Vec<_>>() {
                     let request = self
@@ -2368,11 +2487,19 @@ impl Session {
                     if resumed { "resumed" } else { "new" }
                 );
             }
-            Event::State { state } => self.state(state, socket, BTreeSet::new()).await?,
-            Event::InputState { registrations } => {
+            Event::State { state } => {
+                if let Some(live) = &mut self.live { live.events.update_presence(&state); }
+                self.state(state, socket, BTreeSet::new()).await?;
+                if let Some(live) = &mut self.live {
+                    if live.events.ready() {
+                        live.replay_ice(&self.pending_captures, socket, false).await?;
+                    }
+                }
+            }
+            Event::InputState { registrations, rerouting } => {
                 if let Some(live) = &mut self.live {
                     live.await_peer(&self.pending_captures, socket, |peers| {
-                        peers.input_registrations(registrations)
+                        peers.input_registrations(registrations, rerouting)
                     }).await?;
                 }
             }
@@ -2431,8 +2558,8 @@ impl Session {
             }
             Event::Conversation { packet } => {
                 if let Some(live) = self.live.as_mut() {
-                    let addr = match live.room.address(&packet) {
-                        Ok(addr) => addr,
+                    let (addr, fanout) = match live.room.conversation_context(&packet) {
+                        Ok(context) => context,
                         Err(e) => {
                             log::warn!("Native conversation unavailable: {e}");
                             return Ok(());
@@ -2448,7 +2575,7 @@ impl Session {
                         let commands = host
                             .as_mut()
                             .map(|host| {
-                                RoomTurns::dispatch_packet(host, local, packet, addr)
+                                RoomTurns::dispatch_packet(host, local, packet, addr, fanout)
                             })
                             .transpose();
                         let commands = match commands {
@@ -2510,10 +2637,14 @@ impl Session {
             }
             Event::Signal { pair_id, payload } => {
                 if let Some(live) = &mut self.live {
-                    if live.pairs.contains(&pair_id) {
+                    if live.events.pairs.contains(&pair_id) {
+                        let resumed = payload.resync == Some(true) && live.events.offline.remove(&pair_id);
                         live.await_peer(&self.pending_captures, socket, |peers| {
                             peers.signal(pair_id, payload)
                         }).await?;
+                        if resumed && live.events.ready() {
+                            live.replay_ice(&self.pending_captures, socket, false).await?;
+                        }
                     }
                 }
             }
@@ -2797,23 +2928,16 @@ impl Session {
             let _ = request.result.send(Err("hosting_unavailable".into()));
             return Ok(());
         };
-        let publication = live.room.snapshot.borrow().as_ref().and_then(|state| {
-            (capture_binding(state, &request.scope.room_id) == Some(request.scope.binding_id))
-                .then(|| {
-                    state
-                        .publications
-                        .iter()
-                        .find(|publication| {
-                            publication.id == request.scope.publication_id
-                                && publication.room_id == request.scope.room_id
-                                && publication.session_id == live.session
-                                && publication.kind == Kind::Screen
-                        })
-                        .cloned()
+        let owned = live.room.snapshot.borrow().as_ref().is_some_and(|state| {
+            capture_binding(state, &request.scope.room_id) == Some(request.scope.binding_id)
+                && state.publications.iter().any(|publication| {
+                    publication.id == request.scope.publication_id
+                        && publication.room_id == request.scope.room_id
+                        && publication.session_id == live.session
+                        && publication.kind == Kind::Screen
                 })
-                .flatten()
         });
-        let Some(publication) = publication else {
+        if !owned {
             let _ = request.result.send(Err("publication_unavailable".into()));
             return Ok(());
         };
@@ -2824,10 +2948,9 @@ impl Session {
             let _ = request.result.send(Err("capture_unavailable".into()));
             return Ok(());
         }
-        if publication.video_settings == Some(request.settings) {
-            let _ = request.result.send(Ok(()));
-            return Ok(());
-        }
+        // A previous edit may already be acknowledged but not yet projected here.
+        // In particular, never suppress a rollback against that older snapshot.
+        if request.result.is_closed() { return Ok(()); }
         let command = Command::Publish {
             publication: PublicationInput {
                 previous_id: None,
@@ -2883,7 +3006,7 @@ impl Session {
         };
         let video_settings = if request.retaining { publication.video_settings } else { request.video_settings };
         let result = live.await_peer(&self.pending_captures, socket, |peers| {
-            peers.commit_capture(request.capture_id, request.lifetime)
+            peers.commit_capture(request.capture_id, request.lifetime, request.control_off)
         }).await;
         let source = result.as_ref().ok().and_then(|input| input.source.clone());
         reply_to_request(request.result, result)?;
@@ -2978,6 +3101,9 @@ impl Session {
                 *host = None;
                 Ok(())
             })();
+            if let Err(error) = &removed {
+                piik_core::storage::report_storage_error("delete-room", "room-store", error.as_ref());
+            }
             let empty = host.is_none();
             Ok(Box::new(move |s, ctx| {
                 if removed.is_ok() {
@@ -3035,7 +3161,7 @@ impl Session {
         live.room.rooms.post(&id, true, false, move |host| {
             let opening = (|| -> Result<(RoomSummary, Uuid, bool, PathBuf)> {
                 if host.is_none() {
-                    if Uuid::parse_str(&target)?.to_string() != target {
+                    if !Uuid::parse_str(&target).is_ok_and(|id| id.to_string() == target) {
                         bail!("invalid_room_id")
                     }
                     let existing = available_room_files(&directory)?
@@ -3086,7 +3212,7 @@ impl Session {
                         s.live.as_mut().unwrap().room.rooms.remove(&target);
                     }
                     let error = e.downcast::<OpenRoomError>()
-                        .unwrap_or_else(|error| OpenRoomError::Operation(error.to_string()));
+                        .unwrap_or_else(|error| OpenRoomError::Operation(room_reply_error(error)));
                     let _ = answer.take().send(Err(error));
                     Ok(vec![])
                 }
@@ -3166,15 +3292,14 @@ impl Session {
         let mut dormant_pending = Vec::new();
         // Enqueue every cutoff before later room work can enter this session. Active rooms run
         // their fast SQLite media cutoff on the execution lane immediately, then reclaim disk
-        // space (VACUUM + WAL TRUNCATE) one room at a time only after acquiring the maintenance
-        // permit so other active rooms never wait behind another room's compaction.
+        // space (VACUUM + WAL TRUNCATE) on the writer's maintenance lane.
         for (id, path) in targets {
             let target = id.clone();
             let local = live.session;
             if let Some(path) = path {
                 rooms.reserve(&id, user);
                 let (answer, response) = oneshot::channel();
-                let posted = rooms.post_maintenance(&id, true, true, move |_host| {
+                let posted = rooms.post_maintenance(&id, true, move |_host| {
                     let mut saved = (|| -> Result<HostedRoom> {
                         let creator = if server {
                             stored_room_policy(&path)?
@@ -3200,14 +3325,28 @@ impl Session {
                 continue;
             }
             let (answer, response) = oneshot::channel();
+            let (reclaim, reclaimed) = oneshot::channel();
             let posted = rooms.post(&id, true, false, move |host| {
-                let cleared = host.as_mut().and_then(|room| room.clear_media_records().ok());
-                let (replies, ok) = match cleared {
-                    Some(replies) => (replies, true),
-                    None => (vec![], false),
+                let Some((installation, replies)) = host.as_mut().and_then(|room| {
+                    room.clear_media_records().ok().map(|replies| (room.installation(), replies))
+                }) else {
+                    let _ = answer.send(false);
+                    return Ok(Box::new(|_, _| Ok(vec![])));
                 };
-                let _ = answer.send(ok);
+                let _ = answer.send(true);
                 Ok(Box::new(move |s, delivery| {
+                    if delivery.current {
+                        // Queue only after the cutoff, on this writer. A restore can change
+                        // its installation while it is waiting for maintenance capacity.
+                        let rooms = &mut s.live.as_mut().expect("current room writer").room.rooms;
+                        let _ = rooms.post_maintenance(&target, false, move |host| {
+                            let compacted = host.as_mut()
+                                .filter(|room| room.installation() == installation)
+                                .is_some_and(HostedRoom::reclaim_space);
+                            let _ = reclaim.send(compacted);
+                            Ok(Box::new(|_, _| Ok(vec![])))
+                        });
+                    }
                     if !delivery.connected || replies.is_empty() {
                         return Ok(vec![]);
                     }
@@ -3248,7 +3387,7 @@ impl Session {
                 }))
             });
             if posted.is_ok() {
-                active_pending.push((response, rooms.weak_reclaim_handle(&id)));
+                active_pending.push((response, reclaimed));
             } else {
                 report.failed_rooms += 1;
             }
@@ -3257,36 +3396,14 @@ impl Session {
             let _ = result.send(Ok(report));
             return;
         }
-        let maintenance = rooms.maintenance_permits();
         rooms.tasks.spawn(async move {
-            let mut to_reclaim = Vec::new();
-            for (response, handle) in active_pending {
-                match response.await {
-                    Ok(true) => {
-                        if let Some(handle) = handle {
-                            to_reclaim.push(handle);
-                        } else {
-                            report.cleared_rooms += 1;
-                            report.compaction_failures += 1;
-                        }
-                    }
-                    _ => report.failed_rooms += 1,
+            for (cleared, reclaimed) in active_pending {
+                if !matches!(cleared.await, Ok(true)) {
+                    report.failed_rooms += 1;
+                    continue;
                 }
-            }
-            for handle in to_reclaim {
-                let permit = maintenance
-                    .clone()
-                    .acquire_owned()
-                    .await
-                    .expect("native maintenance capacity");
-                let (reclaim_tx, reclaim_rx) = oneshot::channel();
-                let sent = handle.send(permit, move |host| {
-                    let reclaimed = host.as_mut().map(HostedRoom::reclaim_space);
-                    let _ = reclaim_tx.send(reclaimed);
-                    Ok(Box::new(|_, _| Ok(vec![])))
-                });
                 report.cleared_rooms += 1;
-                if !sent || !matches!(reclaim_rx.await, Ok(Some(true))) {
+                if !matches!(reclaimed.await, Ok(true)) {
                     report.compaction_failures += 1;
                 }
             }
@@ -3422,7 +3539,7 @@ impl Session {
                         room.creator_id() == expected
                             && (!require_binding || room.binding().is_some())
                     })
-                    .map(HostedRoom::snapshot_source);
+                    .map(|room| (room.snapshot_source(), room.installation()));
                 let _ = send.send(src);
                 Ok(Box::new(|_, _| Ok(vec![])))
             })
@@ -3450,7 +3567,7 @@ impl Session {
                 }
                 source = source => source,
             };
-            let (source, source_room, creator) = match source {
+            let ((source, source_room, creator), installation) = match source {
                 Ok(Some(source)) => source,
                 unavailable => {
                     log::info!(target: "piik.app", "{}", serde_json::json!({"component":"storage","operation":"snapshot",
@@ -3461,7 +3578,7 @@ impl Session {
                     return;
                 }
             };
-            let _snapshot_permit = tokio::select! {
+            let permit = tokio::select! {
                 biased;
                 _ = request.result.closed() => {
                     log::info!(target: "piik.app", "{}", serde_json::json!({"component":"storage","operation":"snapshot",
@@ -3500,6 +3617,10 @@ impl Session {
                         || stopped.load(Ordering::Acquire) || request.result.is_closed(),
                     )
                     .map_err(anyhow::Error::from_boxed)?;
+                    // Waiting for an export slot can span a restore with the same path and creator.
+                    if backup.snapshot_installation().map_err(storage_error)? != installation {
+                        bail!("room_unavailable");
+                    }
                     Ok(RoomSnapshot { room: backup, directory })
                 })();
                 let cancelled = stopped.load(Ordering::Acquire) || request.result.is_closed();
@@ -3508,7 +3629,8 @@ impl Session {
                     "outcome":if cancelled {"cancelled"} else if work.is_ok() {"completed"} else {"failed"},
                     "error":work.as_ref().err().map(|error| piik_core::storage::storage_error_details(error.as_ref()))}));
                 if !cancelled {
-                    let _ = request.result.send(work.map_err(|error| error.to_string()));
+                    let export = work.map(|snapshot| RoomExport { snapshot, permit });
+                    let _ = request.result.send(export.map_err(room_reply_error));
                 }
             })
             .await {
@@ -3519,14 +3641,14 @@ impl Session {
         self.snapshot_jobs.push(SnapshotJob { room_id, cancel, task });
     }
 
-    async fn restore_room(&mut self, request: RestoreRoom, socket: &mut Writer<'_>) -> Result<()> {
+    async fn restore_room(&mut self, request: RestoreRoom) -> Result<()> {
         if request.result.is_closed() {
             return Ok(());
         }
         let id = request.snapshot.room.metadata().policy.id.clone();
         if request.existing.is_some() {
             return self
-                .install_room_backup(request, self.turn.clone(), socket)
+                .install_room_backup(request, self.turn.clone())
                 .await;
         }
         let checked = (|| -> Result<(PathBuf, Uuid)> {
@@ -3553,7 +3675,7 @@ impl Session {
         let (directory, creator) = match checked {
             Ok(v) => v,
             Err(error) => {
-                let _ = request.result.send(Err(OpenRoomError::Operation(error.to_string())));
+                let _ = request.result.send(Err(OpenRoomError::Operation(room_reply_error(error))));
                 return Ok(());
             }
         };
@@ -3622,7 +3744,7 @@ impl Session {
                         Ok(vec![(Command::AdmitRoom { room }, Some(request_id))])
                     }
                     Err(error) => {
-                        let _ = request.result.send(Err(OpenRoomError::Operation(error.to_string())));
+                        let _ = request.result.send(Err(OpenRoomError::Operation(room_reply_error(error))));
                         Ok(vec![])
                     }
                 }
@@ -3634,7 +3756,6 @@ impl Session {
         &mut self,
         request: RestoreRoom,
         local: room_owner::Admission,
-        _socket: &mut Writer<'_>,
     ) -> Result<()> {
         if request.result.is_closed() {
             return Ok(());
@@ -3697,7 +3818,7 @@ impl Session {
         let (directory, identity, policy_gate) = match checked {
             Ok(v) => v,
             Err(e) => {
-                let _ = request.result.send(Err(OpenRoomError::Operation(e.to_string())));
+                let _ = request.result.send(Err(OpenRoomError::Operation(room_reply_error(e))));
                 return Ok(());
             }
         };
@@ -3786,7 +3907,7 @@ impl Session {
                                 slot.installing = false;
                             }
                         }
-                        let _ = answer.take().send(Err(OpenRoomError::Operation(e.to_string())));
+                        let _ = answer.take().send(Err(OpenRoomError::Operation(room_reply_error(e))));
                         Ok(vec![])
                     }
                 }
@@ -3831,31 +3952,7 @@ impl Session {
         }
     }
     fn relay_capacity_state(&self) -> Option<RelayCapacityState> {
-        let live = self.live.as_ref()?;
-        Some(RelayCapacityState {
-            session_id: live.session,
-            relay_override: self.forwarding_limit,
-            seq: self.forwarding_seq,
-            min_valid_seq: self.min_valid_seq,
-            retained: live
-                .local_retained
-                .clone()
-                .or_else(|| live.confirmed_retained.clone()),
-        })
-    }
-
-    fn publish_relay_capacity(&self) {
-        if let Some(tx) = self.hosting.as_ref().and_then(|h| h.relay_capacity.as_ref()) {
-            let next = self.relay_capacity_state();
-            tx.send_if_modified(|current| {
-                if *current == next {
-                    false
-                } else {
-                    *current = next;
-                    true
-                }
-            });
-        }
+        Some(self.live.as_ref()?.relay_capacity(self.forwarding_limit, self.forwarding_seq, self.min_valid_seq))
     }
 
     async fn set_forwarding_limit(
@@ -3881,9 +3978,7 @@ impl Session {
         }
         if let Some(live) = &mut self.live {
             let mut current = live.room.snapshot.borrow().clone();
-            let state = current.as_mut().or(live.room.retained_forwarding.as_mut());
-            let decision = state
-                .as_deref()
+            let decision = current.as_ref().or(live.room.retained_forwarding.as_ref())
                 .and_then(|s| s.linked_forwarding.as_ref())
                 .filter(|d| d.app_session_id == live.session);
             if changed || decision.is_none_or(|d| d.limit_seq < self.forwarding_seq) {
@@ -3893,31 +3988,12 @@ impl Session {
                     decision,
                 );
             }
-            let local = RelayCapacityState {
-                session_id: live.session,
-                relay_override: self.forwarding_limit,
-                seq: self.forwarding_seq,
-                min_valid_seq: self.min_valid_seq,
-                retained: live
-                    .local_retained
-                    .clone()
-                    .or_else(|| live.confirmed_retained.clone()),
-            };
-            if let Some(tx) = self.hosting.as_ref().and_then(|h| h.relay_capacity.as_ref()) {
-                tx.send_if_modified(|slot| {
-                    let next = Some(local.clone());
-                    if *slot == next {
-                        false
-                    } else {
-                        *slot = next;
-                        true
-                    }
-                });
-            }
-            if let Some(state) = state {
+            let local = live.relay_capacity(self.forwarding_limit, self.forwarding_seq, self.min_valid_seq);
+            let local_app = local.local_forwarding();
+            publish_relay_capacity(self.hosting.as_ref(), Some(local));
+            if let Some(state) = current.as_mut().or(live.room.retained_forwarding.as_mut()) {
                 anyhow::ensure!(state.sessions.iter().any(|session| session.id == live.session), "session_expired");
-                let local_app = local.local_forwarding();
-                live.forwarding_budget.apply_linked_retained(live.session, limit, Some(&local_app), state);
+                live.forwarding_budget.apply_linked_retained(live.session, local_app.limit, Some(&local_app), state);
                 let (pairs, files, watches) = (state.pairs.clone(), state.files.clone(), state.watch_bytes.clone());
                 // Local withdrawal must not wait for a writable site connection.
                 live.drive_peer(&self.pending_captures, None, |peers| peers.withdraw_forwarding(pairs, files, watches)).await?;
@@ -3997,10 +4073,7 @@ impl Session {
             {
                 if decision.limit_seq >= self.forwarding_seq {
                     if decision.limit_seq > 0
-                        && live
-                            .local_retained
-                            .as_ref()
-                            .or(live.confirmed_retained.as_ref())
+                        && live.retained()
                             .is_some_and(|retained| !decision.group_admitted.is_subset(retained))
                     {
                         self.min_valid_seq = self.min_valid_seq.max(decision.limit_seq);
@@ -4018,36 +4091,10 @@ impl Session {
                 live.confirmed_retained = None;
             }
             live.room.snapshot.send_replace(Some(state.clone()));
-            let local_state = RelayCapacityState {
-                session_id: live.session,
-                relay_override: self.forwarding_limit,
-                seq: self.forwarding_seq,
-                min_valid_seq: self.min_valid_seq,
-                retained: live
-                    .local_retained
-                    .clone()
-                    .or_else(|| live.confirmed_retained.clone()),
-            };
-            if let Some(tx) = self.hosting.as_ref().and_then(|h| h.relay_capacity.as_ref()) {
-                tx.send_if_modified(|slot| {
-                    let next = Some(local_state.clone());
-                    if *slot == next {
-                        false
-                    } else {
-                        *slot = next;
-                        true
-                    }
-                });
-            }
-            let local_app = local_state.local_forwarding();
-            live.apply_forwarding(
-                state,
-                self.forwarding_limit,
-                Some(&local_app),
-                &self.pending_captures,
-                socket,
-            )
-            .await?;
+            let local = live.relay_capacity(self.forwarding_limit, self.forwarding_seq, self.min_valid_seq);
+            let local_app = local.local_forwarding();
+            publish_relay_capacity(self.hosting.as_ref(), Some(local));
+            live.apply_forwarding(state, &local_app, &self.pending_captures, socket).await?;
         }
         #[cfg(feature = "capture")]
         self.restore_captures(socket).await?;
@@ -4070,10 +4117,11 @@ impl Session {
             let screen = desired.screen.as_ref().ok_or_else(|| anyhow!("invalid_screen_publication"))?;
             let (step, command) = if !entered {
                 (RestoreCaptureStep::Enter, Command::EnterRoom { room_id: desired.room_id.clone(), password: None, invite_key: None })
-            } else if current.is_none() {
-                if confirmed { continue; }
+            } else if current.is_none() && confirmed {
+                continue;
+            } else if !confirmed && current.is_none_or(|p| p.video_settings != desired.video_settings) {
                 (RestoreCaptureStep::Publish, Command::Publish { publication: PublicationInput {
-                    previous_id,
+                    previous_id: if current.is_none() { previous_id } else { None },
                     id: desired.id, room_id: desired.room_id.clone(), kind: Kind::Screen,
                     source: Some(screen.source.clone()), video_settings: desired.video_settings,
                 } })
@@ -4163,7 +4211,8 @@ fn welcome_files(
     let mut policies = BTreeMap::new();
     let mut ambiguous = BTreeSet::new();
     if let Some(directory) = directory {
-        std::fs::create_dir_all(&directory)?;
+        std::fs::create_dir_all(&directory)
+            .map_err(|error| file_failure("create-room-directory", error.into()))?;
         let catalog = discover_room_ids(
             &directory,
             |path| {
@@ -4182,7 +4231,7 @@ fn welcome_files(
                 piik_core::storage::report_storage_error("discover-room", "room-store", error.as_ref());
                 Ok(())
             },
-        )?;
+        ).map_err(|error| file_failure("read-room-directory", error))?;
         for (id, file) in catalog {
             if let Ok(file) = file {
                 if !files.iter().any(|known| known.path == file.path) {
@@ -4257,8 +4306,8 @@ fn effective_restore_summary(
 }
 
 fn stored_rooms(directory: &std::path::Path) -> Result<DiscoveredRooms> {
-    discover_rooms(directory, |path, error| {
-        if room_data_unavailable(path, &error) { Ok(()) } else { Err(error) }
+    discover_rooms(directory, |_, error| {
+        if room_data_unavailable(&error) { Ok(()) } else { Err(error) }
     })
 }
 
@@ -4338,7 +4387,7 @@ fn stored_room_policy(path: &std::path::Path) -> Result<Option<RoomState>> {
     read().map_err(storage_error)
 }
 
-fn room_data_unavailable(_path: &std::path::Path, error: &anyhow::Error) -> bool {
+fn room_data_unavailable(error: &anyhow::Error) -> bool {
     if !error.is::<piik_core::storage::StorageDataError>() {
         return false;
     }
@@ -4384,27 +4433,44 @@ fn current(pairs: &BTreeSet<Uuid>, command: &Command) -> bool {
     pairs.contains(pair)
 }
 
+fn publish_relay_capacity(hosting: Option<&Hosting>, next: Option<RelayCapacityState>) {
+    if let Some(tx) = hosting.and_then(|host| host.relay_capacity.as_ref()) {
+        tx.send_if_modified(|current| {
+            if *current == next { return false; }
+            *current = next;
+            true
+        });
+    }
+}
+
 impl Live {
+    fn retained(&self) -> Option<&BTreeSet<piik_core::forwarding::SenderSlot>> {
+        self.local_retained.as_ref().or(self.confirmed_retained.as_ref())
+    }
+
+    fn relay_capacity(&self, relay_override: Option<u32>, seq: u64, min_valid_seq: u64) -> RelayCapacityState {
+        RelayCapacityState { session_id: self.session, relay_override, seq, min_valid_seq, retained: self.retained().cloned() }
+    }
+
     async fn apply_forwarding(
         &mut self,
         mut state: Snapshot,
-        limit: Option<u32>,
-        local_app: Option<&piik_core::forwarding::LocalAppForwarding>,
+        local_app: &piik_core::forwarding::LocalAppForwarding,
         captures: &BTreeMap<String, PendingCapture>,
         socket: &mut Writer<'_>,
     ) -> Result<()> {
         anyhow::ensure!(state.sessions.iter().any(|session| session.id == self.session), "session_expired");
-        let updates = self.forwarding_budget.capacity_updates(self.session, limit, &state);
-        let commands = self.forwarding_budget.apply_linked(self.session, limit, local_app, &mut state);
+        let updates = self.forwarding_budget.capacity_updates(self.session, local_app.limit, &state);
+        let commands = self.forwarding_budget.apply_linked(self.session, local_app.limit, Some(local_app), &mut state);
         let wanted = self.forwarding_budget.pending_screen_copy().map(ScreenCheck::Candidate)
             .or_else(|| self.forwarding_budget.pending_screen_reference().map(ScreenCheck::Reference));
         let replace_check = self.screen_copy.as_ref().map(|(pending, _)| *pending) != wanted;
         if replace_check {
             self.screen_copy = None;
         }
-        self.pairs = state.pairs.iter().map(|pair| pair.id).collect();
+        self.events.set_pairs(&state);
         self.room.retire_orphan_publications(
-            None, &mut self.commands, &self.pairs, &self.peers, captures, socket,
+            None, &mut self.events, &self.peers, captures, socket,
         ).await?;
         self.await_peer(captures, socket, |peers| {
             peers.update(state.pairs, state.publications, state.files, state.watch_bytes)
@@ -4421,6 +4487,17 @@ impl Live {
             write(socket, &command, None).await?;
         }
         Ok(())
+    }
+
+    async fn resync(&mut self, pending: &BTreeMap<String, PendingCapture>, socket: &mut Writer<'_>) -> Result<()> {
+        self.replay_ice(pending, socket, true).await
+    }
+
+    async fn replay_ice(&mut self, pending: &BTreeMap<String, PendingCapture>, socket: &mut Writer<'_>, resumed: bool) -> Result<()> {
+        let submit = self.await_peer(pending, socket, NativePeers::reserve_resync).await?;
+        // Before this point cancellation leaves the batch here. Afterwards the peer actor owns it.
+        let done = submit(self.events.take_ready(), resumed);
+        self.await_peer(pending, socket, |_| async { Ok(done.await?) }).await
     }
 
     // A peer turn may emit signaling before completing. Drain the same bounded output
@@ -4444,12 +4521,12 @@ impl Live {
         loop {
             tokio::select! {
                 result = &mut turn => return result,
-                command = self.commands.recv() => {
+                command = self.events.commands.recv() => {
                     let command = command.ok_or_else(|| anyhow!("native_peer_stopped"))?;
                     if let Some(socket) = socket.as_deref_mut() {
-                        process_peer(command, &mut self.commands, &self.pairs, &self.room, &self.peers, pending, socket).await?;
+                        self.events.process(command, &self.room, &self.peers, pending, socket).await?;
                     } else {
-                        collect_offline_peer_event(command, &self.pairs, &mut self.offline_candidates).await?;
+                        self.events.collect(command, None).await?;
                     }
                 },
             }
@@ -4457,27 +4534,12 @@ impl Live {
     }
 }
 
-async fn collect_offline_peer_event(
-    event: NativeEvent,
-    pairs: &BTreeSet<Uuid>,
-    candidates: &mut Vec<(Uuid, piik_core::wire::Signal)>,
-) -> Result<()> {
-    if let NativeEvent::Command(Command::Signal { pair_id, payload }) = event {
-        if payload.candidate.is_some() && pairs.contains(&pair_id) {
-            candidates.push((pair_id, payload));
-        }
-    } else {
-        collect_peer_event(event, pairs, None).await?;
-    }
-    Ok(())
-}
-
 // Give already accepted frames bounded time to finish after their carrier closed.
 async fn carrier_drain_deadline(mut carrier_end: watch::Receiver<Option<Instant>>) {
     let ended = carrier_end.wait_for(|end| end.is_some()).await;
     let at = ended.ok().and_then(|end| *end);
     if let Some(at) = at {
-        time::sleep_until(at + SIGNALING_IDLE_TIMEOUT).await;
+        time::sleep_until(at + CARRIER_DRAIN_TIMEOUT).await;
     }
 }
 
@@ -4500,6 +4562,10 @@ async fn next_peer_event(rx: Option<&mut mpsc::Receiver<NativeEvent>>) -> Option
 }
 
 async fn write(socket: &mut Writer<'_>, command: &Command, request_id: Option<&str>) -> Result<()> {
+    write_frame(socket, command_frame(command, request_id)?).await
+}
+
+fn command_frame(command: &Command, request_id: Option<&str>) -> Result<Message> {
     let mut value = serde_json::to_value(command)?;
     if let Some(id) = request_id {
         value
@@ -4508,14 +4574,16 @@ async fn write(socket: &mut Writer<'_>, command: &Command, request_id: Option<&s
             .insert("requestId".into(), id.into());
     }
     let frame = value.to_string();
-    if matches!(command, Command::Conversation { .. }) && frame.len() > conversation::CONVERSATION_FRAME_BYTES {
+    if matches!(command, Command::Conversation { .. } | Command::ConversationFanout { .. })
+        && frame.len() > conversation::CONVERSATION_FRAME_BYTES
+    {
         bail!("control_frame_too_large");
     }
-    write_frame(socket, Message::Text(frame.into())).await
+    Ok(Message::Text(frame.into()))
 }
 
 async fn write_frame(socket: &mut Writer<'_>, frame: Message) -> Result<()> {
-    time::timeout(Duration::from_secs(5), socket.send(frame))
+    time::timeout(piik_core::wire::WS_WRITE_TIMEOUT, socket.send(frame))
         .await
         .map_err(|_| {
             tokio_tungstenite::tungstenite::Error::Io(std::io::ErrorKind::TimedOut.into())

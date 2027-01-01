@@ -12,3 +12,13 @@ export function anySignal(signals: AbortSignal[]): AbortSignal {
   for (const source of signals) source.addEventListener("abort", abort, { once: true, signal: combined.signal });
   return combined.signal;
 }
+
+/** The promise's outcome, or the signal's reason once it aborts first. The work itself goes on. */
+export function abortable<T>(promise: Promise<T>, signal: AbortSignal): Promise<T> {
+  signal.throwIfAborted();
+  return new Promise((resolve, reject) => {
+    const abort = () => reject(signal.reason);
+    signal.addEventListener("abort", abort, { once: true });
+    promise.then(resolve, reject).finally(() => signal.removeEventListener("abort", abort));
+  });
+}

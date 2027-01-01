@@ -293,6 +293,11 @@ impl Senders {
                     .is_some_and(|binding| binding.state == state)
             })
     }
+    /// The writer can queue a cancel behind a pull even before the first open.
+    pub fn accepts_control(&self) -> bool {
+        self.control_binding.borrow().as_ref()
+            .is_none_or(|binding| binding.state != BindingState::Closed)
+    }
     /// The control and bulk lanes are both open: what delivery calls a ready peer.
     pub fn open(&self) -> bool {
         self.delivery(BindingState::Open).all(|open| open)

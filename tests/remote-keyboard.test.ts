@@ -1,7 +1,80 @@
+import { act, createElement } from "react";
 import { expect, it, vi } from "vitest";
+import { RemoteKeyboard } from "../src/client/components/living/RemoteKeyboard";
+import { say, setCopy } from "../src/client/ui/copy";
 import { RemoteInputSession } from "../src/client/remote-control/input-session";
-import { RemoteKeyboardPresses } from "../src/client/remote-control/keyboard";
-import { RemoteTouchpad } from "../src/client/remote-control/touchpad";
+import { RemoteDirectionKeys, RemoteKeyboardPresses } from "../src/client/remote-control/keyboard";
+import { mountReactDOM } from "./fixtures/react-dom";
+
+function mountKeyboard() {
+  const mounted = mountReactDOM();
+  const create = vi.mocked(document.createElement).getMockImplementation()!;
+  vi.mocked(document.createElement).mockImplementation(tag => {
+    const node = create(tag);
+    return Object.assign(node, {
+      append(child: Node) { node.appendChild(child); },
+      remove() { node.parentNode?.removeChild(node); },
+    });
+  });
+  return mounted;
+}
+
+it.each(["windows", "darwin", "linux"] as const)("names the remote keyboard's visible keys and shortcuts on %s", async platform => {
+  const { root, container, dispatch } = mountKeyboard();
+  const input = vi.fn();
+  const buttons = () => Array.from(container.getElementsByTagName("button"));
+  const button = (caption: string) => buttons().find(item => item.textContent === caption)!;
+  try {
+    await setCopy({ lang: "zh" });
+    await act(() => root.render(createElement(RemoteKeyboard, {
+      platform, input, touch: true, close() {}, releaseKey: 10, onReleaseKeyChange() {},
+    })));
+    for (const label of ["ABC", "123", "Fn", "Esc", "Tab"]) {
+      expect(button(label).getAttribute("aria-label")).toContain(label);
+    }
+    expect(button("↑").getAttribute("aria-label")).toBe(say("remote.key.ArrowUp"));
+    if (platform === "darwin") expect(button("Cmd").getAttribute("aria-label")).toContain("Cmd");
+    await act(() => dispatch("click", button("Fn")));
+    expect(button("PgUp").getAttribute("aria-label")).toContain("PgUp");
+    expect(button("PgUp").getAttribute("aria-label")).toContain(say("remote.key.PageUp"));
+    expect(button("Home").getAttribute("aria-label")).toBe(say("remote.key.Home"));
+    await act(() => dispatch("click", button(say("remote.keys.text"))));
+    const chord = platform === "darwin" ? "Cmd+C" : "Ctrl+C";
+    for (const item of buttons().filter(item => item.textContent?.includes("+") || item.textContent === "Win")) {
+      expect(item.getAttribute("aria-label")).toContain(item.textContent);
+    }
+    expect(button(chord).getAttribute("aria-label")).toContain(say("remote.key.ControlC"));
+    await act(() => dispatch("click", button(chord)));
+    const modifier = platform === "darwin" ? "MetaLeft" : "ControlLeft";
+    expect(input.mock.calls.map(([event]) => [event.code, event.down])).toEqual([
+      [modifier, true], ["KeyC", true], ["KeyC", false], [modifier, false],
+    ]);
+  } finally {
+    await act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it("offers the key that ends control only where there are keys", async () => {
+  const { root, container } = mountKeyboard();
+  let touchOnly = false;
+  Object.assign(window, { matchMedia: () => ({ matches: touchOnly, addEventListener() {}, removeEventListener() {} }) });
+  const show = async (key: string) => {
+    await act(() => root.render(createElement(RemoteKeyboard, {
+      key, platform: "windows", input() {}, touch: true, close() {}, releaseKey: 10, onReleaseKeyChange() {},
+    })));
+    return container.textContent?.includes(say("remote.releaseKey"));
+  };
+  try {
+    await setCopy({ lang: "zh" });
+    expect(await show("computer")).toBe(true);
+    touchOnly = true;
+    expect(await show("phone")).toBe(false);
+  } finally {
+    await act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
 
 class Channel extends EventTarget {
   readyState = "open" as RTCDataChannelState;
@@ -26,7 +99,7 @@ function setup() {
   };
   renew();
   const input: RemoteInputSession["input"] = event => session.input(event);
-  const stick = new RemoteTouchpad(() => null, input, () => {}, () => {}, { scale: 1, transform: () => {} });
+  const stick = new RemoteDirectionKeys(event => session.input(event), { up: "KeyW", down: "KeyS", left: "KeyA", right: "KeyD" });
   return { channel, session, keyboard: new RemoteKeyboardPresses(input), stick, renew };
 }
 const key = (code: string, down: boolean) => ({ type: "key", code, down, grant });
@@ -145,7 +218,7 @@ it.each(["reset", "revoke", "release"] as const)("clears old holds on %s and wai
     channel.sent.length = 0;
     vi.advanceTimersByTime(450);
     session.input({ type: "key", code: "KeyW", down: true, repeat: true });
-    stick.reset();
+    stick.direction(0, 0);
     expect(channel.sent).toEqual([]);
     keyboard.down(2, ["KeyW"], false);
     keyboard.up(1);

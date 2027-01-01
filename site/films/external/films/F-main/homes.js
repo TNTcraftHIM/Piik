@@ -1,14 +1,18 @@
-// F-main · each person's own home, one drawing for the opening's cards, the delay beat's four panels, the help
-// split and the poster's corners: 阿团's desk, 阿点's room, 小圆's bed, 大聪明's beanbag. Drawn in the print style
+// F-main · each person's own home, one drawing for the link row's cards and the watch row's four panels: 阿团's desk,
+// 阿点's room, 小圆 on a bench at the pier (pier.js), 大聪明's beanbag. Drawn in the print style
 // (pale ink walls, ink-filled props with the boiling marker line); the person sits behind their own screen, which
 // faces the viewer, and the screen is an <svg> the film fills (the game, a browser page, the room).
 // Design space: 440 wide, y = 0 on the floor line, the wall above (to -480), the floor below (to +140).
 import { s } from '../../engine/core.js';
 import { pawn } from '../S-kit/cast.js';
 import { BLUE, PINK, YEL, PAPER } from './look.js';
+import { PIER } from './pics.js';
 
-const WALL = { tuan: '#DDF3E4', dian: '#EDE3FF', yuan: '#DCEBFF', cong: '#FFE6D2' };
-const FLOOR = { tuan: '#F3D9A8', dian: '#E9D6F2', yuan: '#C9DAF5', cong: '#F7C9A4' };
+const WALL = { tuan: '#DDF3E4', dian: '#EDE3FF', yuan: PIER.sky[1], cong: '#FFE6D2' };
+const FLOOR = { tuan: '#F3D9A8', dian: '#E9D6F2', yuan: '#E7B07A', cong: '#F7C9A4' };
+/** Her bench at the pier, and the fries beside her that the gull on the railing has its eye on. */
+const BENCH = '#E0915A', FRY = '#FFD23F';
+let seaUid = 0;
 export const HOME_W = 440;
 const K = 1.5; // pawn scale in a home (rig units to design px)
 
@@ -77,15 +81,43 @@ export function home(Pt, g, who, { person = true, landscape = false, phones = wh
     Pt.shape(front, 'rect', { x: 20, y: -14, width: 400, height: 26, rx: 8 }, who === 'tuan' ? '#F5A66B' : '#C9A2F2', { lineW: 3 });
     Pt.stroke(front, 'M60 12v120M380 12v120', 6);
   } else if (who === 'yuan') {
-    // a window with the moon, the bed; she sits up against the pillow with the blanket over her
-    Pt.shape(props, 'rect', { x: 290, y: -380, width: 120, height: 130, rx: 8 }, '#9CC3F5', { lineW: 3 });
-    s('circle', { cx: 370, cy: -340, r: 22, fill: YEL }, props);
-    s('circle', { cx: 380, cy: -348, r: 18, fill: '#9CC3F5' }, props);
-    Pt.shape(props, 'rect', { x: 30, y: -230, width: 380, height: 240, rx: 40 }, '#F6C177', { lineW: 3 });
-    Pt.shape(props, 'rect', { x: 64, y: -150, width: 130, height: 70, rx: 30 }, PAPER, { lineW: 3 });
+    // the pier at golden hour: the low sun, the sea, the railing; she sits on a bench with her phone, a cone of fries
+    // beside her and a gull on the railing over it, staring
+    s('circle', { cx: 360, cy: -250, r: 52, fill: PIER.halo, opacity: 0.5 }, props);
+    s('circle', { cx: 360, cy: -250, r: 34, fill: PIER.sun }, props);
+    const seaId = `fmHomeSea${++seaUid}`;
+    const seaGr = s('linearGradient', { id: seaId, x1: 0, y1: 0, x2: 0, y2: 1 }, s('defs', {}, props));
+    PIER.sea.forEach((c, i, a) => s('stop', { offset: (i / (a.length - 1)) * 0.7, 'stop-color': c }, seaGr));
+    s('rect', { x: 0, y: -190, width: HOME_W, height: 190, fill: `url(#${seaId})` }, props);
+    for (let i = 0; i < 4; i++) s('rect', { x: 0, y: -172 + i * 40, width: HOME_W, height: 5, fill: PIER.seaD, opacity: 0.55 }, props);
+    for (let x = 14; x < HOME_W; x += 84) Pt.shape(props, 'rect', { x, y: -116, width: 16, height: 116 }, PIER.railD, { lineW: 3 });
+    Pt.shape(props, 'rect', { x: -10, y: -124, width: HOME_W + 20, height: 16, rx: 5 }, PIER.rail, { lineW: 3 });
+    Pt.shape(props, 'rect', { x: -10, y: -70, width: HOME_W + 20, height: 12, rx: 5 }, PIER.rail, { lineW: 3 });
+    // the gull on the railing, side on, looking down at the fries
+    Pt.shape(props, 'path', { d: 'M332 -138L352 -146L350 -132Z' }, PIER.wing, { lineW: 2.4 });
+    Pt.shape(props, 'ellipse', { cx: 318, cy: -138, rx: 19, ry: 11 }, PIER.gull, { lineW: 2.4 });
+    Pt.shape(props, 'path', { d: 'M312 -140Q326 -134 340 -138L326 -144Z' }, PIER.wing, { lineW: 2.4 });
+    Pt.shape(props, 'circle', { cx: 302, cy: -152, r: 9 }, PIER.gull, { lineW: 2.4 });
+    Pt.shape(props, 'path', { d: 'M294 -152L280 -146L294 -147Z' }, PIER.beak, { lineW: 2 });
+    s('circle', { cx: 299, cy: -154, r: 2, fill: PIER.tip }, props);
+    s('path', { d: 'M314 -128v5M322 -128v5', stroke: '#FF8FA3', 'stroke-width': 2.4, 'stroke-linecap': 'round' }, props);
+    // the bench's back behind her
+    for (const y of [-96, -60]) Pt.shape(props, 'rect', { x: 40, y, width: 360, height: 22, rx: 6 }, BENCH, { lineW: 3 });
     base = [220, 30];
-    Pt.shape(front, 'path', { d: 'M10 -40Q220 -70 430 -40V110H10Z' }, PINK, { lineW: 3 });
-    for (let i = 0; i < 6; i++) s('circle', { cx: 50 + i * 66, cy: 20 + (i % 2) * 34, r: 9, fill: PAPER, opacity: 0.8 }, front);
+    // the bench's seat in front of her, its legs; the golden fry carton on it
+    Pt.shape(front, 'rect', { x: 30, y: 8, width: 380, height: 26, rx: 8 }, BENCH, { lineW: 3 });
+    Pt.stroke(front, 'M60 34v100M380 34v100', 6);
+    s('path', { d: 'M309 -15 Q326 -20 343 -15 L340 -4 H312 Z', fill: '#B65645', stroke: BLUE, 'stroke-width': 2.2, 'stroke-linejoin': 'round' }, front);
+    for (const [dx, h, r, b, sh] of [[-10, 22, -12, '#F2AE2E', '#D9821E'], [-3, 27, -4, '#FFD34D', '#E39323'], [4, 26, 5, '#FFD34D', '#E39323'], [11, 21, 13, '#F2AE2E', '#D9821E']]) {
+      const fg = s('g', { transform: `translate(${326 + dx} -8) rotate(${r})` }, front);
+      s('rect', { x: -3.2, y: -h, width: 6.4, height: h, rx: 1.5, fill: b }, fg);
+      s('rect', { x: 0.4, y: -h + 1, width: 2.4, height: h - 2, rx: 1, fill: sh }, fg);
+      s('rect', { x: -2.1, y: -h + 2, width: 1.5, height: h * 0.65, rx: 0.7, fill: '#FFF4B8', opacity: 0.72 }, fg);
+      s('rect', { x: -3.2, y: -h, width: 6.4, height: h, rx: 1.5, fill: 'none', stroke: BLUE, 'stroke-width': 2 }, fg);
+    }
+    s('path', { d: 'M308 -13 Q326 -7 344 -13 L334 10 Q326 12 318 10 Z', fill: '#FFF7E8', stroke: BLUE, 'stroke-width': 2.5, 'stroke-linejoin': 'round' }, front);
+    for (const dx of [-8, 3]) s('path', { d: `M${326 + dx} -11h5l${dx < 0 ? 1 : -1} 21h-4Z`, fill: '#FF5A9D', opacity: 0.9 }, front);
+    s('path', { d: 'M308 -13 Q326 -7 344 -13 L334 10 Q326 12 318 10 Z', fill: 'none', stroke: BLUE, 'stroke-width': 2.5, 'stroke-linejoin': 'round' }, front);
     dev = landscape ? device(Pt, front, 'phoneL', 220, 64, 176) : device(Pt, front, 'phone', 220, 70, 66);
   } else {
     // a floor lamp and the big beanbag; he sinks in with the tablet on his tummy

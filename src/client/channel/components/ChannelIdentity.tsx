@@ -1,8 +1,9 @@
-import { useId, useRef, useState, type ReactNode, type Ref } from "react";
+import { useId, useLayoutEffect, useRef, useState, type ReactNode } from "react";
 import { MAX_NAME_UNITS } from "../../../shared/core-limits";
 import { DisclosureSummary, Chip } from "../../components/living/primitives";
 import { Glyph, type GlyphName } from "../../ui/icons";
 import { useCopy, type CopyKey } from "../../ui/copy";
+import { debugOperation } from "../../lib/debug";
 import { isIdentityImage } from "../identity-image";
 import { useIdentityImage } from "../use-identity-image";
 import { ChannelAction } from "./ChannelAction";
@@ -57,6 +58,23 @@ export function ChannelIdentityImageInput({ value, onChange, disabled = false, b
 }) {
   const { t } = useCopy();
   const chooser = useRef<HTMLInputElement>(null);
+  const pending = useRef<ReturnType<typeof debugOperation> | null>(null);
+  function finishPicker(outcome: string) {
+    pending.current?.(outcome);
+    pending.current = null;
+  }
+  useLayoutEffect(() => () => finishPicker("retired"), []);
+  function chooseImage() {
+    const input = chooser.current;
+    if (!input || input.disabled) return;
+    // The browser can accept the request without displaying a system dialog.
+    finishPicker("superseded");
+    pending.current = debugOperation("files", "identity-image-picker", {
+      integrated: window.piikNativeWindow === "integrated", userActive: navigator.userActivation?.isActive,
+    });
+    input.oncancel = () => { if (input === chooser.current) finishPicker("cancelled"); };
+    input.click();
+  }
   const { edit, open, cancel } = useIdentityImage(onBusyChange);
   const [failedImage, setFailedImage] = useState<string | null>(null);
   const select = (icon: string | null) => {
@@ -65,12 +83,13 @@ export function ChannelIdentityImageInput({ value, onChange, disabled = false, b
   const image = value && isIdentityImage(value) ? value : null;
   const fileInput = <input ref={chooser} hidden type="file" accept="image/*" disabled={disabled} onChange={event => {
     const file = event.currentTarget.files?.[0];
+    finishPicker(file ? "selected" : "empty");
     event.currentTarget.value = "";
     if (file && !disabled) void open(file);
   }} />;
   const cropActions = <>
     <ChannelAction icon="arrowUp" quiet disabled={disabled} label={t("channel.identity.changeImage")}
-      onClick={() => chooser.current?.click()} />
+      onClick={chooseImage} />
     <ChannelAction icon="x" quiet label={t("common.cancel")} onClick={cancel} />
   </>;
   return <>
@@ -81,18 +100,18 @@ export function ChannelIdentityImageInput({ value, onChange, disabled = false, b
       <div className="c3-identity-upload-actions">
         <ChannelAction icon="arrowUp" quiet busy={busy && !edit} disabled={disabled} hasPopup="dialog"
           label={t(image ? "channel.identity.changeImage" : "channel.identity.chooseImage")}
-          onClick={() => chooser.current?.click()} />
+          onClick={chooseImage} />
         {!edit && fileInput}
         {image && <ChannelAction icon="x" quiet disabled={disabled} label={t("channel.identity.remove")} onClick={() => select(presets ? "couch" : null)} />}
       </div>
     </div>
-    {image && image === failedImage && <p className="c3-identity-error" role="alert">{t("channel.identity.imageOpenFailed")}</p>}
+    {image && image === failedImage && <p className="c3-settings-error" role="alert">{t("channel.identity.imageOpenFailed")}</p>}
     {edit && <ChannelSettingsDialog compact title={t("channel.identity.cropTitle")} onClose={cancel}>
       <div className="c3-settings-panels c3-identity-crop">
         {fileInput}
         <ChannelIdentityCrop image={edit.status === "ready" ? edit.image : undefined} round={round} disabled={disabled}
           message={edit.status === "loading" ? <p role="status">{t("channel.identity.openingImage")}</p>
-            : <p className="c3-identity-error" role="alert">{t("channel.identity.imageOpenFailed")}</p>}
+            : <p className="c3-settings-error" role="alert">{t("channel.identity.imageOpenFailed")}</p>}
           actions={cropActions} onApply={select} />
       </div>
     </ChannelSettingsDialog>}
@@ -111,26 +130,32 @@ export function ChannelIdentityPicker({ value, onChange, disabled = false, busy,
   </fieldset>;
 }
 
-export function ChannelIdentityFields({ name, icon, label, disabled, onName, onIcon, imageBusy, onImageBusyChange, roomPicture, nameRef, selectInitialName }: {
+export function ChannelIdentityFields({ name, icon, label, disabled, onName, onIcon, imageBusy, onImageBusyChange, roomPicture, selectInitialName }: {
   name: string; icon: string; label: string; disabled: boolean;
   onName(name: string): void; onIcon(icon: string): void;
   imageBusy: boolean; onImageBusyChange(busy: boolean): void;
   roomPicture?: { value?: string | null; onOpenRoom?(): void; onChange(picture: string | null): void };
-  nameRef?: Ref<HTMLInputElement>; selectInitialName?: boolean;
+  selectInitialName?: boolean;
 }) {
   const id = useId();
   const initialName = useRef(selectInitialName ? name : null);
+  const [refused, setRefused] = useState(false);
   const { t } = useCopy();
   return <>
     <label className="c3-identity-name" htmlFor={id}><span>{label}</span>
-      <input ref={nameRef} id={id} className="c3-input" required maxLength={MAX_NAME_UNITS} autoComplete="off" value={name}
+      <input id={id} className="c3-input" required maxLength={MAX_NAME_UNITS} autoComplete="off" value={name}
+        aria-invalid={refused || undefined} onInvalid={() => setRefused(true)}
         onFocus={event => {
           if (initialName.current === name) event.currentTarget.select();
           initialName.current = null;
-        }} disabled={disabled} onChange={event => onName(event.target.value)} />
+        }} disabled={disabled} onChange={event => {
+          setRefused(false);
+          // Spaces alone are no name, so `required` refuses them as it refuses an empty field.
+          onName(event.target.value.trimStart());
+        }} />
     </label>
     <details className="c3-identity-appearance">
-      <DisclosureSummary><span>{t(roomPicture ? "room.settings.appearance" : "channel.identity.changeIconOrImage")}</span>
+      <DisclosureSummary><span>{t(roomPicture ? "room.settings.appearance" : "channel.identity.appearance")}</span>
         <span className="c3-settings-value"><ChannelIdentityMark icon={icon} picture={roomPicture?.value} size={24} /></span></DisclosureSummary>
       {roomPicture ? <fieldset className="c3-identity-picker" disabled={disabled}>
         <legend>{t("room.settings.publicIcon")}</legend>

@@ -24,7 +24,7 @@
 .lr-chat-setting input[type="range"] { width: 100%; min-height: 40px; margin: 0; cursor: pointer; }
 /* The hints keep the caption role in the player's menu and in the speaking overlay's card alike. */
 .lr-chat-overlay-settings p { margin: 0; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
-[data-comic-reduced-motion] .lr-chat-flight { animation: none; left: 12px; }
+html[data-reduced-motion] .lr-chat-flight { animation: none; left: 12px; }
 @media (prefers-reduced-motion: reduce) {
   .lr-chat-flight { animation: none; left: 12px; }
 }

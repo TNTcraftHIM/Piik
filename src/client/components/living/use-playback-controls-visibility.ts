@@ -1,45 +1,43 @@
 import { createContext, useEffect, useRef, useState, type RefObject } from "react";
 import { PLAYER_CONTROLS_IDLE_MS } from "../../ui/control-timing";
+import { keyboardFocus } from "../../ui/pointer-focus";
 
-type ControlsAttention = "decision" | "feedback" | null;
+/** Something new to read beside the controls: they show again for it, and stay while `hold` asks the person to act. */
+type ControlsAttention = { hold: boolean } | null;
 export const PlaybackControlsAttention = createContext<((value: ControlsAttention) => void) | null>(null);
 
 export function usePlaybackControlsVisibility(
-  videoRef: RefObject<HTMLVideoElement | null>,
+  video: HTMLVideoElement | null,
   controlsRef: RefObject<HTMLDivElement | null>,
   keepVisible: boolean,
 ) {
   const [hidden, setHidden] = useState(false);
   const [attention, setAttention] = useState<ControlsAttention>(null);
-  const pinned = keepVisible || attention === "decision";
+  const pinned = keepVisible || attention?.hold === true;
   const pointerType = useRef("");
 
   useEffect(() => {
-    const video = videoRef.current;
     const screen = video?.parentElement;
     const controls = controlsRef.current;
     if (!video || !screen || !controls) return;
     const surface = screen.closest<HTMLElement>("[data-playback-controls-scope]") ?? screen;
-    const controlAreas = [controls, ...surface.querySelectorAll<HTMLElement>("[data-playback-controls]")];
-    const ownsControls = (target: EventTarget | null) => target instanceof Node && controlAreas.some(area => area.contains(target));
+    const ownsControls = (target: EventTarget | null) => target instanceof Node && controls.contains(target);
     const listeners = new AbortController();
     const options = { signal: listeners.signal };
     let timer: number | undefined;
     let lastMove: { x: number; y: number } | undefined;
     let pressed = false;
-    let hoveringControls = pointerType.current !== "touch" && controlAreas.some(area => area.matches(":hover"));
+    let hoveringControls = pointerType.current !== "touch" && controls.matches(":hover");
 
     const clearIdle = () => {
       window.clearTimeout(timer);
       timer = undefined;
     };
-    // Other surfaces in the TV (such as remote input) own their keyboard focus;
-    // only interaction with playback itself should pin its controls open.
+    // Other surfaces in the TV (such as remote input) own their keyboard focus; only playback's own keys show its controls.
     const owns = (target: EventTarget | null) => target === video ||
       ownsControls(target);
     const held = () => pinned || pressed || hoveringControls ||
-      (owns(document.activeElement) && document.activeElement?.matches(":focus-visible")) ||
-      controlAreas.some(area => area.querySelector(":popover-open") !== null);
+      controls.querySelector(":popover-open:not([role='tooltip'])") !== null;
     const scheduleHide = () => {
       clearIdle();
       if (held()) return;
@@ -78,13 +76,13 @@ export function usePlaybackControlsVisibility(
     }, options);
     // Popovers remain descendants in the top layer; moving between the bar and
     // its controls must not briefly start an idle timeout.
-    for (const area of controlAreas) area.addEventListener("pointerover", (event) => {
+    controls.addEventListener("pointerover", (event) => {
       if (event.pointerType !== "touch" && !ownsControls(event.relatedTarget)) {
         hoveringControls = true;
         show();
       }
     }, options);
-    for (const area of controlAreas) area.addEventListener("pointerout", (event) => {
+    controls.addEventListener("pointerout", (event) => {
       if (event.pointerType !== "touch" && !ownsControls(event.relatedTarget)) {
         hoveringControls = false;
         scheduleHide();
@@ -104,7 +102,10 @@ export function usePlaybackControlsVisibility(
     }, options);
     surface.addEventListener("focusout", scheduleHide, options);
     surface.addEventListener("keydown", event => {
-      if (owns(event.target)) show();
+      // Someone on the controls by keyboard sees them again at any key. Where a press left the focus, a key counts only
+      // when that element takes it, so holding push-to-talk leaves an idle picture clear.
+      if (owns(event.target) && (document.activeElement?.matches(keyboardFocus) || event.target instanceof HTMLInputElement
+        || event.code === "Space" || event.code === "Enter")) show();
     }, options);
     // Popovers retain their DOM parent in the top layer. Their native toggle
     // event resumes idle hiding after a tooltip/long-press has finished.
@@ -119,7 +120,7 @@ export function usePlaybackControlsVisibility(
       clearIdle();
       listeners.abort();
     };
-  }, [videoRef, controlsRef, pinned, attention]);
+  }, [video, controlsRef, pinned, attention]);
 
   return { hidden: pinned ? false : hidden, setAttention };
 }

@@ -11,8 +11,7 @@ pub(super) async fn serve(socket: &UdpSocket) -> anyhow::Result<()> {
     loop {
         let (length, peer) = match socket.recv_from(&mut bytes).await {
             Ok(received) => received,
-            // Windows can report a prior response's peer ICMP error on this read.
-            Err(error) if error.kind() == std::io::ErrorKind::ConnectionReset => continue,
+            Err(error) if piik_native::peer::server_udp::peer_datagram_error(&error) => continue,
             Err(error) => return Err(error.into()),
         };
         let mut request = Message::new();

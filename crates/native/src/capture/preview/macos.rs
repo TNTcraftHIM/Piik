@@ -31,7 +31,25 @@ pub(super) fn capture(
         }
     });
     capture.stop()?;
-    result?.map(encode).transpose()
+    let Some(image) = result? else { return Ok(None) };
+    // Joining the source and encoding the still both run outside the frame wait.
+    encode_if_requested(completed, &mut cancelled, || encode(image))
+}
+
+fn encode_if_requested(
+    completed: &oneshot::Sender<Result<Option<Vec<u8>>>>,
+    cancelled: &mut oneshot::Receiver<()>,
+    encode: impl FnOnce() -> Result<Vec<u8>>,
+) -> Result<Option<Vec<u8>>> {
+    let mut requested = || {
+        !completed.is_closed()
+            && matches!(cancelled.try_recv(), Err(oneshot::error::TryRecvError::Empty))
+    };
+    if !requested() {
+        return Ok(None);
+    }
+    let bytes = encode()?;
+    Ok(requested().then_some(bytes))
 }
 
 fn encode(image: Image) -> Result<Vec<u8>> {
@@ -66,4 +84,28 @@ fn encode(image: Image) -> Result<Vec<u8>> {
             Ok((data.len() <= MAX_PREVIEW_BYTES).then(|| data.as_slice().to_vec()))
         },
     )
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn cancellation_after_the_first_frame_discards_the_still() -> Result<()> {
+        let (completed, _image) = oneshot::channel();
+        let (cancel, mut cancelled) = oneshot::channel();
+        cancel.send(()).unwrap();
+        assert!(encode_if_requested(&completed, &mut cancelled, || panic!("already cancelled"))?.is_none());
+
+        let (cancel, mut cancelled) = oneshot::channel();
+        let image = encode_if_requested(&completed, &mut cancelled, || {
+            cancel.send(()).unwrap();
+            Ok(vec![1])
+        })?;
+        assert!(image.is_none());
+
+        let (_cancel, mut cancelled) = oneshot::channel();
+        assert_eq!(encode_if_requested(&completed, &mut cancelled, || Ok(vec![1]))?, Some(vec![1]));
+        Ok(())
+    }
 }

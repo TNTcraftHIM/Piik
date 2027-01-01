@@ -1,14 +1,14 @@
 //! One received video owns at most one decoder; its original AU feed stays live.
 use super::{
     encodings::{self, DecodedFormat, EncodingRequest, Encodings, VideoDemand},
-    video::{Input, Video},
+    video::{Input, Layers, Video, WeakVideo},
 };
 use crate::{
     capture::{Format, FrameTiming, Frames, Settings, VideoCodec},
     peer::Event,
 };
 use anyhow::Result;
-use futures_util::{future::pending, StreamExt};
+use futures_util::{future::pending, FutureExt, StreamExt};
 use piik_core::wire::DegradationPreference;
 use std::sync::Arc;
 use tokio::{
@@ -19,41 +19,58 @@ use uuid::Uuid;
 
 pub(crate) struct Producer {
     demands: Option<watch::Sender<Demand>>,
+    refresh: mpsc::Sender<Vec<WeakVideo>>,
     task: JoinHandle<()>,
 }
 #[derive(Clone, PartialEq)]
 struct Demand {
     demands: Vec<VideoDemand>,
     preference: DegradationPreference,
+    forward_only: bool,
+}
+impl Demand {
+    fn empty(preference: DegradationPreference) -> Self {
+        Self { demands: Vec::new(), preference, forward_only: false }
+    }
 }
 impl Producer {
     pub fn start(
         publication: Uuid,
         source: Uuid,
         baseline: Video,
+        layers: Option<Layers>,
         codec: VideoCodec,
         preference: DegradationPreference,
         events: mpsc::Sender<Event>,
     ) -> Self {
-        let (demands, rx) = watch::channel(Demand {
-            demands: Vec::new(),
-            preference,
-        });
-        let task = tokio::spawn(run(publication, source, baseline, codec, rx, events));
+        let (demands, rx) = watch::channel(Demand::empty(preference));
+        let (refresh, ticks) = mpsc::channel(1);
+        let task = tokio::spawn(run(publication, source, (baseline, layers), codec, rx, ticks, events));
         Self {
+            refresh,
             demands: Some(demands),
             task,
         }
     }
-    pub fn set_demands(&self, demands: Vec<VideoDemand>, preference: DegradationPreference) {
-        let next = Demand {
-            demands,
-            preference,
-        };
-        let Some(demands) = &self.demands else {
-            return;
-        };
-        demands.send_if_modified(|current| {
+    #[cfg(test)]
+    pub(crate) fn observe_refresh(&mut self) -> mpsc::Receiver<Vec<WeakVideo>> {
+        let (sender, ticks) = mpsc::channel(1);
+        self.refresh = sender;
+        ticks
+    }
+    pub(crate) fn refresh(&self, requested: Vec<WeakVideo>) {
+        // A slow decoder needs one outstanding tick, never a catch-up burst.
+        let _ = self.refresh.try_send(requested);
+    }
+    // Return requests that lost their worker to the driver. The next turn
+    // also checks an unchanged plan: the receiver can exit after a send.
+    pub fn set_demands(&self, demands: Vec<VideoDemand>, preference: DegradationPreference) -> Vec<Video> {
+        let Some(tx) = &self.demands else { return Vec::new() };
+        // Loss of the worker changes the plan once, even if all grants
+        // stayed the same. Never replace a failed input on every tick.
+        let forward_only = tx.is_closed();
+        let next = Demand { demands, preference, forward_only };
+        let changed = tx.send_if_modified(|current| {
             if *current == next {
                 false
             } else {
@@ -61,14 +78,28 @@ impl Producer {
                 true
             }
         });
+        if !forward_only || !changed {
+            return Vec::new();
+        }
+        let current = tx.borrow();
+        direct(&current.demands);
+        let source = decoder_inputs(&current.demands).next();
+        source.map(|video| failed_allocations(&current.demands, video)).unwrap_or_default()
     }
     pub(crate) fn with_diagnostic_demands<T>(&self, read: impl FnOnce(&[VideoDemand]) -> T) -> Option<T> {
-        self.demands.as_ref().map(|demands| read(&demands.borrow().demands))
+        self.demands.as_ref().filter(|tx| !tx.is_closed()).map(|tx| read(&tx.borrow().demands))
+    }
+
+    /// Signal the worker without giving up its join handle.
+    pub(crate) fn request_stop(&mut self) {
+        self.demands.take();
     }
 
     pub async fn stop(&mut self) {
-        self.demands.take();
-        let _ = (&mut self.task).await;
+        self.request_stop();
+        if (&mut self.task).await.is_err() {
+            log::warn!("Native relay producer exited unexpectedly");
+        }
     }
 }
 
@@ -165,18 +196,40 @@ fn direct(next: &[VideoDemand]) {
         }
     }
 }
-fn needs_decoder(next: &[VideoDemand]) -> bool {
-    next.iter().any(|d| {
+fn decoder_inputs(next: &[VideoDemand]) -> impl Iterator<Item = &Video> {
+    next.iter().filter(|d| {
         matches!(d.encoding, EncodingRequest::Encode(..))
             && d.input.upgrade().is_some_and(|input| !input.is_closed())
-    })
+    }).filter_map(|d| d.source.as_ref())
 }
+
+// Per-viewer forwarding limits may leave different inputs for the same decoder.
+// Only live requests participate, in the source's declared layer order.
+pub(crate) fn decoder_source(next: &[VideoDemand], layers: Option<&Layers>) -> Option<Video> {
+    let Some(layers) = layers else { return decoder_inputs(next).next().cloned() };
+    let requested: Vec<_> = decoder_inputs(next).collect();
+    if requested.is_empty() { return None; }
+    layers.snapshot().into_iter().rev().filter_map(|(_, feed)| feed)
+        .find(|feed| requested.iter().any(|video| video.same(feed)))
+}
+fn changed_demands(rx: &watch::Receiver<Demand>, preference: DegradationPreference) -> Option<Vec<VideoDemand>> {
+    match rx.has_changed() {
+        Ok(false) => None,
+        Ok(true) => {
+            let latest = rx.borrow();
+            Some(if latest.preference == preference { latest.demands.clone() } else { Vec::new() })
+        }
+        Err(_) => Some(Vec::new()),
+    }
+}
+
 async fn apply(
     decoding: &mut Decoding,
     next: &[VideoDemand],
     preference: DegradationPreference,
+    updates: impl FnOnce() -> Option<Vec<VideoDemand>>,
 ) -> Vec<Video> {
-    let Some(format) = *decoding.format.borrow() else {
+    let Some(format) = *decoding.format.borrow_and_update() else {
         return vec![];
     };
     let profile = DecodedFormat {
@@ -186,8 +239,14 @@ async fn apply(
     };
     decoding
         .encodings
-        .reconcile(next, Some((&decoding.input, profile)), |target, bitrate| {
-            decoding.frames.encode(
+        .reconcile_current(
+            next,
+            Some((&decoding.input, profile)),
+            crate::capture::EncodingExecution::Auto,
+            || {
+                if matches!(decoding.format.has_changed(), Ok(false)) { updates() } else { Some(Vec::new()) }
+            },
+            |target, bitrate, _| decoding.frames.encode(
                 Settings {
                     degradation_preference: preference,
                     width: format.width,
@@ -196,8 +255,8 @@ async fn apply(
                     bitrate,
                 },
                 target,
-            )
-        })
+            ),
+        )
         .await
         .into_iter()
         .map(|(video, _)| video)
@@ -217,9 +276,10 @@ fn failed_allocations(next: &[VideoDemand], baseline: &Video) -> Vec<Video> {
 async fn run(
     publication: Uuid,
     source: Uuid,
-    baseline: Video,
+    (baseline, layers): (Video, Option<Layers>),
     codec: VideoCodec,
     mut demands: watch::Receiver<Demand>,
+    mut ticks: mpsc::Receiver<Vec<WeakVideo>>,
     events: mpsc::Sender<Event>,
 ) {
     let changed = baseline.changed();
@@ -232,126 +292,137 @@ async fn run(
         Decoded(Result<Result<()>, tokio::task::JoinError>),
         Encoded((Video, Result<()>)),
         Selection,
+        Refresh(Vec<WeakVideo>),
     }
-    'running: loop {
-        let wake = {
-            let (format, task, pumps) = match decoding.as_mut() {
-                Some(decoder) => (
-                    Some(&mut decoder.format),
-                    Some(&mut decoder.task),
-                    Some(&mut decoder.encodings.pumps),
-                ),
-                None => (None, None, None),
-            };
-            tokio::select! {
-                result = demands.changed() => Wake::Demand(result),
-                _ = async {
-                    if let Some(format) = format {
-                        if format.changed().await.is_ok() { return; }
-                    }
-                    pending::<()>().await;
-                } => Wake::Format,
-                result = async { if let Some(task) = task { task.await } else { pending().await } } => Wake::Decoded(result),
-                result = async { if let Some(pumps) = pumps { if !pumps.is_empty() { return pumps.next().await.unwrap(); } } pending().await } => Wake::Encoded(result),
-                _ = changed.notified() => Wake::Selection,
-            }
-        };
-        let mut failed = Vec::new();
-        match wake {
-            Wake::Demand(Err(_)) => break,
-            Wake::Demand(Ok(())) => {
-                let next = demands.borrow_and_update().clone();
-                current = next.demands;
-                preference = next.preference;
-                direct(&current);
-                if decoding.is_none() && needs_decoder(&current) {
-                    let source = current
-                        .iter()
-                        .find(|d| matches!(d.encoding, EncodingRequest::Encode(..)))
-                        .and_then(|d| d.source.as_ref())
-                        .unwrap_or(&baseline);
-                    match Decoding::start(source, codec) {
-                        Ok(decoder) => decoding = Some(decoder),
-                        Err(error) => {
-                            log::warn!("Native derived decoder initialization failed: {error:#}");
-                            failed = failed_allocations(&current, &baseline);
-                        }
-                    }
-                }
-                if let Some(decoder) = &mut decoding {
-                    if let Some(source) = current
-                        .iter()
-                        .find(|d| matches!(d.encoding, EncodingRequest::Encode(..)))
-                        .and_then(|d| d.source.as_ref())
-                    {
-                        if let Err(error) = decoder.input.select(source, false) {
-                            log::warn!("Native decoder input selection failed: {error:#}");
-                            break;
-                        }
-                    }
-                    failed = apply(decoder, &current, preference).await;
-                }
-            }
-            Wake::Format => {
-                if let Some(decoder) = &mut decoding {
-                    failed = apply(decoder, &current, preference).await;
-                }
-            }
-            Wake::Encoded((video, result)) => {
-                if decoding
-                    .as_mut()
-                    .unwrap()
-                    .encodings
-                    .retired_or_failed(&video, result)
-                    .is_some()
-                {
-                    failed.push(video);
-                }
-            }
-            Wake::Decoded(result) => {
-                log::log!(if matches!(&result, Ok(Ok(()))) { log::Level::Info } else { log::Level::Warn }, "Native derived decoder ended: {result:?}");
-                failed = decoding.take().unwrap().ended(&current, &baseline).await;
-            }
-            Wake::Selection => {}
-        }
-        for video in failed {
-            let sent = events.send(Event::EncodingFailed {
-                retired_supply: None,
-                startup_codec: None,
-                publication_id: publication,
-                source,
-                video,
-            });
-            tokio::pin!(sent);
-            let mut updated = false;
-            loop {
+    let drive = async {
+        'running: loop {
+            let wake = {
+                let (format, task, pumps) = match decoding.as_mut() {
+                    Some(decoder) => (
+                        Some(&mut decoder.format),
+                        Some(&mut decoder.task),
+                        Some(&mut decoder.encodings.pumps),
+                    ),
+                    None => (None, None, None),
+                };
                 tokio::select! {
-                    result = &mut sent => { if result.is_err() { break 'running; } break; },
-                    result = demands.changed() => { if result.is_err() { break 'running; } updated = true; },
+                    result = demands.changed() => Wake::Demand(result),
+                    _ = async {
+                        if let Some(format) = format {
+                            if format.changed().await.is_ok() { return; }
+                        }
+                        pending::<()>().await;
+                    } => Wake::Format,
+                    result = async { if let Some(task) = task { task.await } else { pending().await } } => Wake::Decoded(result),
+                    result = async { if let Some(pumps) = pumps { if !pumps.is_empty() { return pumps.next().await.unwrap(); } } pending().await } => Wake::Encoded(result),
+                    _ = changed.notified() => Wake::Selection,
+                    Some(requested) = ticks.recv(), if matches!(demands.has_changed(), Ok(false)) => Wake::Refresh(requested),
+                }
+            };
+            let mut failed = Vec::new();
+            match wake {
+                Wake::Demand(Err(_)) => break,
+                Wake::Demand(Ok(())) => {
+                    let next = demands.borrow_and_update().clone();
+                    current = next.demands;
+                    preference = next.preference;
+                    direct(&current);
+                    let chosen = decoder_source(&current, layers.as_ref());
+                    if let (None, Some(feed)) = (&decoding, chosen.as_ref()) {
+                        match Decoding::start(feed, codec) {
+                            Ok(decoder) => decoding = Some(decoder),
+                            Err(error) => {
+                                log::warn!("Native derived decoder initialization failed: {error:#}");
+                                failed = failed_allocations(&current, &baseline);
+                            }
+                        }
+                    }
+                    if let Some(decoder) = &mut decoding {
+                        let selected = chosen.as_ref().map(|source| decoder.input.select(source, false));
+                        if let Some(Err(error)) = selected {
+                            log::warn!("Native decoder input selection failed: {error:#}");
+                            decoding.take().unwrap().stop().await;
+                            failed = failed_allocations(&current, &baseline);
+                        } else {
+                            failed = apply(decoder, &current, preference, || changed_demands(&demands, preference)).await;
+                        }
+                    }
+                }
+                Wake::Format => {
+                    if let Some(decoder) = &mut decoding {
+                        failed = apply(decoder, &current, preference, || changed_demands(&demands, preference)).await;
+                    }
+                }
+                Wake::Encoded((video, result)) => {
+                    if decoding
+                        .as_mut()
+                        .unwrap()
+                        .encodings
+                        .retired_or_failed(&video, result)
+                        .is_some()
+                    {
+                        failed.push(video);
+                    }
+                }
+                Wake::Decoded(result) => {
+                    log::log!(if matches!(&result, Ok(Ok(()))) { log::Level::Info } else { log::Level::Warn }, "Native derived decoder ended: {result:?}");
+                    failed = decoding.take().unwrap().ended(&current, &baseline).await;
+                }
+                Wake::Refresh(requested) => {
+                    // A withdrawal racing this tick takes priority. A still-waiting
+                    // reader remains eligible on the next driver tick.
+                    if matches!(demands.has_changed(), Ok(false)) {
+                        if let Some(decoder) = &decoding {
+                            decoder.encodings.refresh_derived(&decoder.input, &requested);
+                        }
+                    }
+                }
+                Wake::Selection => {}
+            }
+            for video in failed {
+                let sent = events.send(Event::EncodingFailed {
+                    retired_supply: None,
+                    startup_codec: None,
+                    publication_id: publication,
+                    source,
+                    video,
+                });
+                tokio::pin!(sent);
+                let mut updated = false;
+                loop {
+                    tokio::select! {
+                        result = &mut sent => { if result.is_err() { break 'running; } break; },
+                        result = demands.changed() => { if result.is_err() { break 'running; } updated = true; },
+                    }
+                }
+                if updated {
+                    demands.mark_changed();
                 }
             }
-            if updated {
-                demands.mark_changed();
+            if let Some(decoder) = &mut decoding {
+                decoder.encodings.retire_unused();
+            }
+            // Full-rate demand alone cannot retire the current limited encoder:
+            // it remains needed until the original feed supplies an adopted IDR.
+            // This also cancels initialization if its demand disappears first.
+            if decoder_inputs(&current).next().is_none()
+                && decoding
+                    .as_ref()
+                    .is_none_or(|decoder| !decoder.encodings.has_derived())
+            {
+                if let Some(decoder) = decoding.take() {
+                    decoder.stop().await;
+                }
             }
         }
-        if let Some(decoder) = &mut decoding {
-            decoder.encodings.retire_unused();
-        }
-        // Full-rate demand alone cannot retire the current limited encoder:
-        // it remains needed until the original feed supplies an adopted IDR.
-        // This also cancels initialization if its demand disappears first.
-        if !needs_decoder(&current)
-            && decoding
-                .as_ref()
-                .is_none_or(|decoder| !decoder.encodings.has_derived())
-        {
-            if let Some(decoder) = decoding.take() {
-                decoder.stop().await;
-            }
-        }
-    }
+    };
+    let outcome = std::panic::AssertUnwindSafe(drive).catch_unwind().await;
+    drop(demands);
     if let Some(decoder) = decoding {
         decoder.stop().await;
+    }
+    if let Err(payload) = outcome {
+        std::panic::resume_unwind(payload);
     }
 }
 
@@ -363,15 +434,82 @@ pub(crate) mod tests {
     use std::time::{Duration, Instant};
     use tokio::sync::Notify;
 
+    #[tokio::test]
+    async fn outer_exit_keeps_forwarding_and_resumes_paused_reader() -> Result<()> {
+        use crate::media::video::{EncodingDemand, VideoAllocation};
+
+        let preference = DegradationPreference::Balanced;
+        let (demands, rx) = watch::channel(Demand::empty(preference));
+        let mut producer = Producer {
+            task: tokio::spawn(async move {
+                let _receiver = rx;
+                panic!("injected outer producer failure");
+            }),
+            demands: Some(demands),
+            refresh: mpsc::channel(1).0,
+        };
+        producer.demands.as_ref().unwrap().closed().await;
+        let epoch = Instant::now();
+        let baseline = Video::new(
+            SourceTime::local(epoch, SystemInstant::now(epoch)),
+            Default::default(),
+        );
+        let healthy = baseline.subscribe();
+        let resumed = baseline.subscribe();
+        resumed.set_active(false);
+        let mut next: Vec<_> = [&healthy, &resumed].into_iter().map(|input| VideoDemand {
+            can_receive_large_h264: false,
+            allocation: VideoAllocation { forwarding: EncodingDemand::Original, encoder_bps: 0 },
+            codecs: Default::default(),
+            output: Uuid::new_v4(),
+            rid: String::new(),
+            source: Some(baseline.clone()),
+            input: Arc::downgrade(input),
+            encoding: EncodingRequest::Forward,
+        }).collect();
+        let limited = baseline.subscribe();
+        let paused = baseline.subscribe();
+        next.push(VideoDemand {
+            input: Arc::downgrade(&limited),
+            encoding: EncodingRequest::Encode(VideoCodec::H264, 200_000u32.try_into()?),
+            ..next[0].clone()
+        });
+        next.push(VideoDemand {
+            input: Arc::downgrade(&paused), encoding: EncodingRequest::Paused, ..next[0].clone()
+        });
+        let failed = producer.set_demands(next.clone(), preference);
+        assert!(producer.set_demands(next, preference).is_empty());
+        assert!((&mut producer.task).await.unwrap_err().is_panic());
+        assert_eq!(failed.len(), 1);
+        assert!(limited.failed(&failed[0]));
+        assert!(!healthy.failed(&failed[0]));
+        assert!(!paused.is_active());
+        assert!(producer.with_diagnostic_demands(|_| ()).is_none());
+        baseline.write(EncodedFrame {
+            vp8: None,
+            bytes: vec![1],
+            presentation_time: epoch + Duration::from_millis(1),
+            keyframe: true,
+        });
+        for input in [healthy, resumed] {
+            assert!(input.is_active());
+            let frame = tokio::time::timeout(Duration::from_secs(1), input.recv()).await?;
+            assert_eq!(frame.unwrap().bytes, vec![1]);
+        }
+        Ok(())
+    }
+
+    pub(crate) async fn abort_worker(producer: &Producer) {
+        producer.task.abort();
+        producer.demands.as_ref().unwrap().closed().await;
+    }
+
     pub(crate) fn controlled_retirement(
         started: tokio::sync::oneshot::Sender<()>,
         release: std::sync::mpsc::Receiver<()>,
         finished: tokio::sync::oneshot::Sender<()>,
     ) -> Producer {
-        let (demands, mut incoming) = watch::channel(Demand {
-            demands: vec![],
-            preference: DegradationPreference::Balanced,
-        });
+        let (demands, mut incoming) = watch::channel(Demand::empty(DegradationPreference::Balanced));
         let worker = tokio::task::spawn_blocking(move || {
             let _ = release.recv_timeout(std::time::Duration::from_secs(3));
         });
@@ -382,6 +520,7 @@ pub(crate) mod tests {
             let _ = finished.send(());
         });
         Producer {
+            refresh: mpsc::channel(1).0,
             demands: Some(demands),
             task,
         }
@@ -446,6 +585,7 @@ pub(crate) mod tests {
             }
         }).await?;
         assert!(shared.same(&other));
+        assert_eq!(shared.origin(), crate::media::video::EncodingOrigin::Transcoded);
         assert!(a.keyframe && b.keyframe);
         assert_eq!(a.presentation_time, frame(1).presentation_time);
         assert_eq!(a.presentation_time, b.presentation_time);
@@ -485,19 +625,51 @@ pub(crate) mod tests {
                 .unwrap();
         assert!(sibling.same(&shared));
         assert_eq!(b.presentation_time, frame(3).presentation_time);
+        // Two different encoders still need only one fresh upstream picture.
+        // Drain immediate resume feedback before exercising the periodic retry.
+        for reader in &readers {
+            reader.set_active(false);
+            reader.set_active(true);
+        }
+        assert!(futures_util::poll!(owner.pumps.next()).is_pending());
+        for control in &controls {
+            assert!(control.take_test_keyframe_request());
+        }
+        let before = *upstream_requests.borrow();
+        assert!(source.request_pending_keyframe());
+        owner.refresh_derived(&upstream, &[source.downgrade()]);
+        assert!(futures_util::poll!(owner.pumps.next()).is_pending());
+        assert_eq!(*upstream_requests.borrow(), before + 1);
+        for control in &controls {
+            assert!(control.take_test_keyframe_request());
+        }
+
+        source.write(frame(4));
+        assert!(!source.request_pending_keyframe());
+        owner.refresh_derived(&upstream, &[]);
+        assert_eq!(*upstream_requests.borrow(), before + 2);
+        for control in &controls {
+            assert!(control.take_test_keyframe_request());
+        }
+        split.write(frame(4));
+        shared.write(frame(4));
+        owner.refresh_derived(&upstream, &[]);
+        assert_eq!(*upstream_requests.borrow(), before + 2);
+        assert!(controls.iter().all(|control| !control.take_test_keyframe_request()));
+
         demands[0].encoding = demands[1].encoding;
         assert!(owner
             .reconcile(&demands, external, |_, _| panic!("convergence allocated"))
             .await
             .is_empty());
-        shared.write(frame(4));
+        shared.write(frame(5));
         for reader in &readers {
             let (adopted, au) =
                 tokio::time::timeout(Duration::from_secs(1), reader.recv_with_source())
                     .await?
                     .unwrap();
             assert!(adopted.same(&shared));
-            assert_eq!(au.presentation_time, frame(4).presentation_time);
+            assert_eq!(au.presentation_time, frame(5).presentation_time);
         }
         owner.retire_unused();
         assert!(controls[1].is_stopped());
@@ -595,7 +767,7 @@ pub(crate) mod tests {
         .await?;
 
         formats.send_replace(Some(Format { fps: 60, ..format }));
-        assert!(apply(&mut decoder, &next, profile.preference)
+        assert!(apply(&mut decoder, &next, profile.preference, || None)
             .await
             .is_empty());
         assert!(controls.iter().all(|worker| !worker.is_stopped()));
@@ -635,7 +807,8 @@ pub(crate) mod tests {
         assert!(apply(
             &mut decoder,
             &next,
-            DegradationPreference::MaintainFramerate
+            DegradationPreference::MaintainFramerate,
+            || None,
         )
         .await
         .is_empty());

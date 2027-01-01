@@ -7,11 +7,13 @@ import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { acceptanceServerExecutable } from "./acceptance-server-executable.mjs";
 import { freePort, freeUdpPort } from "./acceptance-udp-port.mjs";
+import { browserCheckOptions } from "./browser-check-options.mjs";
 
+const args = process.argv.slice(2);
+const { scenario, builtServer } = browserCheckOptions(args, { runner: true });
 const corePort = await freePort(), uiPort = await freePort();
 const origin = `http://127.0.0.1:${uiPort}`;
-const args = process.argv.slice(2);
-const protocolOnly = args.includes("--protocol");
+const protocolOnly = scenario === "protocol";
 const directory = await mkdtemp(join(tmpdir(), "piik-room-host-check-"));
 const env = { ...process.env, PIIK_PORT: String(corePort), PIIK_CHANNEL_UI_PORT: String(uiPort),
   PIIK_WEB_DIR: resolve(process.env.PIIK_WEB_DIR ?? "build/channel-web"),
@@ -50,7 +52,7 @@ async function ready(process, url) {
   throw new Error(`Acceptance service did not become ready: ${process.output()}`);
 }
 try {
-  env.CHANNEL_EXECUTABLE = await acceptanceServerExecutable(directory, args.includes("--built-server"));
+  env.CHANNEL_EXECUTABLE = await acceptanceServerExecutable(directory, builtServer);
   const core = start(env.CHANNEL_EXECUTABLE, [],
     { PIIK_UDP_PORT: String(await freeUdpPort()) });
   await ready(core, `http://127.0.0.1:${corePort}/healthz`);

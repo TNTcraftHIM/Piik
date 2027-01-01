@@ -1,11 +1,11 @@
-/* The link as a picture: named as a value is named, then the code centred with its save action below. */
-.c3-invite-qr { display: grid; justify-items: center; gap: 8px; min-width: 0; margin: 0; }
-.c3-invite-qr > figcaption { justify-self: start; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
-.c3-invite-qr > svg { display: block; width: min(100%, clamp(160px, 28dvh, 256px)); height: auto; border-radius: 4px; }
-.c3-invite-qr > p { margin: 0; text-align: center; }
-.c3-invite-qr > footer { display: flex; justify-content: center; }
-/* On a short phone, save beside the code so the room header remains visible. */
-@media (max-height: 640px) {
-  .lr-phone-sheet .c3-invite-qr { grid-template-columns: minmax(0, auto) auto; justify-content: center; align-items: center; }
-  .lr-phone-sheet .c3-invite-qr > :not(svg, footer) { grid-column: 1 / -1; }
+/* The link as a picture: its name and its action share a line, as a value's name and Reset do (InvitationValue), then the
+   code stands in the middle. The code brings its own blank edge. */
+.c3-invite-qr {
+  display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: minmax(calc(var(--control-dense-size) - 12px), auto);
+  align-items: center; gap: 6px; min-width: 0; margin: 0;
 }
+.c3-invite-qr > figcaption { color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
+.c3-invite-qr > .lr-btn { grid-area: 1 / 2; margin-block: -6px; margin-inline-end: calc(-1 * var(--button-edge)); }
+.c3-invite-qr > :is(svg, p) { grid-column: 1 / -1; }
+.c3-invite-qr > svg { display: block; justify-self: center; width: min(100%, clamp(160px, 24dvh, 256px)); height: auto; border-radius: 4px; }
+.c3-invite-qr > p { margin: 0; text-align: center; }

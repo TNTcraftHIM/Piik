@@ -1,5 +1,5 @@
 use super::*;
-use std::sync::LazyLock;
+use std::{collections::VecDeque, sync::LazyLock};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore};
 use tokio::task::JoinSet;
 
@@ -30,8 +30,7 @@ impl Slot {
         self.creator
     }
 }
-// Cap concurrent read-only backup snapshot copies per hosting session so bursts of export
-// requests cannot exhaust blocking threads or scratch disk space.
+// Bound live exports, including snapshots held by a slow archive consumer.
 const MAX_CONCURRENT_SNAPSHOTS: usize = 4;
 
 // All network and administrative work holds its byte or local request permit through delivery.
@@ -43,9 +42,8 @@ struct Request {
     local: bool,
     survive_retirement: bool,
     maintenance: bool,
-    preacquired_permit: Option<OwnedSemaphorePermit>,
     #[cfg(test)]
-    counted: bool,
+    _turn: Arc<()>,
 }
 pub(super) struct Completion {
     pub id: String,
@@ -55,36 +53,23 @@ pub(super) struct Completion {
     _accepted: Admission,
     _delivered: oneshot::Sender<()>,
     #[cfg(test)]
-    counted: bool,
+    _turn: Arc<()>,
 }
-pub(super) struct WeakReclaim {
-    send: mpsc::WeakUnboundedSender<Request>,
-    carrier: Arc<AtomicBool>,
-}
-impl WeakReclaim {
-    /// Deliver a pre-permitted maintenance turn to a still-live room without keeping its mailbox
-    /// open across `Rooms::stop()` or room retirement.
-    pub(super) fn send(
-        self,
-        permit: OwnedSemaphorePermit,
-        run: impl FnOnce(&mut Option<HostedRoom>) -> Result<Finish> + Send + 'static,
-    ) -> bool {
-        let Some(sender) = self.send.upgrade() else {
-            return false;
-        };
-        sender
-            .send(Request {
-                execute: Box::new(run),
-                accepted: None,
-                carrier: self.carrier,
-                local: true,
-                survive_retirement: false,
-                maintenance: true,
-                preacquired_permit: Some(permit),
-                #[cfg(test)]
-                counted: false,
-            })
-            .is_ok()
+
+// A command must not cancel the writer's place in the maintenance queue.
+// If the permit arrives while the writer is still busy, return it immediately
+// and rejoin only after delivery. A parked acquire can itself hold a permit.
+async fn while_busy<F: Future, W: Future + Unpin>(work: F, waiting: &mut Option<W>) -> F::Output {
+    let Some(next) = waiting.as_mut() else { return work.await };
+    tokio::pin!(work);
+    tokio::select! {
+        biased;
+        output = &mut work => output,
+        permit = next => {
+            drop(permit);
+            *waiting = None;
+            work.await
+        }
     }
 }
 
@@ -95,13 +80,12 @@ pub(super) struct Rooms {
     pub finished: mpsc::UnboundedReceiver<Completion>,
     pub(super) tasks: JoinSet<()>,
     execution: Arc<Semaphore>,
-    // Dedicated 1-permit lane serializes heavy maintenance (clear_media VACUUM + checkpoint)
-    // without starving interactive room commands on the execution semaphore.
+    // One permit serializes compaction across active and dormant rooms.
     maintenance: Arc<Semaphore>,
     snapshots: Arc<Semaphore>,
     pub carrier: Arc<AtomicBool>,
     #[cfg(test)]
-    pub pending: usize,
+    turns: Arc<()>,
     pub admission: Admission,
 }
 impl std::ops::Deref for Rooms {
@@ -136,7 +120,7 @@ impl Rooms {
             snapshots: Arc::new(Semaphore::new(MAX_CONCURRENT_SNAPSHOTS)),
             carrier: Arc::new(AtomicBool::new(true)),
             #[cfg(test)]
-            pending: 0,
+            turns: Arc::new(()),
             admission: None,
         };
         for (id, host) in hosts {
@@ -150,16 +134,11 @@ impl Rooms {
         self.snapshots.clone()
     }
 
-    pub(super) fn maintenance_permits(&self) -> Arc<Semaphore> {
-        self.maintenance.clone()
-    }
-
-    pub(super) fn weak_reclaim_handle(&self, id: &str) -> Option<WeakReclaim> {
-        let slot = self.slots.get(id)?;
-        Some(WeakReclaim {
-            send: slot.send.downgrade(),
-            carrier: self.carrier.clone(),
-        })
+    // A test flush waits for its posted turns through delivery, including compaction
+    // posted by a cutoff completion.
+    #[cfg(test)]
+    pub(super) fn has_pending_turns(&self) -> bool {
+        Arc::strong_count(&self.turns) > 1
     }
 
     pub(super) fn diagnostic_state(&self) -> serde_json::Value {
@@ -233,19 +212,31 @@ impl Rooms {
             if let Some(mut prior) = prior {
                 let _ = prior.wait_for(|released| *released).await;
             }
-            while let Some(request) = inbox.recv().await {
-                let permit = match request.preacquired_permit {
-                    Some(permit) => permit,
-                    None if request.maintenance => maintenance
-                        .clone()
-                        .acquire_owned()
-                        .await
-                        .expect("native maintenance capacity"),
-                    None => execution
-                        .clone()
-                        .acquire_owned()
-                        .await
-                        .expect("native execution capacity"),
+            // Only the writer acquires capacity, after delivery of its preceding turn.
+            // An active room can serve commands while waiting to compact. A dormant
+            // room's exclusive clear must finish before the next writer opens its file.
+            let mut deferred = VecDeque::<Request>::new();
+            let mut waiting = None;
+            loop {
+                if !deferred.is_empty() && waiting.is_none() {
+                    waiting = Some(Box::pin(maintenance.clone().acquire_owned()));
+                }
+                let (request, permit) = tokio::select! {
+                    biased;
+                    permit = async { waiting.as_mut().unwrap().await }, if waiting.is_some() => {
+                        waiting = None;
+                        (deferred.pop_front().unwrap(), permit.expect("native maintenance capacity"))
+                    }
+                    request = inbox.recv(), if !deferred.front().is_some_and(|r| r.survive_retirement) => {
+                        let Some(request) = request else { break };
+                        if request.maintenance {
+                            deferred.push_back(request);
+                            continue;
+                        }
+                        let permit = while_busy(execution.clone().acquire_owned(), &mut waiting)
+                            .await.expect("native execution capacity");
+                        (request, permit)
+                    }
                 };
                 let active = identity.clone();
                 let carrier = request.carrier.clone();
@@ -267,8 +258,17 @@ impl Rooms {
                         Ok(Box::new(|_: &mut Session, _| Ok(Vec::new())) as Finish)
                     };
                     (host, result)
-                })
-                .await;
+                });
+                let joined = while_busy(joined, &mut waiting).await;
+                // A failed blocking task lost the writer. Close admission before the
+                // session receives its terminal error. Drop queued replies through
+                // their existing failure guards, even for work surviving retirement.
+                let writer_lost = joined.is_err();
+                if writer_lost {
+                    inbox.close();
+                    deferred.clear();
+                    while inbox.try_recv().is_ok() {}
+                }
                 let (next, result) = joined.unwrap_or_else(|e| (None, Err(e.into())));
                 host = next;
                 let (sent, received) = oneshot::channel();
@@ -281,14 +281,20 @@ impl Rooms {
                         _accepted: request.accepted,
                         _delivered: sent,
                         #[cfg(test)]
-                        counted: request.counted,
+                        _turn: request._turn,
                     })
                     .is_err()
                 {
                     break;
                 }
-                let _ = received.await;
+                let _ = while_busy(received, &mut waiting).await;
+                if writer_lost {
+                    break;
+                }
             }
+            // Cancel pending capacity before the final blocking SQLite checkpoint.
+            drop(waiting);
+            drop(deferred);
             // Close the SQLite WAL handle on the blocking pool so last-connection checkpoint I/O
             // never runs on a Tokio worker thread.
             if let Some(host) = host.take() {
@@ -310,11 +316,10 @@ impl Rooms {
     pub fn post_maintenance(
         &mut self,
         id: &str,
-        local: bool,
         survive_retirement: bool,
         run: impl FnOnce(&mut Option<HostedRoom>) -> Result<Finish> + Send + 'static,
     ) -> Result<()> {
-        self.enqueue(id, local, survive_retirement, true, run)
+        self.enqueue(id, true, survive_retirement, true, run)
     }
     fn enqueue(
         &mut self,
@@ -336,15 +341,10 @@ impl Rooms {
                 local,
                 survive_retirement,
                 maintenance,
-                preacquired_permit: None,
                 #[cfg(test)]
-                counted: true,
+                _turn: self.turns.clone(),
             })
             .map_err(|_| anyhow!("room_owner_stopped"))?;
-        #[cfg(test)]
-        {
-            self.pending += 1;
-        }
         Ok(())
     }
     pub fn remove(&mut self, id: &str) -> Option<Slot> {
@@ -366,13 +366,7 @@ impl Rooms {
     pub fn slot_mut(&mut self, id: &str) -> Option<&mut Slot> {
         self.slots.get_mut(id)
     }
-    pub fn completed(&mut self, done: &Completion, first_error: &mut Option<anyhow::Error>) {
-        #[cfg(test)]
-        if done.counted {
-            self.pending -= 1;
-        }
-        #[cfg(not(test))]
-        let _ = done;
+    pub fn completed(&mut self, first_error: &mut Option<anyhow::Error>) {
         while let Some(task) = self.tasks.try_join_next() {
             if let Err(error) = task {
                 first_error.get_or_insert_with(|| error.into());
@@ -389,6 +383,8 @@ impl Rooms {
         self.carrier = Arc::new(AtomicBool::new(true));
     }
     pub fn stop(&mut self) {
+        // Already delivered exports may outlive this session. Do not wait for them to admit a queued copy.
+        self.snapshots.close();
         self.disconnected();
         self.retain(|_, _| false);
         self.output.take();
@@ -503,6 +499,50 @@ mod shutdown_tests {
     }
 
     #[tokio::test]
+    async fn a_lost_writer_rejects_queued_and_late_requests_before_session_release() -> Result<()> {
+        let execution = Arc::new(Semaphore::new(0));
+        let folder = tempfile::tempdir()?;
+        let policy = RoomState::new("room".into(), "Room".into(), Default::default(),
+            Uuid::new_v4(), RoomAccess::Public, false, None).unwrap();
+        let host = HostedRoom::create(&folder.path().join("room.sqlite"), policy)?;
+        let mut rooms = Rooms::with_execution(BTreeMap::from([("room".into(), host)]), execution.clone());
+        let _maintenance = rooms.maintenance.clone().acquire_owned().await?;
+        let (send, deferred) = oneshot::channel();
+        let reply = LocalAnswer::new(send, false);
+        rooms.post_maintenance("room", false, move |_| {
+            let _ = reply.take().send(true);
+            Ok(Box::new(|_, _| Ok(vec![])))
+        })?;
+        rooms.post("room", true, false, |_| panic!("lost writer"))?;
+        let (send, queued) = oneshot::channel();
+        let reply = LocalAnswer::new(send, false);
+        rooms.post("room", true, true, move |_| {
+            let _ = reply.take().send(true);
+            Ok(Box::new(|_, _| Ok(vec![])))
+        })?;
+        execution.add_permits(1);
+        let timeout = Duration::from_secs(5);
+        let done = time::timeout(timeout, rooms.finished.recv()).await?.unwrap();
+        let error = done.result.as_ref().err().unwrap();
+        assert!(error.downcast_ref::<tokio::task::JoinError>().unwrap().is_panic());
+        assert!(!time::timeout(timeout, deferred).await??);
+        assert!(!time::timeout(timeout, queued).await??);
+        let late = rooms.post("room", true, true, |_| unreachable!());
+        assert_eq!(late.unwrap_err().to_string(), "room_owner_stopped");
+        let mut released = rooms["room"].released.clone();
+        rooms.stop();
+        assert!(!*released.borrow());
+        drop(done);
+        assert!(*time::timeout(timeout, released.wait_for(|done| *done)).await??);
+        assert!(time::timeout(timeout, rooms.finished.recv()).await?.is_none());
+        assert!(!rooms.has_pending_turns());
+        let mut error = None;
+        rooms.join(&mut error).await;
+        assert!(error.is_none());
+        Ok(())
+    }
+
+    #[tokio::test]
     async fn stopped_actor_closes_completion_stream_and_reports_join_error() {
         let mut rooms = Rooms::with_execution(BTreeMap::new(), Arc::new(Semaphore::new(0)));
         rooms.reserve("pending", Uuid::new_v4());
@@ -544,7 +584,7 @@ mod shutdown_tests {
 
         let (maint_started_tx, maint_started_rx) = oneshot::channel();
         let (release_maint_tx, release_maint_rx) = std::sync::mpsc::channel();
-        rooms.post_maintenance("maint", true, false, move |_| {
+        rooms.post_maintenance("maint", false, move |_| {
             let _ = maint_started_tx.send(());
             let _ = release_maint_rx.recv();
             Ok(Box::new(|_, _| Ok(vec![])))
@@ -571,57 +611,108 @@ mod shutdown_tests {
     }
 
     #[tokio::test]
-    async fn weak_reclaim_keeps_other_rooms_interactive_and_never_blocks_stop() -> Result<()> {
-        let mut rooms = Rooms::with_execution(BTreeMap::new(), Arc::new(Semaphore::new(2)));
-        rooms.reserve("room-a", Uuid::new_v4());
-        rooms.reserve("room-b", Uuid::new_v4());
+    async fn queued_reclaim_cannot_reserve_maintenance_before_its_writer_is_ready() -> Result<()> {
+        let mut rooms = Rooms::from(BTreeMap::new());
+        rooms.reserve("active", Uuid::new_v4());
+        rooms.reserve("dormant", Uuid::new_v4());
+        rooms.post("active", true, false, |_| Ok(Box::new(|_, _| Ok(vec![]))))?;
+        let prior = time::timeout(Duration::from_secs(5), rooms.finished.recv()).await?.unwrap();
+        assert!(rooms.has_pending_turns());
 
-        let maint = rooms.maintenance_permits();
-        let handle_a = rooms.weak_reclaim_handle("room-a").unwrap();
-        let handle_b = rooms.weak_reclaim_handle("room-b").unwrap();
+        rooms.post_maintenance("active", false, |_| Ok(Box::new(|_, _| Ok(vec![]))))?;
+        rooms.post_maintenance("dormant", true, |_| Ok(Box::new(|_, _| Ok(vec![]))))?;
+        rooms.remove("dormant");
+        // Keep the preceding active completion outstanding through the dormant clear.
+        let done = time::timeout(Duration::from_secs(5), rooms.finished.recv()).await?.unwrap();
+        assert_eq!(done.id, "dormant");
+        drop(done);
+        drop(prior);
+        let compacted = time::timeout(Duration::from_secs(5), rooms.finished.recv()).await?.unwrap();
+        assert_eq!(compacted.id, "active");
+        drop(compacted);
+        assert!(!rooms.has_pending_turns());
+        rooms.stop();
+        let mut error = None;
+        time::timeout(Duration::from_secs(5), rooms.join(&mut error)).await?;
+        assert!(error.is_none());
+        Ok(())
+    }
 
-        let (a_started_tx, a_started_rx) = oneshot::channel();
-        let (a_release_tx, a_release_rx) = std::sync::mpsc::channel();
-        let permit_a = maint.clone().acquire_owned().await.unwrap();
-        assert!(handle_a.send(permit_a, move |_| {
-            let _ = a_started_tx.send(());
-            let _ = a_release_rx.recv();
-            Ok(Box::new(|_, _| Ok(vec![])))
-        }));
-        time::timeout(Duration::from_secs(2), a_started_rx).await??;
+    #[tokio::test]
+    async fn interactive_delivery_keeps_queue_order_without_holding_maintenance() -> Result<()> {
+        for busy_at_release in [false, true] {
+            let mut rooms = Rooms::from(BTreeMap::new());
+            rooms.reserve("b", Uuid::new_v4());
+            let a = rooms.maintenance.clone().acquire_owned().await?;
+            rooms.post_maintenance("b", false, |_| Ok(Box::new(|_, _| Ok(vec![]))))?;
+            rooms.post("b", true, false, |_| Ok(Box::new(|_, _| Ok(vec![]))))?;
+            // The writer polled its maintenance wait before taking this command.
+            let first = time::timeout(Duration::from_secs(5), rooms.finished.recv()).await?.unwrap();
+            let c = rooms.maintenance.clone().acquire_owned();
+            tokio::pin!(c);
+            assert!(futures_util::poll!(&mut c).is_pending());
+            drop(first);
+            rooms.post("b", true, false, |_| Ok(Box::new(|_, _| Ok(vec![]))))?;
+            let second = time::timeout(Duration::from_secs(5), rooms.finished.recv()).await?.unwrap();
+            assert!(rooms.has_pending_turns());
+            if busy_at_release {
+                // B cannot compact while its completion is outstanding. C must progress.
+                drop(a);
+                let c = time::timeout(Duration::from_secs(5), &mut c).await??;
+                drop(second);
+                drop(c);
+            } else {
+                // Both ordinary turns completed while A was busy. B is still ahead
+                // of C, even though C joined before B took its second command.
+                drop(second);
+                drop(a);
+            }
+            let done = time::timeout(Duration::from_secs(5), rooms.finished.recv()).await?.unwrap();
+            assert_eq!(done.id, "b");
+            drop(done);
+            assert!(!rooms.has_pending_turns());
+            if !busy_at_release {
+                drop(time::timeout(Duration::from_secs(5), &mut c).await??);
+            }
+            rooms.stop();
+            let mut error = None;
+            time::timeout(Duration::from_secs(5), rooms.join(&mut error)).await?;
+            assert!(error.is_none());
+        }
+        Ok(())
+    }
 
-        // While room-a holds the single maintenance permit and room-b awaits its turn via
-        // WeakReclaim (not queued in room-b's inbox yet), room-b stays completely responsive.
-        let (b_chat_tx, b_chat_rx) = oneshot::channel();
-        rooms.post("room-b", true, false, move |_| {
-            let _ = b_chat_tx.send(());
+    #[tokio::test]
+    async fn waiting_reclaim_allows_interactive_turns_and_retires_with_its_writer() -> Result<()> {
+        let mut rooms = Rooms::from(BTreeMap::new());
+        let creator = Uuid::new_v4();
+        rooms.reserve("active", creator);
+        let held = rooms.maintenance.clone().acquire_owned().await?;
+        let (ran, cancelled) = oneshot::channel();
+        rooms.post_maintenance("active", false, move |_| {
+            let _ = ran.send(());
             Ok(Box::new(|_, _| Ok(vec![])))
         })?;
-        time::timeout(Duration::from_secs(2), b_chat_rx).await??;
-        let b_done = time::timeout(Duration::from_secs(2), rooms.finished.recv()).await?.unwrap();
-        assert!(b_done.counted);
-        let mut error = None;
-        rooms.completed(&b_done, &mut error);
-        drop(b_done);
-        assert!(error.is_none());
-        assert_eq!(rooms.pending, 0);
-
-        // Holding handle_b across `rooms.stop()` must not keep room-b's mailbox open or deadlock.
-        let _ = a_release_tx.send(());
-        let a_done = time::timeout(Duration::from_secs(2), rooms.finished.recv()).await?.unwrap();
-        assert!(!a_done.counted);
-        rooms.completed(&a_done, &mut error);
-        drop(a_done);
-        assert_eq!(rooms.pending, 0);
-
+        rooms.post("active", true, false, |_| Ok(Box::new(|_, _| Ok(vec![]))))?;
+        let done = time::timeout(Duration::from_secs(5), rooms.finished.recv()).await?.unwrap();
+        assert!(rooms.has_pending_turns());
+        let mut released = rooms.remove("active").unwrap().released;
+        rooms.reserve("active", creator);
+        drop(done);
+        assert!(time::timeout(Duration::from_secs(5), cancelled).await?.is_err());
+        time::timeout(Duration::from_secs(5), released.wait_for(|closed| *closed)).await??;
+        assert!(!rooms.has_pending_turns());
+        let (ran, stopped) = oneshot::channel();
+        rooms.post_maintenance("active", false, move |_| {
+            let _ = ran.send(());
+            Ok(Box::new(|_, _| Ok(vec![])))
+        })?;
         rooms.stop();
-        assert!(time::timeout(Duration::from_secs(2), rooms.finished.recv()).await?.is_none());
-        rooms.join(&mut error).await;
+        let mut error = None;
+        time::timeout(Duration::from_secs(5), rooms.join(&mut error)).await?;
         assert!(error.is_none());
-
-        // Sending through the weak handle after stop returns false cleanly.
-        let permit_after = maint.acquire_owned().await.unwrap();
-        assert!(!handle_b.send(permit_after, |_| Ok(Box::new(|_, _| Ok(vec![])))));
+        assert!(stopped.await.is_err());
+        drop(held);
         Ok(())
     }
 }

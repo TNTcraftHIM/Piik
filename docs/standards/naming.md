@@ -1,4 +1,4 @@
-# Naming And Copy
+# Naming And Terminology
 
 This is the naming convention for new and changed Piik code, UI and packaging.
 Use the brand for people and predictable lowercase identifiers for tools.
@@ -36,7 +36,7 @@ without carrying media. Its placement is owned by the
 | Roles | A room owner (房主) manages the room. A channel owner (频道所有者) manages the channel. A channel administrator (频道管理员) maintains the server. |
 | People | Use member (成员), viewer (观众) and guest (访客) for participation, watching and guest identity. Address friends in invitations. |
 | Sharing | Use 分享 for actions, 分享者 for the person sharing and 屏幕共享 for the capability in guides and product descriptions. Match OBS menu labels in OBS instructions. |
-| Joining | Say invite link (邀请链接) and indicate when a password is required. A room code (房间码) works within its channel. Use 公网访问 (Public access), 局域网访问 (Local network), 自动地址 (Automatic), Piik 隧道 (Piik Tunnel), Cloudflare 隧道 (Cloudflare Tunnel), 固定地址 (Fixed address) and 自有地址 (Your own) in App hosting settings. |
+| Joining | Say invite link (邀请链接) and indicate when a password is required. A room code (房间码) works within its channel. Use 公网访问 (Public access), 局域网访问 (Local network), 自动地址 (Automatic), Piik 隧道 (Piik Tunnel), Cloudflare 隧道 (Cloudflare Tunnel) and 自有地址 (Your own) in App hosting settings. Label the displayed address 频道地址 (Channel address) in every mode. |
 | Windows | Use picture-in-picture (画中画) for the browser feature and pop-out window (小窗) for Piik's own windows, such as the room window and pop-out keyboard. Reserve App for Piik App. Call other programs 应用. |
 | Settings | Use 本机 for this device, 布局 for the interface layout and 声音 for everyday controls. Keep 音频 in technical settings such as 音频码率. |
 | Playback | Use video for the received picture and screen for a screen source. Retain picture for still images. |
@@ -46,18 +46,7 @@ without carrying media. Its placement is owned by the
 **Co-play** (多人同乐) describes playing a local multiplayer game this way,
 not another grant or switch. See [Remote control](./remote-control.md).
 
-The table below describes the published 2.x model.
-
-| Meaning | English | Chinese |
-| --- | --- | --- |
-| Person sharing and controlling the room | Host | 房主 |
-| Person watching | Viewer | 观众 |
-| Product capability | Screen sharing | 屏幕共享 |
-| Start sending a chosen screen/window | Start sharing | 开始分享 |
-| Enter another person's room | Join a room | 加入房间 |
-| Open the browser-provided screen/window/tab chooser | Browser | 浏览器 |
-| Site-wide access secret | Site passphrase | 站点口令 |
-| Room-specific access secret | Room password | 房间密码 |
+For the historical vocabulary, see the [published 2.x standards](https://github.com/TNTcraftHIM/Piik/blob/v2.9.0/docs/standards/README.md).
 
 The browser picker names a capture method, not a browser-tab-only source. Its
 short explanation includes screens, application windows and tabs; available
@@ -68,11 +57,7 @@ such as `amd64`, `x86_64` and `arm64-v8a` keep their spelling in filenames and
 technical instructions. Present package format (APK/ZIP) and system requirements separately
 from architecture; a universal APK contains multiple supported architectures.
 
-Write each language for its own audience. Chinese headings and welcomes may
-sound like friends inviting each other: “叫朋友来一起看。” or “沙发给你留着呢。”
-Do not translate English sentence structure or possessive screen metaphors
-literally (“和朋友一起看你的屏幕”). Use familiar Chinese verbs and a light touch;
-forced memes, baby talk and repeated slogans quickly become tiring.
+For writing, tone and message examples, see [Product copy](./copy.md).
 
 The brand line is “Share the good stuff.” in English and “来，看点好康的。” in
 Chinese. The Chinese headline is displayed on two lines, “来，看点” / “好康的。”;
@@ -87,89 +72,6 @@ movie nights show the range of screen sharing. Scenes may demonstrate room
 voice and attended remote control when they show the required participation and
 permission; sharing alone does not enable either. Each locale must read naturally
 as a complete sequence, without depending on a pun from the other language.
-
-Set the register by the reader's task:
-
-| Surface | Register |
-| --- | --- |
-| Website | Light, everyday language in introductions and illustration captions; keep the current restraint |
-| App and Web controls | Direct feature and action names, including panel titles and settings; “聊天” / “Chat” rather than an invitation or joke |
-| README | A friendly introduction, followed by direct explanations of features, limits and first steps |
-| Documentation index | Clear topic names and short descriptions that help readers choose a guide |
-| Deployment, configuration and maintenance guides | Formal, precise instructions: prerequisites, actions, expected results and recovery steps |
-
-Formal means clear and factual, not bureaucratic. Keep detailed procedures free
-of jokes and promotional slogans; do not carry the website's playful headings
-into technical instructions.
-
-State the requirement, action or result directly. Omit negative comparisons that
-answer an abandoned design or an internal discussion: “解压后运行” is enough;
-listing the runtimes a packaged App does not require adds no useful next step.
-Include an exclusion only when it resolves a real reader choice or limitation.
-
-Write tutorials from an explicit starting point: what the reader needs, which
-visible action to take, and what appears next. Distinguish opening an invitation,
-creating an App room, entering an existing channel, and deploying a server.
-Tell the reader where to get the link or download and give each prerequisite.
-Mark passwords and audio options as conditional when they are optional. Keep App and Server package names distinguishable at download links.
-Public platform notes say what has been tested and invite useful feedback;
-internal phrases such as “this phase's acceptance target” belong in status.
-
-Use progressive disclosure on the website and in the film:
-
-| Information layer | Reader's question | Content |
-| --- | --- | --- |
-| First view: navigation, headings, feature cards, film titles | What does it do, how do I start, what does it cost? | Familiar actions and concrete benefits: “开箱即用”, “免费使用”, “朋友点开就能看” |
-| Expanded details, supporting text and FAQ answers | Will this work for me, and why? | Platform/network conditions, explained technical terms and links to the relevant guide |
-| README and operational guides | How do I configure, verify or troubleshoot it? | Exact action names, prerequisites, commands, configuration and evidence limits |
-
-The layer follows the reader's task, not font size alone. Keep material costs,
-availability and limitations beside the claim or action they qualify; do not
-hide them behind a collapse. Never promote an implementation mechanism such as
-encoding reuse or STUN as an unexplained headline. Explain technical terms on
-first use even in detailed documentation. Plain wording must preserve the
-original bounds: “开箱即用” does not promise offline use or guaranteed connection,
-and reduced repeated work does not establish a universal CPU saving.
-Lead performance copy with the user benefit (low latency, efficient sharing),
-then explain the supporting mechanism and its conditions. “Lowest latency”,
-“zero delay” and comparative resource savings require matching measurements;
-an architectural preference alone does not establish a benchmark result.
-
-Write Chinese and English headings independently. Break lines at complete
-phrases, never inside a short action such as “画上两笔”. A decorative number must
-have an adjacent meaning/unit (“使用费用 0 元”), and its label must remain visible
-in both languages and at the smallest supported width. Check the actual rendered
-headline after rotation and animation settle: all meaningful words need room
-inside the frame. Oversized background lettering may crop; primary copy may not.
-
-Use plain, specific language for downloads, requirements, instructions,
-permissions, status and errors. Use the exact visible action names in tutorials.
-Keep actions and limitations explicit. Explain what happened, what the user can do
-next, and any real limitation. Keep inline errors to the observed problem and
-one useful next action; put longer checks in the existing help dialog or guide.
-Describe automatic recovery as progress. When an outcome is unknown, ask the
-person to check the result before retrying. Give a direct retry for safe reads.
-Quote labels with “…” in Simplified Chinese and 「…」 in Traditional Chinese.
-Keep errors literal and avoid promises of guaranteed connectivity or absolute privacy.
-
-Playfulness belongs in optional welcome and waiting lines, empty-state captions
-and illustration reactions; it does not rename the control that performs the
-action. Operational pages omit introductory sentences that repeat their controls.
-Helper text should explain a meaningful choice or prevent an error.
-
-Use short, contextual references in opening lines and illustration reactions.
-Waiting captions may invite a stretch or joke about the living room; they never
-replace the current operation's status.
-Prefer lasting expressions and genre conventions over current events or
-short-lived viral phrases; title decorations follow the same rule.
-A familiar expression may work when its ordinary meaning still makes sense to
-someone who does not recognize it. Keep each language independent and avoid
-long dialogue, borrowed brand slogans or a stream of unrelated memes. Match a
-celebration to a visible successful action; it must not precede the result.
-Operational messages retain corresponding meanings and placeholders in every
-language. The [visual language](./visual-language.md#playful-copy-lifecycle)
-owns where playful lines appear, how they are selected and how each language's
-pool is kept.
 
 ## Interface Languages
 
@@ -235,15 +137,6 @@ persistence change: discovery, wire and stored identifiers keep their current
 contracts under [versioning](./versioning.md).
 
 ## Basis
-
-[NN/g's progressive disclosure](https://www.nngroup.com/articles/progressive-disclosure/)
-defers secondary detail while preserving the primary task;
-[GOV.UK's clear-language guidance](https://guidance.publishing.service.gov.uk/writing-to-gov-uk-standards/writing-guidelines/clear-language/)
-keeps specialist content understandable. The layer assignments and Chinese
-examples above are Piik's application of those principles.
-[NN/g's microcopy guidance](https://www.nngroup.com/articles/3-cs-microcopy/)
-puts clarity before concision and character; this also guides the balance
-between Piik's playful introductions and factual instructions.
 
 Desktop standards explicitly separate display names from
 executable identifiers; lowercase executable names are our portability convention.

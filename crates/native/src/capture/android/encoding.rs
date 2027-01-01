@@ -2,15 +2,16 @@
 use super::{
     frames::{Clock, Frames, RawFrame},
     graphics::Graphics,
-    platform::{surface_encoder, SurfaceEncoder},
+    platform::{providers, surface_encoder, SurfaceEncoder},
 };
 pub use crate::capture::encoding::{Encoding, EncodingControl};
 use crate::{
     capture::{
         adaptation::{Input, QualityPolicy},
         encoding::{Shared, Work},
+        projection_cadence::EncoderCadence,
         processing_feedback::ProcessingFeedback, qp, ActualEncoderExecution, EncoderImplementation,
-        EncodingExecution, Settings, VideoCodec,
+        EncoderConfigurationFailed, EncodingExecution, Settings, VideoCodec,
     },
     media::clock::VIDEO_RTP_TICK_NS,
     EncodedFrame,
@@ -22,6 +23,9 @@ use ndk::media::{
 };
 use std::time::{Duration, Instant};
 
+// Match the existing H.264 startup proof. A poll timeout alone does not mean a
+// dropped frame, and a second surface swap could block behind the first.
+const OUTPUT_WAIT: Duration = Duration::from_secs(4);
 const NS_PER_MICROSECOND: u64 = 1_000;
 const BUFFER_FLAG_CODEC_CONFIG: u32 = 2;
 const BUFFER_FLAG_END_OF_STREAM: u32 = 4;
@@ -50,9 +54,8 @@ impl Encoding {
         Self::spawn("piik-android-encoding", move |shared| {
             log::info!(target: "piik.encoder", "Android encoder requested capture={capture_id} tid={} codec={codec:?} execution={execution:?}", unsafe { libc::gettid() });
             let result = run(shared, frames, settings, codec, execution, &runtime);
-            match &result {
-                Ok(()) => log::info!(target: "piik.encoder", "Android encoder finished tid={} codec={codec:?}", unsafe { libc::gettid() }),
-                Err(error) => log::warn!(target: "piik.encoder", "Android encoder failed tid={} codec={codec:?}: {error:#}", unsafe { libc::gettid() }),
+            if result.is_ok() {
+                log::info!(target: "piik.encoder", "Android encoder finished tid={} codec={codec:?}", unsafe { libc::gettid() });
             }
             result
         })
@@ -67,7 +70,8 @@ struct Codec {
     _window: ndk::native_window::NativeWindow,
     video_codec: VideoCodec,
     size: (u32, u32),
-    config: Vec<u8>,
+    avc: crate::media::h264::AndroidAvc,
+    hevc_config: Vec<u8>,
     qp: qp::H264,
     av1: crate::media::av1::Sequence,
     first_output: bool,
@@ -75,10 +79,7 @@ struct Codec {
 }
 
 enum StartupError {
-    Provider {
-        name: Option<String>,
-        error: anyhow::Error,
-    },
+    Provider(anyhow::Error),
     Other(anyhow::Error),
 }
 
@@ -96,71 +97,54 @@ impl Codec {
         video_codec: VideoCodec,
         execution: EncodingExecution,
     ) -> Result<Self> {
-        let select = |execution| surface_encoder(mime(video_codec), Some(settings), execution);
-        let attempt = if execution == EncodingExecution::Auto && video_codec == VideoCodec::Vp8 {
-            Self::start(frames, settings, video_codec, execution, None)
-        } else {
-            match select(execution)? {
-                Some(selection) => Self::start(frames, settings, video_codec, execution, Some(selection)),
-                None => Err(StartupError::Provider {
-                    name: None,
-                    error: anyhow!("{video_codec:?} {execution:?} Surface encoder unavailable for requested format"),
-                }),
+        let mut failure: Option<anyhow::Error> = None;
+        for &provider in providers(execution) {
+            if shared.is_stopped() || frames.is_stopped() {
+                return Err(anyhow!("capture_unavailable"));
             }
-        };
-        let (failed_name, error) = match attempt {
-            Ok(codec) => return Ok(codec),
-            Err(StartupError::Provider { name, error }) => (name, error),
-            Err(StartupError::Other(error)) => return Err(error),
-        };
-        if execution == EncodingExecution::Software {
-            return Err(error);
-        }
-        let Some(software) = select(EncodingExecution::Software)
-            .with_context(|| format!("{error:#}; look up compatible {video_codec:?} software encoder"))?
-        else {
-            return Err(error);
-        };
-        if failed_name.as_deref() == Some(software.name.as_str())
-            || shared.is_stopped()
-            || frames.is_stopped()
-        {
-            return Err(error);
-        }
-        log::info!(target: "piik.encoder", "{video_codec:?} {execution:?} startup failed: {error:#}; trying software provider {}", software.name);
-        Self::start(frames, settings, video_codec, EncodingExecution::Software, Some(software))
-            .map_err(|failure| match failure {
-                StartupError::Provider { error: fallback, .. } | StartupError::Other(fallback) => {
-                    fallback.context(format!("{error:#}; {video_codec:?} software startup failed"))
+            let Some(selection) = surface_encoder(mime(video_codec), Some(settings), provider)? else {
+                continue;
+            };
+            if let Some(error) = &failure {
+                log::info!(target: "piik.encoder", "{video_codec:?} {execution:?} startup failed: {error:#}; trying software provider {}", selection.name);
+            }
+            match Self::start(frames, settings, video_codec, provider, selection) {
+                Ok(codec) => return Ok(codec),
+                Err(StartupError::Other(error)) => return Err(error),
+                Err(StartupError::Provider(error)) => {
+                    failure = Some(match failure {
+                        Some(first) => error.context(format!("{first:#}; {video_codec:?} software startup failed")),
+                        None => error,
+                    });
                 }
-            })
+            }
+        }
+        Err(failure.unwrap_or_else(|| {
+            anyhow!("Surface encoder unavailable for requested format")
+        }).context(format!(
+            "Android {video_codec:?} {execution:?} size={}x{} fps={} bitrate={}",
+            settings.width, settings.height, settings.fps, settings.bitrate,
+        )).context(EncoderConfigurationFailed))
     }
 
     fn start(
         frames: &Frames,
         settings: Settings,
         video_codec: VideoCodec,
-        execution: EncodingExecution,
-        selection: Option<SurfaceEncoder>,
+        execution: ActualEncoderExecution,
+        selection: SurfaceEncoder,
     ) -> std::result::Result<Self, StartupError> {
         let mime = mime(video_codec);
-        let codec = match &selection {
-            Some(selection) => MediaCodec::from_codec_name(&selection.name),
-            None => MediaCodec::from_encoder_type(mime),
-        }
-        .ok_or_else(|| StartupError::Provider {
-            name: selection.as_ref().map(|selection| selection.name.clone()),
-            error: anyhow!("{video_codec:?} {execution:?} encoder unavailable"),
-        })?;
-        let name = codec.name().context("read Android encoder name")?;
-        let metadata = super::platform::encoder_metadata(&name, mime)?;
         let provider_error = |error: anyhow::Error| {
-            let error = error.context(format!("Android encoder provider {name}"));
-            if metadata.execution == Some(ActualEncoderExecution::Software) {
-                return StartupError::Other(error);
-            }
-            StartupError::Provider { name: Some(name.clone()), error }
+            StartupError::Provider(error.context(format!("Android encoder provider {}", selection.name)))
         };
+        let codec = MediaCodec::from_codec_name(&selection.name)
+            .context("create Android MediaCodec").map_err(provider_error)?;
+        let name = codec.name().context("read Android encoder name").map_err(provider_error)?;
+        let metadata = super::platform::encoder_metadata(&name, mime).map_err(provider_error)?;
+        if metadata.execution != Some(execution) {
+            return Err(provider_error(anyhow!("opened {name} as {:?}, expected {execution:?}", metadata.execution)));
+        }
         let cbr = metadata.cbr;
         log::info!(target: "piik.encoder",
             "Android encoder create tid={} codec={video_codec:?} execution={execution:?} size={}x{} fps={} bitrate={} mode={} provider={name}",
@@ -192,7 +176,7 @@ impl Codec {
         if matches!(video_codec, VideoCodec::H264 | VideoCodec::Hevc { .. }) {
             format.set_i32("max-bframes", 0);
         }
-        if let Some((profile, level)) = selection.and_then(|selection| selection.avc) {
+        if let Some((profile, level)) = selection.avc {
             format.set_i32("profile", profile);
             format.set_i32("level", level);
             log::info!(target: "piik.encoder", "Android AVC encoder configuration provider={name} profile={profile} level={level}");
@@ -215,7 +199,8 @@ impl Codec {
             _window: window,
             video_codec,
             size: (settings.width, settings.height),
-            config: Vec::new(),
+            avc: Default::default(),
+            hevc_config: Vec::new(),
             qp: qp::H264::default(),
             av1: Default::default(),
             first_output: true,
@@ -250,26 +235,35 @@ impl Codec {
     ) -> Result<Option<(EncodedFrame, Option<i32>, Option<i64>)>> {
         let mut bytes = Vec::new();
         let mut keyframe = false;
+        let started = Instant::now();
+        let mut final_poll = false;
         loop {
             if shared.is_stopped() || frames.is_stopped() {
                 return Ok(None);
             }
-            match self
-                .codec
-                .dequeue_output_buffer(Duration::from_millis(10))?
-            {
+            // After a long scheduling pause give an already available output
+            // one final chance before reporting the stalled encoder to its owner.
+            ensure!(!final_poll, "Android encoder output timed out");
+            final_poll = started.elapsed() >= OUTPUT_WAIT;
+            match self.codec.dequeue_output_buffer(Duration::from_millis(10))? {
                 DequeuedOutputBufferInfoResult::OutputFormatChanged => {
                     let format = self.codec.output_format();
                     log::info!(target: "piik.encoder",
                         "Android encoder output format tid={} codec={:?} width={:?} height={:?} profile={:?} level={:?} bitrate_mode={:?}",
                         unsafe { libc::gettid() }, self.video_codec, format.i32("width"),
                         format.i32("height"), format.i32("profile"), format.i32("level"), format.i32("bitrate-mode"));
-                    self.config.clear();
-                    if matches!(self.video_codec, VideoCodec::H264 | VideoCodec::Hevc { .. }) {
+                    if self.video_codec == VideoCodec::H264 {
                         for key in ["csd-0", "csd-1"] {
                             if let Some(data) = format.buffer(key) {
-                                ensure!(data.len() <= crate::media::MAX_AU - self.config.len(), "Android codec configuration exceeds source limit");
-                                self.config.extend_from_slice(data);
+                                self.avc.configure(data)?;
+                            }
+                        }
+                    } else if matches!(self.video_codec, VideoCodec::Hevc { .. }) {
+                        self.hevc_config.clear();
+                        for key in ["csd-0", "csd-1"] {
+                            if let Some(data) = format.buffer(key) {
+                                ensure!(data.len() <= crate::media::MAX_AU - self.hevc_config.len(), "Android codec configuration exceeds source limit");
+                                self.hevc_config.extend_from_slice(data);
                             }
                         }
                     } else if self.video_codec == VideoCodec::Av1 {
@@ -282,9 +276,12 @@ impl Codec {
                 DequeuedOutputBufferInfoResult::Buffer(buffer) => {
                     let info = buffer.info();
                     let flags = info.flags();
+                    if flags & BUFFER_FLAG_END_OF_STREAM != 0 {
+                        self.codec.release_output_buffer(buffer, false)?;
+                        anyhow::bail!("unexpected encoder end of stream");
+                    }
                     let pts = info.presentation_time_us();
-                    let non_frame =
-                        BUFFER_FLAG_CODEC_CONFIG | BUFFER_FLAG_END_OF_STREAM | BUFFER_FLAG_PARTIAL_FRAME;
+                    let non_frame = BUFFER_FLAG_CODEC_CONFIG | BUFFER_FLAG_PARTIAL_FRAME;
                     let completed = (submitted_pts_us == Some(pts)
                         && flags & non_frame == 0
                         && (!bytes.is_empty() || info.size() > 0))
@@ -294,8 +291,10 @@ impl Codec {
                         .context("invalid codec buffer range")?;
                     if flags & BUFFER_FLAG_CODEC_CONFIG != 0 {
                         ensure!(data.len() <= crate::media::MAX_AU, "Android codec configuration exceeds source limit");
-                        if matches!(self.video_codec, VideoCodec::H264 | VideoCodec::Hevc { .. }) {
-                            self.config = data.to_vec();
+                        if self.video_codec == VideoCodec::H264 {
+                            self.avc.configure(data)?;
+                        } else if matches!(self.video_codec, VideoCodec::Hevc { .. }) {
+                            self.hevc_config = data.to_vec();
                         } else if self.video_codec == VideoCodec::Av1 {
                             av1_config(&mut self.av1, data)?;
                         }
@@ -306,27 +305,25 @@ impl Codec {
                     }
                     self.codec.release_output_buffer(buffer, false)?;
                     ensure!(
-                        bytes.len() + if keyframe { self.config.len() } else { 0 }
+                        bytes.len() + if keyframe { self.hevc_config.len() } else { 0 }
                             <= crate::media::MAX_AU,
                         "Video access unit exceeds source limit"
                     );
-                    if flags & (BUFFER_FLAG_CODEC_CONFIG | BUFFER_FLAG_PARTIAL_FRAME) != 0 {
+                    if flags & non_frame != 0 {
                         continue;
                     }
-                    ensure!(
-                        flags & BUFFER_FLAG_END_OF_STREAM == 0,
-                        "unexpected encoder end of stream"
-                    );
                     if bytes.is_empty() {
                         return Ok(None);
                     }
-                    if matches!(self.video_codec, VideoCodec::H264 | VideoCodec::Hevc { .. }) {
+                    if self.video_codec == VideoCodec::H264 {
+                        keyframe = self.avc.prepare(&mut bytes)?;
+                    } else if matches!(self.video_codec, VideoCodec::Hevc { .. }) {
                         ensure!(
                             bytes.starts_with(&[0, 0, 1]) || bytes.starts_with(&[0, 0, 0, 1]),
                             "encoder did not produce Annex B video"
                         );
-                        if keyframe && !self.config.is_empty() {
-                            let mut complete = self.config.clone();
+                        if keyframe && !self.hevc_config.is_empty() {
+                            let mut complete = self.hevc_config.clone();
                             complete.extend(bytes);
                             bytes = complete;
                         }
@@ -403,7 +400,7 @@ fn run(
     runtime: &tokio::runtime::Handle,
 ) -> Result<()> {
     let mut codec: Option<Codec> = None;
-    let mut previous_capture = None;
+    let mut previous_size = None;
     let mut submitted: Option<(i64, i64)> = None;
     let mut bitrate = settings.bitrate;
     let epoch = Instant::now();
@@ -411,11 +408,12 @@ fn run(
     let mut usage: Option<ProcessingFeedback> = None;
     let mut fps = settings.fps;
     let mut pending_keyframe = true;
-    let mut cadence = crate::capture::cadence::Cadence::new(settings.fps);
+    let mut cadence = EncoderCadence::new(settings.fps);
+    let mut stats = frames.source.encode();
     let mut rate = crate::capture::cadence::AdmissionRate::default();
     let mut dropper = crate::capture::frame_dropper::FrameDropper::new();
     dropper.set_rates(bitrate as f32 / 1000., settings.fps as f32);
-    while let Some(work) = runtime.block_on(next(shared, &frames, previous_capture))? {
+    while let Some(work) = runtime.block_on(next(shared, &frames, &cadence))? {
         let (raw, explicit) = match work {
             Work::Bitrate(value) => {
                 bitrate = value;
@@ -451,32 +449,34 @@ fn run(
             if let Some(usage) = &mut usage {
                 usage.target_frame_rate(fps);
             }
-            cadence.set_fps(fps);
             rate = crate::capture::cadence::AdmissionRate::default();
             dropper.set_rates(bitrate as f32 / 1000., fps as f32);
         }
-        let fresh = previous_capture.is_none_or(|previous| raw.nanos > previous);
-        previous_capture = Some(raw.nanos);
-        let capture_timestamp = raw.nanos / 100;
-        let mut force = explicit || pending_keyframe;
-        if !force && !cadence.accept(capture_timestamp) {
+        let resized = codec.as_ref().is_none_or(|codec| codec.size != (fitted.width, fitted.height));
+        // A new projection size can fit the same output. Keep its last frame without restarting the codec.
+        let reset = previous_size.replace((w, h)) != Some((w, h)) || resized;
+        let force = explicit || pending_keyframe || resized;
+        let counts = stats.frame((fitted.width, fitted.height), fps);
+        let Some(fresh) = cadence.admit(raw.nanos, fps, reset, force) else {
+            counts.cadence_deferred += 1;
             continue;
-        }
+        };
         if fresh {
-            if let Some(fps) = rate.observe(capture_timestamp) {
+            counts.admitted += 1;
+            if let Some(fps) = rate.observe(raw.nanos / 100) {
                 dropper.set_rates(bitrate as f32 / 1000., fps);
             }
             dropper.leak(rate.fps.unwrap_or(fps as f32).round().max(1.) as u32);
             // Advance the drop schedule once per fresh input, including forced frames.
-            if dropper.drop_frame() && !force {
+            if dropper.drop_frame() && !force && !reset {
+                counts.rate_dropped += 1;
                 policy.report_drop();
                 continue;
             }
+        } else {
+            counts.repeated += 1;
         }
-        if codec
-            .as_ref()
-            .is_none_or(|codec| codec.size != (fitted.width, fitted.height))
-        {
+        if resized {
             let previous = codec.take().and_then(|mut codec| codec.implementation.take());
             let next = Codec::new(shared, &frames, fitted, video_codec, execution)?;
             if previous != next.implementation {
@@ -494,7 +494,6 @@ fn run(
                 });
             }
             codec = Some(next);
-            force = true;
         }
         let mut nanos = raw.nanos;
         if let Some((last_capture, last_pts)) = submitted {
@@ -515,6 +514,7 @@ fn run(
         codec
             .submit(&raw, nanos, force)
             .context("submit Android encoder input")?;
+        counts.submitted += 1;
         submitted = Some((raw.nanos, nanos));
         let pts_us = started.map(|_| nanos / NS_PER_MICROSECOND as i64);
         let first_output = codec.first_output;
@@ -522,6 +522,7 @@ fn run(
             .receive(shared, &frames, pts_us, epoch)
             .context("receive Android encoder output")?
         {
+            counts.encoded += 1;
             // One submit/receive pair owns the timing. Report only a matched pair so
             // missing outputs cannot accumulate unmatched starts in the estimator.
             if let Some((usage, (started, completed))) = usage.as_mut().zip(started.zip(completed)) {
@@ -539,8 +540,10 @@ fn run(
             if !shared.push(frame) {
                 break;
             }
+            counts.queued += 1;
         } else {
             if !shared.is_stopped() && !frames.is_stopped() {
+                counts.unconfirmed += 1;
                 policy.report_unconfirmed_drop();
             }
             pending_keyframe = force;
@@ -552,11 +555,11 @@ fn run(
 async fn next(
     shared: &Shared,
     frames: &Frames,
-    previous: Option<i64>,
+    cadence: &EncoderCadence,
 ) -> Result<Option<Work<RawFrame>>> {
     shared
         .next(
-            |keyframe| frames.recv_after(if keyframe { None } else { previous }),
+            |keyframe| cadence.read(keyframe, |after| frames.recv_after(after)),
             || frames.stopped(),
         )
         .await

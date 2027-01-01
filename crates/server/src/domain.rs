@@ -13,6 +13,8 @@ use axum::{
 };
 pub(crate) use backup::{RestoreDomain, TunnelEntry};
 use futures_util::{stream::FuturesUnordered, FutureExt, Sink, SinkExt, StreamExt};
+pub(crate) use piik_core::wire::WS_READ_TIMEOUT;
+use piik_core::wire::{WS_PING_INTERVAL, WS_WRITE_TIMEOUT};
 use piik_core::{
     backup::DomainMetadata,
     storage,
@@ -38,15 +40,6 @@ pub(crate) const HEALTH_MARKER: &str = "piik-channel";
 // overhead so healthy peers can absorb two full frames while slow sockets close promptly.
 const PENDING_BYTES: usize = 2 * frame_budget_cost(piik_core::wire::CHANNEL_MESSAGE_BYTES);
 const WS_FIRST_MESSAGE_TIMEOUT: Duration = Duration::from_secs(10);
-const WS_PING_INTERVAL: Duration = Duration::from_secs(5);
-// Must accommodate a valid CHANNEL_MESSAGE_BYTES (4 MiB) frame over residential/mobile uplinks (~2.2 Mbps).
-const WS_WRITE_TIMEOUT: Duration = Duration::from_secs(16);
-const WS_PONG_GRACE: Duration = Duration::from_secs(5);
-// Derived from ping interval + worst-case max-frame write + pong RTT grace so a valid slow 4 MiB
-// write never leaves zero margin before the peer's Pong can arrive.
-pub(crate) const WS_READ_TIMEOUT: Duration = Duration::from_secs(
-    WS_PING_INTERVAL.as_secs() + WS_WRITE_TIMEOUT.as_secs() + WS_PONG_GRACE.as_secs(),
-);
 // One shared budget covering in-flight frame completion, queued frame drain, and the final Close frame.
 const WS_SHUTDOWN_DRAIN: Duration = Duration::from_secs(5);
 const SLOW_QUEUE_LOG_THRESHOLD: Duration = Duration::from_secs(5);
@@ -67,7 +60,7 @@ struct Client {
 
 struct EventBatch {
     frames: Vec<(Utf8Bytes, tokio::sync::OwnedSemaphorePermit)>,
-    reply_queued_at: Option<Instant>,
+    first_reply: Option<(usize, tokio::time::Instant)>,
     room_creation_reply: Option<(usize, Uuid)>,
 }
 
@@ -91,14 +84,19 @@ impl Client {
         Self { events, close, encoder: Default::default(), last_state: None, budget: Arc::new(Semaphore::new(PENDING_BYTES)) }
     }
 
+    fn is_open(&self) -> bool {
+        !*self.close.borrow()
+    }
+
     fn enqueue(&mut self, events: Vec<Event>, create_request: Option<Uuid>, mut shared: Option<&mut BTreeMap<usize, Utf8Bytes>>) {
-        if *self.close.borrow() { return; }
-        let reply_queued_at = events.iter().any(|event| matches!(event, Event::Reply { .. })).then(Instant::now);
+        if !self.is_open() { return; }
+        let mut first_reply = None;
         let mut frames = Vec::with_capacity(events.len());
         let mut room_creation_reply = None;
         for event in events {
-            if let (Some(id), Event::Reply { request_id, .. }) = (create_request, &event) {
-                if Uuid::parse_str(request_id).ok() == Some(id) {
+            if let Event::Reply { request_id, .. } = &event {
+                first_reply.get_or_insert(frames.len());
+                if let Some(id) = create_request.filter(|id| Uuid::parse_str(request_id).ok() == Some(*id)) {
                     room_creation_reply = Some((frames.len(), id));
                 }
             }
@@ -146,7 +144,8 @@ impl Client {
             frames.push((text, permit));
         }
         if frames.is_empty() { return; }
-        let batch = EventBatch { frames, reply_queued_at, room_creation_reply };
+        let first_reply = first_reply.map(|index| (index, tokio::time::Instant::now()));
+        let batch = EventBatch { frames, first_reply, room_creation_reply };
         if self.events.send(batch).is_ok() {
             if let Some((_, id)) = room_creation_reply {
                 room_creation_diagnostic("reply_queued", id);
@@ -206,12 +205,22 @@ impl Hub {
     }
 
     fn client_is_open(&self, connection: Uuid) -> bool {
-        self.clients.get(&connection).is_some_and(|client| !*client.close.borrow())
+        self.clients.get(&connection).is_some_and(Client::is_open)
     }
 
     fn current_writer(&self, slot: &mpsc::OwnedPermit<piik_native::session::HostCommand>) -> bool {
         self.room_commands.as_ref().is_some_and(|writer|
             !writer.is_closed() && slot.same_channel_as_sender(writer))
+    }
+
+    fn launch_ticket(&mut self) -> String {
+        // Allow time for an external browser to start and load the site.
+        const LAUNCH_TIMEOUT: Duration = Duration::from_secs(60);
+        let now = Instant::now();
+        self.launch_tickets.retain(|_, expiry| *expiry > now);
+        let ticket = Uuid::new_v4().to_string();
+        self.launch_tickets.insert(ticket.clone(), now + LAUNCH_TIMEOUT);
+        ticket
     }
 
     fn redeem_launch(&mut self, request: &mut Request) {
@@ -233,8 +242,12 @@ impl Hub {
         defer_room_result: bool,
         create_request: Option<Uuid>,
     ) -> Option<ReplyResult> {
-        if !self.client_is_open(connection) {
-            return None;
+        let client = self.clients.get_mut(&connection).filter(|c| c.is_open())?;
+        // A failed member write permits another Join on this socket.
+        if matches!(&request.command, Command::Join { .. })
+            && self.authority.session_for_connection(connection).is_none()
+        {
+            client.encoder = piik_core::wire_images::SocketEncoder::for_join(&request.command);
         }
         use piik_core::Checkpoint;
         let mut effects = self.storage.handle(&mut self.authority, connection, request, now());
@@ -288,9 +301,7 @@ impl Hub {
         let mut batches = BTreeMap::<Uuid, Vec<Event>>::new();
         // Commit order is established here. The per-socket byte budget covers
         // queued and in-flight data, so reading never waits for the writer.
-        let writer_event = effects.conversation_to_writer.filter(|(target, _)| {
-            self.clients.get(target).is_some_and(|writer| !*writer.close.borrow())
-        });
+        let writer_event = effects.conversation_to_writer.filter(|(target, _)| self.client_is_open(*target));
         for (target, mut event) in effects.events.into_iter().chain(writer_event) {
             if matches!(event, Event::Deferred { .. }) { continue; }
             if let Event::Welcome { state, .. } | Event::State { state } = &mut event {
@@ -335,6 +346,7 @@ pub struct Domain {
     closing: watch::Sender<bool>,
     tasks: tokio_util::task::TaskTracker,
     origin: String,
+    last_origin_warning: Arc<Mutex<Option<Instant>>>,
     restores: Option<mpsc::Sender<RestoreDomain>>,
     ice_servers: Vec<serde_json::Value>,
     bootstrap_public_rooms: bool,
@@ -372,6 +384,12 @@ async fn upgrade(
         return StatusCode::FORBIDDEN.into_response();
     };
     if !state.allows_origin(origin) {
+        // Never include the request header or channel addresses in diagnostics.
+        let mut last = state.last_origin_warning.lock().unwrap();
+        if last.is_none_or(|time| time.elapsed() >= Duration::from_secs(60)) {
+            *last = Some(Instant::now());
+            log::warn!(target: "piik.domain", "WebSocket origin mismatch (403). Check the App public address or Server PIIK_WEB_ORIGIN and PIIK_INVITATION_ORIGIN against the browser scheme, host and port.");
+        }
         return StatusCode::FORBIDDEN.into_response();
     }
     let local_entry = origin == state.origin();
@@ -397,7 +415,7 @@ async fn identify(State(domain): State<Domain>, headers: HeaderMap) -> crate::ba
         }
         let credential = crate::backup::bearer(&headers).ok_or_else(forbidden)?;
         let user = hub.storage.user_for_credential(credential)
-            .map_err(|error| crate::backup::error(StatusCode::INTERNAL_SERVER_ERROR, error))?
+            .map_err(|error| crate::backup::storage_error("read-member", error.as_ref()))?
             .ok_or_else(forbidden)?;
         Ok((
             [(header::CACHE_CONTROL, "no-store")],
@@ -462,15 +480,6 @@ async fn send_batch(
     close_deadline: &mut Option<tokio::time::Instant>,
     next_ping: &mut tokio::time::Instant,
 ) -> bool {
-    if let Some(delay) = batch
-        .reply_queued_at
-        .map(|t| t.elapsed())
-        .filter(|t| *t >= SLOW_QUEUE_LOG_THRESHOLD)
-    {
-        log::warn!(target: "piik.domain", "{}", serde_json::json!({
-            "event": "slow_channel_queue", "waitMs": delay.as_millis(),
-        }));
-    }
     for (index, (text, permit)) in batch.frames.into_iter().enumerate() {
         // Interleave a due protocol Ping between frames (while not shutting down) so
         // multi-frame batches and consecutive large writes cannot delay Ping past WS_READ_TIMEOUT.
@@ -485,6 +494,14 @@ async fn send_batch(
                 return false;
             }
             *next_ping = tokio::time::Instant::now() + WS_PING_INTERVAL;
+        }
+        if let Some((_, queued)) = batch.first_reply.filter(|(reply, _)| *reply == index) {
+            let delay = queued.elapsed();
+            if delay >= SLOW_QUEUE_LOG_THRESHOLD {
+                log::warn!(target: "piik.domain", "{}", serde_json::json!({
+                    "event": "slow_channel_queue", "waitMs": delay.as_millis(),
+                }));
+            }
         }
         let written = !permit.semaphore().is_closed()
             && send_frame(socket, Message::Text(text), closing, budget, close_deadline).await;
@@ -514,13 +531,11 @@ async fn drive_ws_writer(
     loop {
         // A full queue aborts the socket. Only a graceful close drains
         // accepted frames and attempts a final WebSocket close frame.
+        let draining = close_deadline.is_some() || *closing.borrow_and_update();
         if budget.is_closed() {
             return;
         }
-        if close_deadline.is_some() || *closing.borrow_and_update() {
-            if budget.is_closed() {
-                return;
-            }
+        if draining {
             let _ = close_deadline.get_or_insert_with(|| tokio::time::Instant::now() + WS_SHUTDOWN_DRAIN);
             while let Ok(batch) = queue.try_recv() {
                 if !send_batch(&mut writer, batch, &mut closing, &budget, &mut close_deadline, &mut next_ping).await {
@@ -532,15 +547,8 @@ async fn drive_ws_writer(
         tokio::select! {
             biased;
             changed = closing.changed() => {
-                if budget.is_closed() { return; }
                 if changed.is_err() || *closing.borrow_and_update() {
-                    let _ = close_deadline.get_or_insert_with(|| tokio::time::Instant::now() + WS_SHUTDOWN_DRAIN);
-                    while let Ok(batch) = queue.try_recv() {
-                        if !send_batch(&mut writer, batch, &mut closing, &budget, &mut close_deadline, &mut next_ping).await {
-                            return;
-                        }
-                    }
-                    break;
+                    close_deadline = Some(tokio::time::Instant::now() + WS_SHUTDOWN_DRAIN);
                 }
             }
             _ = tokio::time::sleep_until(next_ping) => {
@@ -753,7 +761,14 @@ async fn delete_room(domain: &Domain, connection: Uuid, request: Request, id: St
         let deadline = tokio::time::Instant::now() + ROOM_REQUEST_WAIT;
         let Some((removed, answer)) = writer_result(&state, connection, request_id.clone(), Some(id.clone()), deadline, release, async {
             let Some(commands) = commands else { return Some(false) };
-            let Ok(slot) = commands.reserve().await else { return Some(false) };
+            // The directory already records the unfinished deletion. Expire an
+            // unsent retry, but keep settling a command the writer has taken.
+            let slot = tokio::select! {
+                biased;
+                _ = tokio::time::sleep_until(deadline) => return None,
+                slot = commands.reserve() => slot,
+            };
+            let Ok(slot) = slot else { return Some(false) };
             session::request(Ok(slot), |result| {
                 HostCommand::DeleteRetired { id: id.clone(), creator, result }
             }).await.ok()
@@ -763,13 +778,15 @@ async fn delete_room(domain: &Domain, connection: Uuid, request: Request, id: St
             if removed == Some(true) {
                 let before = hub.authority.clone();
                 let mut effects = hub.authority.finish_hosted_deletion(&id);
-                if hub.storage.save_room_removal(&hub.authority, &id).is_ok() {
+                if let Err(error) = hub.storage.save_room_removal(&hub.authority, &id) {
+                    storage::report_storage_error("finish-room-deletion", "domain-store", error.as_ref());
+                    hub.authority = before;
+                } else {
                     if answer {
                         effects.events.push((connection, Event::completion(request_id, Some(id), ReplyResult::Deleted { data_removed: true })));
                     }
                     return hub.apply(effects);
                 }
-                hub.authority = before;
             }
             if answer {
                 let result = match removed {
@@ -922,7 +939,9 @@ async fn session(mut socket: WebSocket, state: Domain, local_entry: bool) {
         Ok(Some(Ok(Message::Text(text)))) => text,
         _ => return,
     };
-    let mut request = match Request::parse_first(&text) {
+    let parsed = Request::parse_first(&text);
+    drop(text);
+    let mut request = match parsed {
         Ok(request) => request,
         Err(event) => {
             send(&mut socket, &event, &mut images, &mut domain_closing).await;
@@ -933,8 +952,7 @@ async fn session(mut socket: WebSocket, state: Domain, local_entry: bool) {
     let (events, queue) = mpsc::unbounded_channel();
     let (close, closing) = watch::channel(false);
     let close_writer = close.clone();
-    let mut client = Client::new(events, close);
-    client.encoder = piik_core::wire_images::SocketEncoder::for_join(&request.command);
+    let client = Client::new(events, close);
     let budget = client.budget.clone();
     let generation = state.turn(move |hub| {
         if *domain_closing.borrow() {
@@ -1071,7 +1089,10 @@ impl Domain {
                     .unwrap_or_else(|| Uuid::new_v4().to_string());
                 let mut authority = Authority::new(owner_key, ice_servers.clone())
                     .map_err(anyhow::Error::msg)
-                    .context("A new channel requires its local owner bootstrap key")?;
+                    .with_context(|| format!(
+                        "A new channel requires a local owner bootstrap key. Set PIIK_OWNER_KEY to a private value of 1 to {} bytes.",
+                        piik_core::wire::ID_BYTES
+                    ))?;
                 authority.set_room_creation_policy(initial_policy);
                 authority.set_hosting_mode(server_mode.unwrap_or(HostingMode::Lightweight));
                 authority
@@ -1102,6 +1123,7 @@ impl Domain {
             closing: watch::channel(false).0,
             tasks: tokio_util::task::TaskTracker::new(),
             origin,
+            last_origin_warning: Default::default(),
             address_check: Uuid::new_v4(),
             restores: None,
             ice_servers,
@@ -1190,14 +1212,15 @@ impl Domain {
         &self,
         metadata: DomainMetadata,
         credential: String,
-    ) -> anyhow::Result<Uuid> {
+    ) -> Result<Uuid, &'static str> {
         let ice_servers = self.ice_servers.clone();
         let mut authority = self.tasks.spawn_blocking(move || metadata.into_authority(ice_servers))
-            .await?.map_err(anyhow::Error::msg)?;
+            .await.map_err(|cause| crate::backup::storage_failure("prepare-domain-restore", &cause))??;
         self.turn(move |hub| {
-            anyhow::ensure!(hub.is_owner_credential(&credential), "forbidden");
-            authority.retain_room_storage_from(&hub.authority).map_err(anyhow::Error::msg)?;
-            hub.storage.replace(&mut authority).map_err(anyhow::Error::from_boxed)?;
+            if !hub.is_owner_credential(&credential) { return Err("forbidden"); }
+            authority.retain_room_storage_from(&hub.authority)?;
+            hub.storage.replace(&mut authority)
+                .map_err(|cause| crate::backup::storage_failure("restore-domain", cause.as_ref()))?;
             authority.set_transit_policy(hub.authority.transit_policy());
             authority.set_standby_scope(hub.authority.standby_scope());
             authority.set_room_scoped_presence(hub.authority.room_scoped_presence());
@@ -1255,14 +1278,17 @@ impl Domain {
 
     /// An explicit local operator action issues a bearer for the first Join.
     pub fn launch_ticket(&self) -> String {
-        // Allow time for an external browser to start and load the site.
-        const LAUNCH_TIMEOUT: Duration = Duration::from_secs(60);
-        let mut hub = self.hub.lock().unwrap();
-        let now = Instant::now();
-        hub.launch_tickets.retain(|_, expiry| *expiry > now);
-        let ticket = Uuid::new_v4().to_string();
-        hub.launch_tickets.insert(ticket.clone(), now + LAUNCH_TIMEOUT);
-        ticket
+        self.hub.lock().unwrap().launch_ticket()
+    }
+
+    /// The terminal shares its event loop with shutdown and cannot wait on a writer.
+    pub(crate) fn try_launch_ticket(&self) -> Option<String> {
+        Some(self.hub.try_lock().ok()?.launch_ticket())
+    }
+
+    /// Queue local operator requests without blocking the server's shutdown future.
+    pub async fn operator_launch_ticket(&self) -> String {
+        self.turn(Hub::launch_ticket).await
     }
 
     /// Private local bootstrap only; this value never enters client state.
@@ -1447,7 +1473,20 @@ mod tests {
             let Command::Join { owner_key, .. } = join.command else { unreachable!() };
             owner_key.unwrap()
         };
-        let first = domain.launch_ticket();
+        {
+            let hub = domain.hub.lock().unwrap();
+            assert!(domain.try_launch_ticket().is_none());
+            assert!(hub.launch_tickets.is_empty());
+        }
+        // Cancelling an IPC exchange while queued must not leave a ticket behind.
+        {
+            let _held = domain.turns.acquire().await.unwrap();
+            let queued = domain.operator_launch_ticket();
+            tokio::pin!(queued);
+            assert!(futures_util::poll!(&mut queued).is_pending());
+        }
+        let first = domain.operator_launch_ticket().await;
+        assert_eq!(domain.hub.lock().unwrap().launch_tickets.len(), 1);
         let second = domain.launch_ticket();
         assert_ne!(first, second);
         assert_eq!(redeem(&first), owner_key);

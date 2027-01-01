@@ -108,7 +108,6 @@ function syncThemeControl() {
     theme.replaceChildren(document.getElementById(`theme-${target}`).content.cloneNode(true));
     theme.dataset.target = target;
   }
-  theme.setAttribute('aria-label', theme.querySelector(`[lang="${root.lang}"]`).dataset.label);
   document.querySelector('meta[name="theme-color"]').content = getComputedStyle(root).getPropertyValue('--wall').trim();
 }
 theme.addEventListener('click', (event) => {

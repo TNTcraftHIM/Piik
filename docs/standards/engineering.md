@@ -18,7 +18,7 @@ and `mobile/`.
 | Root README, contribution and agent files | Project introduction and shared working constraints; detailed documents live in `docs/` |
 | Root npm manifests, Vite/Vitest config, `index.html` | Shared Browser build/test startup; root `LICENSE` is authoritative |
 | `public/` | Static assets shipped with the Browser application |
-| Root `.go-version` | Build toolchain of the independent tunnel helper in `mobile/cloudflared` |
+| Root `.go-version` | Build toolchain of the Android tunnel helper in `mobile/cloudflared` |
 | `cmd/piik-app` | Retained App guides and shared icon/Windows resource inputs |
 | `native/third_party` | Retained upstream source provenance and licenses used by Rust capture |
 | `site/` | Independently published introduction, film and reader documentation |
@@ -51,7 +51,7 @@ sibling `web/` tree without Node.
 | `crates/server/src/web.rs` | Shared static delivery, document cache policy and network entries; build-time compression belongs to `scripts/build-web.mjs` |
 | `src/client/components`, `locales`, `ui`, `src/shared`, shared media/control helpers | Product controls, presentation and localized copy reused by App, Server and previews |
 | `crates/android`, `mobile/android` | JNI runtime and Android permission/service ownership; reuse Native capture and shared App composition |
-| `mobile/cloudflared` | Overlay against its separately pinned upstream Go module; no Piik business core |
+| `mobile/cloudflared` | Android overlays for the pinned upstream Go module |
 
 [ADR-0016](../adr/0016-shared-rust-core.md) records the 3.0 framework. The
 [forwarding model](../research/channel-forwarding-plan.md),
@@ -110,8 +110,9 @@ owner before allocating or changing live state. An unsupported setting should
 use the existing operation rejection, without retiring an otherwise valid session.
 
 Shared wire limits belong to their Core modules. Web consumers import the
-checked mirror in `src/shared/core-limits.ts`; the WASM export checks its full
-set of values and units against Core.
+checked mirror in `src/shared/core-limits.ts`; a test compares its full set of
+values and units with the compiled Core. Code outside an awaited runtime reads
+the mirror and never calls into WASM.
 
 Intersect peer capabilities with local support and budgets. Resource allocation
 still requires authorization. Detect optional platform support from actual
@@ -141,7 +142,7 @@ advance channel-owned routing deadlines.
 | Native room host | Native opens the admitted SQLite-backed room | durable Core transaction before confirmed reply | room/session/process retirement closes resources while retaining saved room data |
 | Screen/camera publication | the selecting page acquires capture and publication leases | current source, plan and decoded-delivery proof | stop/replacement/page loss retires its captures and affected media/input leases |
 | Room voice | Browser capture and explicit room participation | current voice publication and playback ownership | leave/page retirement releases the relevant voice resources; a floating tool's closure does not leave voice |
-| Floating room tool | `ChannelRoomTool` presents existing conversation/couch/voice controls | current window/document owns presentation | closure returns the tool to the page; session retirement closes its detached surface |
+| Floating room tool | `ChannelRoomTool` opens another view of the same room, draft and voice session | each view owns its focus, search and scroll position | closing the tool retires its view and leaves the page open. Session retirement closes the detached window |
 | App hosting and capture | App service admits a site and starts Native hosting; the page separately selects capture | exact approved origin, room namespace and page capture lease | App shutdown ends its hosts; page loss stops its own captures without ending independent App hosting |
 | Android runtime | service starts the Rust App through JNI; system consent supplies capture capability | current runtime and original pending permission/capture request | Stop/service retirement closes that runtime; Activity navigation does not replace it |
 | Native physical peer | admitted transport lease creates RTC/socket/media resources | current physical pair and library-owned connection state | lease replacement or shutdown retires only those resources |
@@ -160,24 +161,30 @@ Test limits, animation timers and polling intervals are outside this index.
 | --- | --- | --- |
 | Open a site on desktop or Android | `verify_launcher_site` in `app.rs` | After proxy and client setup, an external open gets 15 s from request through the complete `/healthz` marker. Local and bookmark checks get 5 s when required. Verification failure blocks approval. Window dispatch and Join follow separately. |
 | Manage an address | `AppLauncherPage.tsx`, `app_cloudflared.rs`, `app_domain.rs` | The launcher aborts each management request after 20 s. Tunnel registration follows the provider. The 2 s check for a different channel at a proposed address rejects only a confirmed mismatch. |
-| Publish through Piik Tunnel | `app_tunnel.rs`, `tunnel_protocol.rs`, `tunnel_server.rs` | Control requests (`POST /v1/channel`, `DELETE /v1/channel`) and tunnel setup use 20 s. Upstream response headers use 15 s (`30 s` upload idle timeout on streaming bodies). Keepalive sends ping every 25 s with a 15 s pong deadline; graceful close allows 2 s. Transient failures back off from 1 s up to 60 s with full jitter (or `Retry-After` up to 300 s), resetting after 60 s stable. |
+| Publish through Piik Tunnel | `app_tunnel.rs`, `tunnel_protocol.rs`, `tunnel_server.rs`, `web.rs` | Control requests (`POST /v1/channel`, `DELETE /v1/channel`) and tunnel setup use 20 s. Uploads allow 30 s of inactivity and upstream response headers have 15 s. A blocked HTTP/1 write on the standalone tunnel listener closes that connection after 30 s without progress. The write timer ends on WebSocket upgrade. Keepalive sends ping every 25 s with a 15 s pong deadline. Graceful close allows 2 s. Transient failures back off from 1 s up to 60 s with full jitter (or `Retry-After` up to 300 s), resetting after 60 s stable. |
 | Open a Server owner link | `owner_link.rs`, `domain.rs` | Each end allows 5 s for local link exchange after connection. The ticket expires 60 s after issue unless consumed on first Join. |
 | Start from a mirror | `asset-loader.ts`, `mirrorStallMs` in `build-external-shell.mjs` | Fall back to the site after 2.5 s waiting for CSS. If CSS loads, each new mirror file resets the startup wait of 3 s plus the transfer time of the largest gzipped script at 150 kbit/s. A stall triggers fallback. |
 | Fetch verified WebAssembly | `lib/verified-asset.ts` | After 10 s awaiting mirror headers or any next read, abort the mirror attempt and try the site copy. |
-| Join a channel | `channel/session.ts`, Server `domain.rs` | The Browser adds no overall connect or Join timer. After upgrade the Server waits 10 s for the first frame, which must be text. This can include the first App profile lookup. A retry skips that lookup. |
-| Keep the channel open | Server `domain.rs` | Ping runs every 5 s and each write gets 16 s; reads wait up to 26 s (`ping + write + 5 s` grace). Timeout retires the socket. Graceful shutdown allows 5 s to drain in-flight and queued writes before Close. |
-| Connect Native signaling | Native `session.rs` | 20 s to open the socket, then 20 s from each received frame including queue capacity waits. Writes get 5 s each. Failure ends the attempt. |
+| Join a channel | `channel/session.ts`, Server `domain.rs` | The Browser adds no overall connect or Join timer. It joins at once and loads the room runtime beside the Join. What needs the runtime waits for it before its own clock starts, and a forwarding plan is held until then, neither granted nor refused. Until then the page also tells its rooms that it has no capacity, so they look for another relay. While the runtime downloads, the first history's long wait offers a retry that replaces the download. A runtime that cannot be loaded closes the session. After upgrade the Server waits 10 s for the first frame, which must be text. This can include the first App profile lookup. A replacement socket skips that lookup. A session sends a one-time launch ticket at most once. After a failed launch it can retry with an existing identity. Without a valid saved identity the user needs a fresh owner link. |
+| Keep the channel open | Core `wire.rs`, Server `domain.rs` | Server pings every 5 s. Server and Native allow 16 s per write and 26 s between received frames (`ping + write + 5 s` grace). Timeout retires the socket. Graceful shutdown allows 5 s to drain in-flight and queued writes before Close. |
+| Connect Native signaling | Native `session.rs` | Allow 20 s to open the socket. The acknowledged Leave has a separate 5 s budget. Waiting for input queue space takes at most 20 s and counts against the read deadline. After EOF, admitted work has 20 s to drain. Failure ends the attempt. |
 | Recover a session | Core `identity.rs` | After 20 s disconnected, a session can expire when no peer witnesses it. Client reconnect attempts can continue. |
-| Send a command | `channel/session.ts`, `remote.rs`, `lib.rs`, `use-channel.ts` | With `answersEveryRequest: true`, tracked Domain requests stay open until settled on that connection (the Domain bounds room-writer handoffs at 60 s and returns `unknown_outcome`), while conversation commands (`30 s`) and `checkLiveness()` probes (`30 s`, sent every `30 s` while visible) keep Browser timers. Against older servers without the capability, tracked Browser requests expire at `10 s` (voice/publish/control) or `30 s` (conversation, `profiles`, `create_room`). |
+| Send a command | `channel-requests.ts`, `remote.rs`, `lib.rs` | With `answersEveryRequest: true`, tracked Domain requests stay open until settled on that connection. The Domain bounds room-writer handoffs at 60 s and returns `unknown_outcome`. The Browser always allows 30 s for a conversation command, starting when it leaves after the room runtime is ready. With older servers the Browser also allows 30 s for `profiles`, `create_room` and `removable_rooms`, and 10 s for other tracked requests. |
+| Check Browser liveness | `use-channel.ts`, `channel-connection.ts`, `channel-requests.ts` | Every 30 s a visible, connected page can send an empty `profiles` request. It skips a probe while one is pending or the socket still has buffered data. The probe has a 30 s reply deadline even with `answersEveryRequest`. Hiding the page cancels the probe. |
 | Accept a room invitation | `acceptInvitation` in `channel/session.ts` | After welcome, waiting for an existing entry action on the same room (`waitForState`) keeps a fixed 10 s limit. The new `enter_room` request follows the Domain command policy above (`10 s` against older servers without `answersEveryRequest`); a timeout or `unknown_outcome` keeps the current invitation available for retry. |
 | Restore a backup | `admitArchive` and `waitForState` in `channel/session.ts` | Archive admission waits until matching Welcome, session closure or cancellation (with a manual reconnect option offered after 10 s when replaceable). Each subsequent state wait gets its own 10 s. Expiry rejects that step. Storage work has no shared 10 s limit. |
 | Establish voice or screen transport | Browser WebRTC, Native `peer/preparation.rs` and `peer/turn.rs` | RTC owns ICE outcomes. Native allows 5 s per STUN source lookup, 5 s for ordinary UDP preparation after observations, and separate 5 s waits for TURN lookup and stream connection. Other paths can remain available after a candidate fails. |
+| Await Browser RTC statistics | `webrtc/connection-operation.ts`, `lib/debug.ts` | A live snapshot used by negotiation or a sampling loop gets 1 s. Missing data stays unknown. With two overdue reads on one object, further samples skip that object until a read settles. A late report cannot complete a later sample. |
+| List sources or request a preview | Native `capture/picker.rs`, `capture/preview.rs` | On Windows each catalog or preview worker exchange gets 10 s after launch. The preview frame wait gets 2 s on Windows and macOS. On Windows that wait falls within the exchange. |
 | Prepare Browser encoding | `video-codec-preflight.ts`, `browser-encoding-producer.ts`, `browser-encoding-pool.ts` | The automatic codec probe gets 4 s including negotiation. Local encoder connection setup fails after 8 s. An unused optional selection can retire after 5 s ready. |
+| Start a Native share | Native `media/local/encodings.rs` | When VP8 fallback is available, the initial H.264 encoder gets 4 s to produce a first frame. On Android the wait starts after capture input arrives. If the wait expires while capture is still active, the App tries VP8. The 4 s limit applies only to the initial H.264 attempt. |
 | Receive a shared picture | Core `publication.rs` | Each active preparation gets 20 s for first frame delivery. Expiry retires that attempt and preserves unrelated pictures, voice and shared connections. |
-| Open a shared video | `watch-resource.ts`, `watch-media.ts`, `app_page.rs` | After service worker registration, allow 10 s for control. Format detection, native playlist inspection, App page replies and reader requests each get 5 s. Reader timing starts after slot acquisition. Player reads follow the player's cancellation and retry policy. |
+| Edit a live Native share | Native `media/local/encodings.rs`, Core `SCREEN_PREPARE_MS` | Starting with the first candidate's output wait, all required layers share the 20 s picture preparation budget. If the candidate fails to supply a required frame by that deadline, Native discards it, keeps the current share and reports `capture_edit_no_frame`. The deadline excludes room confirmation and worker shutdown. A generic `request_timeout` means the reply did not arrive in time. It does not establish a codec failure or tell the caller whether the change took effect. |
+| Open a shared video | `watch-resource.ts`, `watch-media.ts`, `app_page.rs` | A video received from peers waits for the room runtime before its player starts any of these limits. After service worker registration, allow 10 s for control. Format detection and App page replies each get 5 s. The next missing range of each worker fetch gets 5 s once it has a slot and all earlier ranges have arrived. Player reads follow the player's cancellation and retry policy. |
+| Fetch website video through the App | Server `app_page/media_network.rs` | Allow 15 s to connect and 30 s per read. |
 | Open PeerTube | `watch-peertube-media.ts` | 20 s to resolve the URL, then 20 s for the embedded API to become ready. Each unanswered call fails after 5 s. |
 | Check connectivity | `site-health.ts`, `lib/self-check.ts` | Connection help allows 5 s for the current site's complete marker. Problem reports allow 5 s each for site and ICE probes. Expiry ends the check and leaves the channel alone. |
-| Collect diagnostics | `lib/debug.ts`, `app_diagnostics.rs` | Browser version and snapshot collection each allow 1 s. The App shares 5 s across a Native snapshot and its collectors. Missing results can appear as timeouts in a partial report. |
+| Collect diagnostics | `lib/debug.ts`, `app_diagnostics.rs` | Browser version and snapshot collection each allow 1 s. The App shares 5 s across a Native snapshot and its collectors. Missing results can appear as timeouts in a partial report. The linked report WebSocket has a separate 30 s limit for the entire exchange, including delivery to the reader. |
 | Check releases | `release-update.ts`, `release.rs`, website `release-history.js` | The App notice allows 3 s per provider and the Rust checker 5 s per provider, including pagination, before fallback. Website history allows 5 s per request. |
 
 ## Source Index
@@ -204,7 +211,7 @@ the [introduction design](./public-introduction.md) and the [website runbook](..
 | Shared UI, copy and previews | [components](../../src/client/components), [locales](../../src/client/locales), [UI primitives](../../src/client/ui), [catalogue](../../src/client/pages/TooltipPreviewPage.tsx) |
 | Web build, compression and delivery | [shared builder](../../scripts/build-web.mjs), [Rust static service](../../crates/server/src/web.rs), [frontend entry](../../src/client/main.tsx) |
 | Configuration, updates and packaging | [Server/App guide](../../crates/server/README.md), [Rust release checks](../../crates/server/src/release.rs), [deployment](../deployment.md) |
-| Desktop and Android tunnel helper | [Cloudflared owner](../../mobile/cloudflared/README.md), [shared builder](../../scripts/cloudflared.mjs) |
+| Desktop and Android tunnel helper | [Cloudflared owner](../../mobile/cloudflared/README.md), [desktop download and Android build](../../scripts/cloudflared.mjs) |
 | Public website, film and guides | [site](../../site), [website builder](../../scripts/build-website.mjs), [documentation ownership](./documentation.md) |
 
 ## Failure Boundaries
@@ -331,6 +338,12 @@ Apply each pattern where its condition occurs in the affected flow.
 - Apply backpressure at the resource owner so valid bursts can proceed without
   making unrelated clients wait. Retire a network recipient that exceeds its
   explicit output budget through the existing connection lifetime.
+- Scope `:has()` to the component that owns the state. Keep long lists
+  outside its search where possible. Target a component class or inherit
+  a local custom property. Name known siblings instead of using `* + *`.
+  Broad matches can make a local change restyle the whole page. On a
+  populated page, check style recalculation when typing, toggling a control,
+  loading earlier rows, appending a row and confirming a send.
 - Deployment configuration describes available services; room preferences
   request allowed behavior. The server enforces the policy even when a client
   requests more. The UI retains the same controls and explains locked choices.

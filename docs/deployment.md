@@ -11,9 +11,11 @@ deployment record.
 
 This guide covers the 3.0 Server.
 `release-server.sh` updates an existing Rust deployment with bare-metal nginx or Caddy,
-nftables, and application port 8787. Moving from 2.x needs a [separate installation](#keep-2x-and-30-installations-separate).
-Another proxy, firewall owner, application port or first installation needs its own scoped
-bootstrap/updater; do not call this wrapper generic.
+nftables and an HTTP listener reachable at `127.0.0.1`. The wrapper probes port
+8787 by default. For another port, pass the service's [`PIIK_PORT`](#atomic-cutover)
+to the wrapper. Moving from 2.x needs a [separate installation](#keep-2x-and-30-installations-separate).
+A first installation, a different proxy or a different firewall owner needs a
+separate setup or update procedure.
 Its firewall check compares the nftables ruleset without traffic counters; it
 does not depend on a particular table name. Coordinate other firewall writers
 outside the cutover window. See [nft output options](https://netfilter.org/projects/nftables/manpage.html).
@@ -127,9 +129,10 @@ For an authorized isolated trial, copy the template outside the checkout as
    rolling strategy and briefly disconnect the single Machine's participants.
 
 The persistent mount retains the image's `/home/nonroot` data location and
-UID/GID 65532. Fly's writable ephemeral root supplies `/tmp` for backup and
-restore staging; durable data never belongs there. Verify a room backup/restore
-to establish both directories' actual permissions before acceptance.
+UID/GID 65532. Room backup snapshots, restores and room copy imports use
+the persistent data volume for staging. Allow space there for a room snapshot,
+the uploaded ZIP and database installation. Verify write access by backing up
+and restoring a room before acceptance.
 [Fly Volumes](https://docs.fly.io/volumes/overview) survive restarts and deployments
 but remain tied to their physical host. Keep private independent backups; provider
 snapshots alone do not establish recovery.
@@ -209,9 +212,10 @@ Standalone Servers and Piik App default to `PIIK_ASSET_BASE=self` and serve all 
 their own origin; see [external asset mirrors](../crates/server/README.md#public-origin-and-udp).
 
 App assembly runs on its target platform and builds the Rust runtime with
-capture enabled. Install the Go version in [`.go-version`](../.go-version)
-for `--with-tunnel` and for desktop release packages. Both use the
-[shared cloudflared builder](../mobile/cloudflared/README.md).
+capture enabled. Desktop assembly with `--with-tunnel` and desktop release
+packages use the [official cloudflared binary](../mobile/cloudflared/README.md)
+for optional Cloudflare Quick Tunnels. Piik Tunnel remains the default.
+Only the Android helper build needs Go.
 
 ```sh
 node scripts/assemble-app.mjs \
@@ -236,8 +240,8 @@ desktop entry under `share/`. On macOS, [Apple's bundle layout](https://develope
 keeps the Mach-O App and its helper in `Contents/MacOS/` and the icon, `web/`,
 notices and `REVISION` in `Contents/Resources/`. Moving the `.app` keeps them together.
 
-The Mac build applies an ad hoc signature to the locally built helper, then
-to the complete app. The static check runs `codesign --verify --deep --strict`
+The Mac build verifies the helper's existing signature and applies an ad hoc
+signature to the outer app. The static check runs `codesign --verify --deep --strict`
 on the extracted bundle. This checks integrity. It provides no Developer ID
 or Apple notarization. Check the first Finder launch separately on a Mac
 using a browser download with its quarantine attribute intact.
@@ -251,8 +255,8 @@ node scripts/package-app-candidate.mjs \
   /outside/repository/app-candidate
 ```
 
-The wrapper verifies the pinned cloudflared source archive, builds the helper
-and the target App with its integrated capture adapter, executes every packaged
+The wrapper verifies the pinned cloudflared release asset, builds the target
+App with its integrated capture adapter, executes every packaged
 runtime from the extracted ZIP, and emits one `.zip` plus its SHA-256 file.
 
 Existing assembled or extracted App directories can be inspected independently:
@@ -416,14 +420,34 @@ while an active read snapshot is held, truncating old WAL frames may wait until
 that snapshot exits. Restart restores saved identities,
 room policy and confirmed history; live participants, routes and media reconnect.
 
+**Backing up a Compose installation.** The supplied Compose file mounts
+`piik3-data` at `/home/nonroot` and a separate temporary volume at `/tmp`.
+
+1. In the original project, run `docker compose stop piik` and confirm a clean
+   exit. Keep the original volume. Take a private snapshot of the whole
+   data volume, including hidden directories, with numeric ownership and
+   permissions preserved. Record the image digest and secure the matching
+   configuration separately.
+2. Restore into an empty, isolated volume. From inside the container, the
+   Server runs as `65532:65532` and needs write access to the data directory
+   and databases. If present, `.operator` must belong to UID 65532 and deny
+   all group and other access (normally `0700`). Check these permissions
+   in the restored volume before starting the Server.
+3. Start the same image against the restored volume with public access
+   blocked. Check `/healthz` for `piik-channel`, verify the original channel
+   and rooms, then test a write in a disposable room and reopen it after
+   restarting. Follow [Recovery](#recovery) before reopening access. Keep
+   only one copy serving the channel.
+
 The optional self-hosted Piik Tunnel server (`piik-server tunnel`) requires its
 own separate `PIIK_DATA_DIR` (`relay.sqlite` in `WAL + synchronous=FULL` mode
 and `relay.lock`—filenames retained for storage compatibility) and listening
 port, exposes `/healthz` (`piik-tunnel`) on its control host, assigns short
 random subdomains (starting at 6 characters and lengthening automatically on
-collisions while preserving existing 16-character records), enforces a default
-`10/min` registration limit per IP, supports local operator revocation
-(`piik-server tunnel revoke <channel-id-or-origin>`), and keeps permanent
+collisions while preserving existing 16-character records) and limits registration
+attempts. The defaults are 10 per minute per IPv4 address or IPv6 `/64` and
+40 per minute across each IPv6 `/48`. The server supports local operator revocation
+(`piik-server tunnel revoke <channel-id-or-origin>`) and keeps permanent
 tombstones for explicitly retired channels (`retired_channel` preserving
 `key_digest`) so a retired subdomain or channel key is never reused. Public
 tunnel servers can also serve their configured Web bundle directly (`--web-dir`

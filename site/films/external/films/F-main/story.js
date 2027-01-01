@@ -1,137 +1,144 @@
-// F-main · the film's clock. 120 BPM: a beat is 0.5 s, a bar 2 s, a phrase 4 bars. Every beat of the script is a row
-// of PLAN: its name and its length in bars. A beat's events are offsets from its start, so a beat that gets one more
-// bar moves everything after it, the music map included (TIMING below, which the score is arranged from). Nothing
-// here knows a language.
+// F-main · the clock, on our own band (41.2 s).
+// 128 BPM: a beat is BAR / 4 (0.46871 s), an eighth 0.23435 s, film 0 on a downbeat. Every stretch of the story is a
+// row of PLAN with its length in bars; its events are offsets from its start in beats, eighths and sixteenths, so a
+// row that gets longer moves everything after it, the music map included (TIMING below). Nothing here knows a language.
+//
+// The story: three friends, three famous moments, three cuts, each peak on a beat at the centre of the frame and each
+// bigger than the one before: 阿点's last stroke is the Mona Lisa's smile, and the painting winks; at the pier 小圆
+// films the sea and a seagull snatches her fries; 阿团's view whips round a full 360 onto the fifth robot and the
+// no-scope headshot lands (the kill emblem's fifth, the hit stop). The camera pulls back from his screen onto him, he
+// springs up, 快看！, points at his game; his hand drops to the mouse, the camera follows it to his laptop, where
+// Piik's window opens, and in on 开始分享 as he clicks it; on the downbeat the share bursts: his game, still running,
+// flies out of his screen onto the wall as the window grows into the room page round it, Piika out, 交给 Piik！ and
+// 免费 stamped beside it. He copies the invitation and throws its paper plane himself; his three friends drop onto the
+// couch with their devices; in the four homes the same headshot lands on the same frame (低延迟); back on the couch
+// 再来一个！ and the fifth headshot lands live (the emblem's ring gold, the climax, the cheer row's first downbeat).
+// 小圆 at the pier again: she shares her phone's camera, and the pier lands on the wall beside his game. Four feature
+// cards; everything listed round the room page alone (一个 Piik，全都有。, ¥0); the full couch; the last page on the
+// song's ending.
 
-// [name, bars]
+// [name, bars] (the last row runs to the end of the film, DURATION)
 const PLAN = [
-  ['hook', 2], ['fuss', 2], ['arrive', 2], ['link', 1.5], ['seat', 1.5], ['share', 1], ['delay', 3],
-  ['anyone', 2], ['phone', 1], ['voice', 1], ['chat', 1], ['sync', 2], ['help', 1.5], ['party', 1.5],
-  ['danmaku', 1], ['tomato', 1], ['popout', 2], ['stop', 1], ['poster', 4], ['last', 2], ['end', 3],
+  ['hook', 2], ['arrive', 1], ['link', 1], ['devices', 1], ['watch', 1], ['cheer', 1], ['phone', 1],
+  ['multi', 1.5], ['remote', 3], ['together', 1.5], ['voice', 2], ['list', 2], ['last', 1], ['end', null],
 ];
-/**
- * Bars added to beats that needed more time: phone, voice and chat each had a said or small line standing less than
- * 0.3 s past the reading rule; help's request could not be told apart. The fuss's half bar holds Piik's icon big,
- * then Piika out of it in a pose.
- */
-export const EXTRA = { fuss: 0.5, phone: 1, voice: 1, chat: 1, help: 1 };
+/** The film's length (s): the song's ending, its last ring and the held last page, on a whole frame at 60. */
+export const DURATION = 2474 / 60;
 
-const BAR = 2;
-/** B[name]: the beat's start in film seconds; LEN[name]: its length in seconds. */
+export const BAR = 1.87483;
+/** A beat, an eighth and a sixteenth of the music (s). */
+export const BEAT = BAR / 4, EIGHTH = BEAT / 2, SIXTEENTH = BEAT / 4;
+/** B[name]: the row's start in film seconds; LEN[name]: its length in seconds. */
 export const B = {}, LEN = {};
 {
   let t = 0;
   for (const [name, bars] of PLAN) {
     B[name] = t;
-    LEN[name] = (bars + (EXTRA[name] || 0)) * BAR;
+    LEN[name] = bars == null ? DURATION - t : bars * BAR;
     t += LEN[name];
   }
   B.done = t;
 }
-/** The end of a beat. */
+/** The end of a row. */
 export const END = name => B[name] + LEN[name];
-export const DURATION = B.done;
 /** The length (s) of the mascot's one-shot gesture (site/assets/brand-motion.css, `is-once`), which ends on the wink. */
 export const BRAND_ONCE = 1.6;
 
 // ---------------------------------------------------------------- events (film seconds)
-const h = B.hook, f = B.fuss, a = B.arrive, l = B.link, se = B.seat, sh = B.share, d = B.delay;
+const h = B.hook, a = B.arrive, l = B.link, d = B.devices, w = B.watch, c = B.cheer, ph = B.phone;
+const mu = B.multi, r = B.remote, tg = B.together, v = B.voice, li = B.list, la = B.last, en = B.end;
+const bt = k => k * BEAT, e8 = k => k * EIGHTH, s16 = k => k * SIXTEENTH;
 export const T = {
-  // 1 hook: the game's highlight, close on his screen, an explosive opening: the hero launched mid-air at 0, a
-  // chain of six gems on the sixteenths, the dive onto the giant gem and its smash (land); 阿团 jumps up, 快看！ once
-  // the camera is back on him (look); the empty couch; three far homes
-  coins: [h + 0.125, h + 0.25, h + 0.375, h + 0.5, h + 0.625, h + 0.75], land: h + 1.0, look: h + 1.25, turn: h + 2.0,
-  cards: [h + 2.5, h + 3.0, h + 3.5],
-  // 2 the fuss: a wall of five stamps between 阿团 and the friends, one a half beat, the slump with the last; Piik's
-  // icon pops up in place on his screen (iconPop) and its name is stamped under it a sixteenth later (iconName); the
-  // line 隆重介绍 lands (introSay); the icon is held big and clean until the first click; on the second (clickB, an
-  // eighth later) it bursts and Piika springs out of it (piikaOut) with the line's Piik！ and lands in its hero's pose:
-  // the savior of the day, announced
-  stamps: [f + 0, f + 0.5, f + 1.0, f + 1.5, f + 2.0], tangle: f + 2.0, slump: f + 2.0, iconPop: f + 2.75, iconName: f + 2.875,
-  introSay: f + 3.0, clickA: f + 3.75, clickB: f + 4.0, piikaOut: f + 4.0,
-  // 3 the arrival (music in on the blast): Piika's wave blows the wall away (blast), the launcher, 启动, 创建第一间房间,
-  // the room. The launcher's own headline stands a full reading time before the camera pushes in on 启动; the room
-  // stands alone from its slap to the end of the beat, Piika hops to the couch arm as the camera opens
-  blast: a, launcher: a + 0.2, startClick: a + 1.5, createShow: a + 1.7, createClick: a + 2.25, room: a + 2.5,
-  piikaArm: a + 3.9,
-  // 4 the link: the link button and the invitation (邀请朋友), 复制免密邀请, the planes, each card hit and tapped, the room
-  // opening on each friend's device
-  linkClick: l, copyClick: l + 0.5, copied: l + 0.75, plane: l + 1.0, planeHit: [l + 1.5, l + 1.75, l + 2.0], pageLit: [l + 1.75, l + 2.0, l + 2.25],
-  // 5 the friends come in with their devices; the cards go to the corners
-  seat: [se, se + 0.5, se + 1.0], cardsAway: se + 1.0, wave: se + 1.5,
-  // 6 开始分享, the picker, the sound, the picture lands for everyone
-  shareClick: sh, picker: sh + 0.08, cardClick: sh + 0.5, soundClick: sh + 1.0, pickerOut: sh + 1.2, shareLand: sh + 1.5,
-  // 7 the delay: four homes close on the faces, one instant: 阿团's key on the shot, the four answer on the same frame,
-  // cheer, and the homes give way to the one room (each panel folds into its person's place, the couch cheers)
-  homesIn: d, jump: d + 0.5, duck: d + 1.5, dbl: [d + 2.5, d + 2.75], charge: d + 3.0, still: d + 3.5, shot: d + 4.0,
-  cheer: d + 4.5, homesOut: d + 4.75, back: d + 5.0,
+  // 1 the hook, three cuts: 阿点's last stroke, the Mona Lisa's smile, and its wink (drawn); the cut to 小圆 at the pier
+  // (cuts[0]); the seagull snatches her fries at the frame's centre (bang); the cut into 阿团's game, first person, his
+  // view still whipping round (cuts[1]); the 360 stops with the fifth robot in his crosshair (brink); the no-scope
+  // headshot, the kill emblem's fifth (payoff, the band's first brass hit); the hit stop's end, the camera back on him
+  // (hold); he springs up (leap); 快看！ to his friends, an eighth early (shout), his mitt at his screen (turn); his
+  // hand drops to the mouse and the camera follows it to his laptop, where Piik's window opens (mouse); his click on
+  // 开始分享, close (shareClick)
+  drawn: h + bt(1), cuts: [h + e8(3), h + e8(5)], bang: h + bt(2), brink: h + bt(3), payoff: h + bt(4), hold: h + bt(4) + e8(1),
+  leap: h + bt(5), shout: h + bt(6) - e8(1), turn: h + bt(6), mouse: h + bt(7), shareClick: h + bt(7) + e8(1),
+  // 2 the arrival (the downbeat): the share bursts, his running game flies out of his screen as Piik's window grows into
+  // the room page round it, Piika out, 交给 Piik！ (blast = piikaOut); Piika lands on the desk (room); the page lands on
+  // the wall over the empty couch and 免费 is stamped beside the title (onWall); Piika hops onto the couch's arm
+  // (piikaArm)
+  blast: a, piikaOut: a, room: a + e8(1), onWall: a + bt(1), piikaArm: a + bt(3),
+  // 3 the link: the link button and the invitation, 复制邀请; the friends' three homes pinned up over the empty seats a
+  // sixteenth apart (cards); the paper plane folds out of the button into his hand and he throws it (plane); each card
+  // hit and tapped, the room opening on each friend's device
+  linkClick: l, copyClick: l + s16(3), copied: l + bt(1), cards: [l + bt(1), l + s16(5), l + e8(3)],
+  plane: l + e8(3), planeHit: [l + s16(9), l + s16(10), l + s16(11)], pageLit: [l + s16(10), l + s16(11), l + bt(3)],
+  // 4 the devices: the friends drop onto the couch with their devices (seat), the cards go to the corners, a wave
+  seat: [d, d + e8(1), d + bt(1)], cardsAway: d + bt(1), wave: d + bt(2),
+  // 5 watch: the four homes slide in and stand, each device on his shooter (homesIn); the fourth headshot on the four
+  // screens on the same frame, the four cheer on that frame, 超低延迟 lands on it (same); the homes stand under it, then
+  // fold back into the couch (homesOut) and the room is back (back2, the jeer); the couch eggs him on (jeer): 再来一个！
+  // from two friends on the eighths before the fifth (bullets)
+  homesIn: w, same: w + bt(1), homesOut: w + bt(2) + e8(1), back2: w + bt(3),
+  jeer: c - e8(2), bullets: [c - e8(2), c - e8(1)],
+  // 6 the cheer: the fifth headshot lands live, the kill emblem's ring gold in his share, the couch up (fifth: the
+  // climax);
+  // 牛！ and 爆头！ fly over the eruption after it (cheers), with 边看边起哄！
+  fifth: c, cheers: [c + e8(1), c + e8(2)],
+  // 7 掏出手机，也能秀一把！: 小圆 at the pier, the gulls about, her phone on the room page (phoneIn); her tap on 开始分享
+  // (phoneTap); her tap on 摄像头 (camPick); the cut back to the room (phoneCut); her camera's picture of the pier lands
+  // on the wall beside his game, a gull landing in front of her lens, the couch laughing (phoneUp)
+  phoneIn: ph, phoneTap: ph + bt(1), camPick: ph + bt(1) + e8(1), phoneCut: ph + bt(2) - s16(1), phoneUp: ph + bt(2),
+  // 8 全员同屏！: in the window his tile and hers go to the grid, then 阿点's Mona Lisa and 大聪明's fight slide in beside
+  // them (tilesIn); 阿点's tap on 大聪明's fight, where he is losing, opens it big (focusClick)
+  multi: mu, tilesIn: [mu + e8(1), mu + bt(1), mu + e8(3)], focusClick: mu + bt(3),
+  // 9 打不过？我来！: the same fight zoomed in, his fighter at a sliver (remote); her pointer onto his fight, asking
+  // (hand); he holds his controller out to her and it turns her purple, control given (letGo); she catches it (take);
+  // their flurry comes and she parries it, three blows on the thirty-seconds before her combo (parries); her combo
+  // (combo) and the K.O. (ko2); the window opens to the full frame on him, ……刚才不算！ (sulk); the couch laughs
+  // (laugh); the tomato flies (tomato) and lands on him (splat)
+  remote: r, hand: r + bt(1), letGo: r + bt(2), take: r + bt(2) + e8(1), parries: [r + s16(10.5), r + s16(11), r + s16(11.5)],
+  combo: [r + bt(3), r + bt(3.5)], ko2: r + bt(4),
+  sulk: r + bt(7), laugh: r + bt(9), tomato: r + bt(10), splat: r + bt(11),
+  // 10 一起追剧！: 小圆's tap starts her cartoon on the stage and on every device (film); her pause (pause); her play (play)
+  film: tg, pause: tg + bt(2), play: tg + bt(4),
+  // 11 开黑随时聊！: each puts a headset on in turn and joins the voice (joins: 阿团, 阿点, 小圆, 大聪明); a late friend
+  // joins and pops onto the couch (join)
+  voice: v, joins: [v, v + e8(1), v + e8(2), v + e8(3)], join: v + bt(3),
+  // 12 一个 Piik，全都有。: the room page alone on the frame, big and veiled a little (list); ten chips pop round it,
+  // one a sixteenth, and the bar's last beat is a breath (chips); the line lands on the second bar's downbeat (allSay);
+  // the ¥0 tag slaps onto the page's corner a beat later (price); the wall holds to the row's end
+  list: li, chips: Array.from({ length: 10 }, (_, k) => li + s16(2 + k)), allSay: li + bt(4), price: li + bt(5),
+  // 13 the full couch: the last line (lastSay)
+  lastSay: la,
+  // 14 the last page: it rises over the couch (endCard); Piika jumps onto it from the couch's arm, landing with the
+  // slogan, and hops on the next beat (endHops); the two usage rows pop an eighth apart (uses); Piika turns into the
+  // mark (toMark); piik.tv lands on the song's first ending hit (site); the fine print an eighth later (fine: every
+  // word in place); the mark's standard gesture follows once, placed so its wink (38 % in) lands on the second ending
+  // hit (wink); then the page stands still to the end
+  endCard: en, endHops: [en + bt(1), en + bt(2)], uses: [en + bt(2), en + bt(2) + e8(1)], toMark: en + bt(3),
+  site: en + bt(4), fine: en + bt(4) + e8(1), wink: en + bt(6),
 };
-{
-  const an = B.anyone, ph = B.phone, vo = B.voice, ch = B.chat, sy = B.sync, he = B.help, pa = B.party;
-  const dm = B.danmaku, to = B.tomato, po = B.popout, st = B.stop, ps = B.poster, la = B.last, en = B.end;
-  Object.assign(T, {
-    // 8 anyone shares, watch whom you like
-    drawShare: an, camShare: an + 0.5, reflow3: an + 0.5, yuanWatch: an + 1.5, dianWatch: an + 2.0, congFocus: an + 2.5,
-    threeLit: an + 3.0,
-    // 9 a phone shares too
-    phoneShare: ph + 0.5, phoneLand: ph + 2.0, phoneWow: ph + 2.5,
-    // 10 voice: three join, one a beat; then a small exchange told by the rings, one turn a beat:
-    // 阿点 says something, 小圆 answers, 大聪明 laughs, all three laugh
-    voiceJoin: [vo + 0.5, vo + 1.0, vo + 1.5], voiceTalk: vo + 2.0, voiceTurns: [vo + 2.0, vo + 2.5, vo + 3.0, vo + 3.5],
-    // 11 chat: a message, a picture, a file, one every two beats
-    msgSend: ch + 0.5, imgDrop: ch + 1.5, fileDrop: ch + 2.5, glance: ch + 3.0,
-    // 12 watch together; pause for everyone
-    syncUrl: sy, syncStart: sy + 0.5, video: sy + 1.0, pause: sy + 2.0, seek: sy + 2.5, play: sy + 3.0,
-    // 13 a friend takes over (nobody grants anything on screen): the hero falls into
-    // the pit's mouth twice; 阿点's pointer, purple with her name, comes onto 阿团's screen; he lets go of his mouse;
-    // her three clicks hop the hero over the pit, one a beat, and it runs onto the flag (cleared)
-    fall: [he, he + 0.5], hand: he + 1.0, letGo: he + 1.5, helpHops: [he + 2.0, he + 2.5, he + 3.0], cleared: he + 3.5,
-    // 14 one computer, everyone plays: one after another the three friends' hands arrive in the one game (their
-    // figures drop into it), then each press hops its player's own figure (game.js HOPS), into the danmaku beat
-    join: [pa + 0.25, pa + 0.75, pa + 1.25],
-    // 15 danmaku, 16 tomato
-    overlay: dm, bullets: [dm + 0.25, dm + 0.5, dm + 0.75, dm + 1.0, dm + 1.25], summit: dm + 1.5,
-    tomatoPick: to, splat: to + 0.5, reacts: to + 1.0,
-    // 17 the room as a small window beside the game
-    popClick: po, popSmall: po + 0.5, piikaSit: po + 1.0, playOn: po + 2.0, glanceMini: po + 3.0,
-    // 18 the stop: the same move again (two gems, the smash on stopLand), the couch is full
-    stopCoins: [st, st + 0.25, st + 0.5], stopLand: st + 0.5, stopTurn: st + 1.0, watching: st + 1.5,
-    // 19 the biggest picture: six labels on their parts, one a beat (chat, voice, screen sharing, files, watching
-    // together, playing together), the line that names the sum with the last of them;
-    // the climax line an eighth before the splat, its second row on it (the heaviest hit, wow), so the sum stands its
-    // reading time; Piika's wink once the climax has settled; the hop and the flop. The climax stands while the poster
-    // goes (sayOut).
-    poster: ps, labels: [ps + 0.5, ps + 1.0, ps + 1.5, ps + 2.0, ps + 2.5, ps + 3.0], allSay: ps + 3.0, climaxSay: ps + 4.75,
-    climaxWink: ps + 5.75, sayOut: ps + 7.6,
-    throw2: ps + 4.0, wow: ps + 5.0, hop: ps + 6.0, flop: ps + 6.5, away: ps + 7.0,
-    // 20 the invitation: the double-click opens the room with its couch full (as the launcher opened after the blast),
-    // the camera goes in until the couch fills the frame, the four wave along it, Piika hops onto its arm. 21 the end
-    // card
-    lastClickA: la - 0.5, lastClickB: la, roomOpen: la + 0.2, lastPush: la + 0.75, lastWave: la + 1.25, lastSit: la + 2.5,
-    // the end card on the music's hits: Piika on it as itself, three hops landing on
-    // three beats (endHops); the address; the license; on the strongest hit Piika turns into the mark (toMark), whose
-    // standard gesture follows once, placed so its wink (38 % in) lands on the music's last hit; the card ends on the wink
-    endCard: en, endHops: [en + 0.5, en + 1.0, en + 1.5], site: en + 2.0, license: en + 2.5, toMark: en + 3.0, wink: en + 4.0,
-  });
-  T.brandOnce = T.wink - 0.38 * BRAND_ONCE;
-}
+T.brandOnce = T.wink - 0.38 * BRAND_ONCE;
+/**
+ * His headshots, in film time, two streaks of five: the opening's (four already in the kill feed when the shooter
+ * pops in, the fifth on the payoff) and the scene's (his game running on through the share, the link and the homes:
+ * one in each row, the fourth on the four homes' same frame, the fifth
+ * live on the couch at T.fifth). A streak's lines leave the feed as the next streak begins (KILL_STREAKS: each
+ * streak's first moment): the reset falls while the page flies to the wall and its stage is small.
+ */
+export const KILLS = [-1.6, -1.2, -0.8, -0.4, T.payoff, a + bt(2), l + bt(3.5), d + bt(3), T.same, T.fifth];
+export const KILL_STREAKS = [-10, a + 0.4];
+/** When the 360 stops with the opening's fifth robot in the crosshair: on the brink. */
+export const READY = T.brink;
 export const ARRIVE = ['dian', 'yuan', 'cong'];
 export const WHO = ['tuan', 'dian', 'yuan', 'cong'];
 export const DEVICE = { tuan: 'laptop', dian: 'laptop', yuan: 'phone', cong: 'tablet' };
 
 /**
- * The music map, which the score is arranged from: where the track's sections and hits fall on the film's clock.
- * Track bars of love-train: intro 0-6, A 7-14, B 15-30, the hook 39-46 (its loudest bars), phrases of four from 7.
- * runs: where the track starts playing a bar, on a film bar line. Between runs and across a breath it plays on.
- * The A section comes in with Piika's blast; B from the shot of the delay beat; the four bars EXTRA adds to phone,
- * voice, chat and help put the film one phrase past the track, so B's second phrase plays twice (a splice on a
- * phrase line); bar 30's downbeat is the stop; the hook comes back on the poster.
- * mutes: the music is silent there and runs on underneath (the pause for everyone).
+ * The music map the sound is cut to: one track at 128 BPM with no stop; the band in on the payoff, the share's burst on
+ * the next downbeat; the climax (the live fifth); the phone bar's downbeat and its two accents (her tap on 开始分享, her
+ * camera's picture on the wall); the list row's downbeat, its chips, its line and its price tag; the two ending hits
+ * (piik.tv, the wink); his shots.
  */
 export const TIMING = {
-  bpm: 120, duration: DURATION, music_in: B.arrive, climax: B.poster, end: B.end + 4,
-  breaths: [{ t: T.still, len: 0.5 }, { t: B.stop, len: LEN.stop }],
-  mutes: [{ t: T.pause, len: T.play - T.pause }],
-  track: 'love-train',
-  runs: [{ at: B.arrive, bar: 7 }, { at: T.shot, bar: 15 }, { at: B.stop - (30 - 19) * BAR, bar: 19 }, { at: B.poster, bar: 39 }],
+  bpm: 60 / BEAT, bar: BAR, duration: DURATION, band_in: T.payoff, share: T.blast, climax: T.fifth,
+  phone: B.phone, phoneTap: T.phoneTap, phoneUp: T.phoneUp,
+  list: B.list, chips: T.chips, allSay: T.allSay, price: T.price, site: T.site, wink: T.wink,
+  ending: [T.site, T.wink], shots: KILLS.filter(k => k >= 0),
 };

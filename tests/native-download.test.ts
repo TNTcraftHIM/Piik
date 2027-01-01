@@ -1,7 +1,7 @@
 import { readFileSync } from "node:fs";
 import { runInNewContext } from "node:vm";
 import { afterEach, expect, test, vi } from "vitest";
-import { downloadBlob, type DownloadOutcome } from "../src/client/lib/download";
+import { downloadBlob, saveBlob, type DownloadOutcome } from "../src/client/lib/download";
 import { FileStore } from "../src/client/channel/file-store";
 import type { ChannelRoom } from "../src/client/channel/protocol";
 import { ChannelAttachments } from "../src/client/channel/attachments";
@@ -37,7 +37,7 @@ function fixture(native = true, origin = "https://owned.test", globals = true) {
   return { view, document: owner as unknown as Document, clicked, anchors, create, revoke, report };
 }
 
-test.each(["saved", "cancelled", "failed"])("Native %s belongs to its still-live anchor", status => {
+test.each(["saved", "cancelled", "failed", "unconfirmed"])("Native %s belongs to its still-live anchor", status => {
   const f = fixture(), outcomes: DownloadOutcome[] = [];
   downloadBlob(new Blob(["owned"]), "owned.txt", { outcome: value => outcomes.push(value) });
   const url = f.clicked[0].href;
@@ -74,6 +74,20 @@ test("aborting observation removes both page and native listeners", () => {
   expect(outcome.mock.calls.flat()).toEqual(["requested"]);
 });
 
+test("Android cannot dispatch a Blob before its document's native download port is ready", async () => {
+  const f = fixture(false), outcome = vi.fn();
+  Object.assign(f.view, { piikAndroidLauncher: {} });
+  await expect(saveBlob(new Blob(["owned"]), "backup.zip")).rejects.toThrow("download_failed");
+  downloadBlob(new Blob(["owned"]), "report.zip", { outcome });
+  expect(outcome.mock.calls.flat()).toEqual(["failed"]);
+  expect(f.create).not.toHaveBeenCalled();
+  expect(f.clicked).toHaveLength(0);
+  f.view.piikNativeDownloads = true;
+  downloadBlob(new Blob(["owned"]), "report.zip", { outcome });
+  f.report(f.clicked[0].href, "saved");
+  expect(outcome.mock.calls.flat()).toEqual(["failed", "requested", "saved"]);
+});
+
 test("a completed result cannot be overwritten by a later starting notification", () => {
   const f = fixture(), outcome = vi.fn();
   downloadBlob(new Blob(["owned"]), "owned.txt", { outcome });
@@ -81,18 +95,19 @@ test("a completed result cannot be overwritten by a later starting notification"
   expect(outcome.mock.calls.map(([value]) => value)).toEqual(["requested", "saved"]);
 });
 
-test("an unobserved native download reaches its document and leaves no tracked anchor", () => {
-  const f = fixture(false), outcome = vi.fn(), atDocument = vi.fn();
+test("a save that shows no progress settles at a Browser's click and otherwise waits for the App's answer", async () => {
+  const f = fixture(false), atDocument = vi.fn();
   f.document.addEventListener("click", atDocument);
-  downloadBlob(new Blob(["owned"]), "owned.txt", { outcome });
-  expect(outcome).toHaveBeenCalledWith("dispatched"); expect(f.anchors).toEqual([]);
+  await saveBlob(new Blob(["owned"]), "backup.zip");
   expect(atDocument).not.toHaveBeenCalled();
   f.view.piikNativeDownloads = true;
-  downloadBlob(new Blob(["owned"]), "export.txt");
-  expect(atDocument).toHaveBeenCalledOnce();
-  expect(atDocument.mock.calls[0][0].detail).toBe(f.clicked[1]);
-  expect(f.clicked[1].dataset).not.toHaveProperty("piikDownload");
-  expect(f.anchors).toEqual([]);
+  for (const answer of ["saved", "cancelled", "failed", "unconfirmed"]) {
+    const saving = saveBlob(new Blob(["owned"]), "backup.zip"), link = f.clicked.at(-1)!;
+    expect(atDocument.mock.lastCall![0].detail).toBe(link);
+    f.report(link.href, "started"); f.report(link.href, answer);
+    if (answer === "failed") await expect(saving).rejects.toThrow("download_failed"); else await saving;
+    expect(f.anchors).toEqual([]);
+  }
 });
 
 test("confirmed attachment receipts restore only for the current identity and original digest", async () => {

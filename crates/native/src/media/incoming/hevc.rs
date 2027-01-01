@@ -89,8 +89,24 @@ impl Depacketizer for AnnexB {
 }
 
 impl AuCodec for AnnexB {
-    fn chain_valid(&self, _previous: Option<bool>, marker: bool) -> bool {
-        !marker || self.fragment.is_none()
+    type Chain = ();
+
+    fn may_start_recovery(&self, payload: &Bytes) -> bool {
+        use rtc_rtp::codec::h265::H265FragmentationUnitHeader;
+        if !self.is_partition_head(payload) {
+            return false;
+        }
+        // The VPS, SPS and PPS have to arrive before the first IDR slice.
+        let header = H265NALUHeader::new(payload[0], payload[1]);
+        if header.is_fragmentation_unit() {
+            H265FragmentationUnitHeader(payload[2]).fu_type() >= 32
+        } else {
+            !header.is_type_vcl_unit()
+        }
+    }
+
+    fn chain_valid(&self, _: &mut (), packet: &rtc_rtp::Packet) -> bool {
+        !packet.header.marker || self.fragment.is_none()
     }
 }
 
@@ -198,9 +214,9 @@ impl Hevc {
                 );
                 if key && parameter_ids.is_none() {
                     let parser = parser.as_mut().context("missing HEVC parser")?;
-                    let slice = parser.parse_slice_header(nal).map_err(|e| anyhow!(e))?;
+                    let (_, pps_id) = media::hevc::idr_slice(&nal)?;
                     let pps = parser
-                        .get_pps(slice.header.pic_parameter_set_id)
+                        .get_pps(pps_id)
                         .context("missing HEVC PPS")?;
                     let sps = parser
                         .get_sps(pps.seq_parameter_set_id)
@@ -259,19 +275,24 @@ impl Hevc {
     }
 
     pub(super) fn pop(&mut self) -> Result<Option<EncodedFrame>> {
-        while let Some(mut sample) = self.builder.pop()? {
-            if sample.discontinuity {
+        while let Some(mut sample) = self.builder.pop_or_recover(|data| {
+            let Ok(codec) = media::hevc::independent_format(data) else {
+                return false;
+            };
+            if !media::compatible(&codec, &self.negotiated) {
+                return false;
+            }
+            self.parameters.clear();
+            true
+        })? {
+            self.waiting |= sample.discontinuity;
+            let picture = self.picture(&mut sample.data);
+            if picture.is_err() || (sample.discontinuity && !matches!(picture, Ok(Some(true)))) {
                 self.waiting = true;
                 self.video.request_keyframe();
             }
-            let keyframe = match self.picture(&mut sample.data) {
-                Ok(Some(keyframe)) => keyframe,
-                Ok(None) => continue,
-                Err(_) => {
-                    self.waiting = true;
-                    self.video.request_keyframe();
-                    continue;
-                }
+            let Ok(Some(keyframe)) = picture else {
+                continue;
             };
             if self.waiting && !keyframe {
                 continue;
@@ -279,7 +300,7 @@ impl Hevc {
             self.waiting = false;
             return Ok(Some(EncodedFrame {
                 bytes: sample.data,
-                presentation_time: self.video.time().presentation(sample.timestamp),
+                presentation_time: self.video.time().presentation(sample.timestamp)?,
                 keyframe,
                 vp8: None,
             }));
@@ -307,14 +328,78 @@ mod tests {
             rtc_rtp::codec::h265::HevcPayloader.payload(20, &Bytes::from(picture.clone()))?;
         assert!(packets.len() > 2);
         let mut decoder = AnnexB::default();
+        assert!(decoder.is_partition_head(&packets[0]));
+        assert!(!decoder.may_start_recovery(&packets[0]));
+        assert!(!decoder.may_start_recovery(&Bytes::from_static(&[38, 1, 0x80])));
+        assert!(decoder.may_start_recovery(&Bytes::from_static(&[64, 1, 0x80])));
         assert!(!decoder.is_partition_head(&packets[1]));
         assert!(decoder.depacketize(&packets[1]).is_err());
         let mut output = Vec::new();
         for (i, packet) in packets.iter().enumerate() {
             output.extend_from_slice(&decoder.depacketize(packet)?);
-            assert_eq!(decoder.chain_valid(None, true), i + 1 == packets.len());
+            assert_eq!(decoder.is_partition_tail(true, packet), i + 1 == packets.len());
         }
         assert_eq!(output, [START, picture.as_slice()].concat());
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "reads the generated self-contained HEVC IDR"]
+    async fn complete_hevc_idr_after_a_lost_tail_needs_no_more_packets_or_pli() -> Result<()> {
+        let dir = std::path::PathBuf::from(std::env::var("PIIK_HEVC_INPUT")?);
+        let bytes = fs::read(dir.join("idr-0.hevc"))?;
+        let codec = media::hevc::independent_format(&bytes)?;
+        for (primed, resume_at) in [(false, 200), (true, 200), (true, 1_101)] {
+            let epoch = Instant::now();
+            let clock = SourceTime::local(epoch, SystemInstant::now(epoch));
+            let original = Video::new(clock.clone(), Default::default());
+            original.set_codec(codec.clone())?;
+            let mut sender = Packetizer::new(&codec, 102, 17, clock, Default::default())?;
+            let mut input = Incoming::for_codec(
+                &codec,
+                SourceTime::incoming(epoch, 0, Default::default()),
+                Default::default(),
+            )?;
+            let requests = input.video().requests();
+            let mut sequence = 0;
+            for ms in [0, 100, resume_at] {
+                if !primed && ms == 0 {
+                    continue;
+                }
+                let frame = Arc::new(EncodedFrame {
+                    bytes: bytes.clone(),
+                    keyframe: true,
+                    presentation_time: epoch + Duration::from_millis(ms),
+                    vp8: None,
+                });
+                let packets = sender.packetize_source(&original, &frame)?;
+                assert!(packets.len() > 1 && packets.last().unwrap().header.marker);
+                for mut packet in packets {
+                    sequence += 1;
+                    let marker = packet.header.marker;
+                    if ms == 100 && marker {
+                        continue;
+                    }
+                    let timestamp = ms * 90;
+                    packet.header.timestamp = timestamp as u32;
+                    input.push(sequence, timestamp, packet);
+                    let received = input.pop()?;
+                    if marker {
+                        let delivered = received.context("complete IDR blocked by an earlier loss")?;
+                        assert!(delivered.keyframe);
+                        assert_eq!(delivered.presentation_time, frame.presentation_time);
+                        assert_eq!(media::hevc::independent_format(&delivered.bytes)?, codec);
+                    } else {
+                        assert!(received.is_none());
+                    }
+                }
+                if ms == 100 && !primed {
+                    let Incoming::Hevc(relay) = &input else { unreachable!() };
+                    assert!(relay.parameters.is_empty());
+                }
+            }
+            assert!(!requests.has_changed()?, "complete recovery requested another keyframe");
+        }
         Ok(())
     }
 

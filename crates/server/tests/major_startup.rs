@@ -115,6 +115,13 @@ async fn server_cli_supports_version_help_and_exit_two_on_usage_errors() {
         assert!(stdout.contains("--version"), "{stdout}");
         assert!(stdout.contains("PIIK_PORT"), "{stdout}");
         assert!(stdout.contains("8787"), "{stdout}");
+        for setting in [
+            "PIIK_SERVICE_TRANSIT_SCREEN",
+            "PIIK_SERVICE_TRANSIT_VOICE",
+            "PIIK_SERVICE_TRANSIT_FILES",
+        ] {
+            assert!(stdout.contains(setting), "{stdout}");
+        }
         assert!(!directory.exists());
     }
 

@@ -1,8 +1,15 @@
-.c3-other-activities { flex: none; display: grid; gap: 4px; max-height: 180px; overflow-y: auto; margin: 12px 16px; padding: 4px 10px; border-radius: var(--c3-inset-radius); background: var(--wall); }
-.c3-other-activity { display: flex; align-items: center; gap: 8px; min-width: 0; padding-block: 4px; }
+.c3-other-activities { flex: none; display: grid; gap: 4px; max-height: 180px; overflow-y: auto; margin: 12px var(--room-inset, 16px) 0; padding: 4px 10px; border-radius: var(--c3-inset-radius); background: var(--wall); }
+@container channel-living (height < 520px) {
+  .c3-other-activities { max-height: none; overflow: visible; margin: 8px var(--room-inset, 16px) 0; }
+}
+.c3-shell[data-sidebars="phone"] .c3-other-activities { max-height: none; overflow: visible; margin: 8px var(--room-inset); }
+.c3-shell[data-sidebars="phone"] .c3-room-notices + .c3-other-activities { margin-top: 0; }
+.c3-other-activity { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; padding-block: 4px; }
 .c3-activity-description > .c3-settings-error { grid-column: 1 / -1; }
-.c3-other-activity > svg, .c3-other-activity > .lr-btn { flex: none; }
-.c3-other-activity > .c3-activity-description { display: grid; grid-template-columns: minmax(0, auto) minmax(0, 1fr); gap: 2px 6px; align-items: baseline; flex: 1; min-width: 0; }
+.c3-other-activity > svg { flex: none; }
+.c3-other-activity > :is(.lr-btn, .lr-notice-actions) { margin-inline-start: auto; max-width: 100%; }
+.c3-activity-description { display: grid; grid-template-columns: minmax(0, 1fr); gap: 2px 6px; align-items: baseline; flex: 1 1 12em; min-width: 0; }
+.c3-activity-description:has(> small + strong) { grid-template-columns: minmax(0, auto) minmax(0, 1fr); }
 .c3-other-activity small, .c3-activity-room { font-size: var(--type-caption-size); line-height: var(--type-caption-line); color: var(--muted); }
 .c3-other-activity small { min-width: 0; overflow-wrap: anywhere; }
 .c3-other-activity strong { font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }

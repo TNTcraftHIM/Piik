@@ -1,9 +1,5 @@
-// App header: brand mark, connection state, and help.
+// App header: identity, connection state, and help.
 import { useCallback, useId, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
-import { withBrowserDebug } from "../../lib/debug";
-import { BrandMark } from "./BrandMark";
-import { Tooltip } from "./Tooltip";
-import type { ComicKind } from "./Comic";
 import { useCopy } from "../../ui/copy";
 import { navigateMenu } from "../../ui/menu-navigation";
 import { Glyph } from "../../ui/icons";
@@ -11,51 +7,20 @@ import { useAnchoredPopover } from "./use-anchored-popover";
 import { diagnosisGuide } from "../../ui/diagnosis";
 import { webRelease, webVersion } from "../../lib/release-update";
 import { tunnelLinks } from "../../lib/tunnel-links";
-import { Btn, Notice } from "./primitives";
+import { Btn } from "./primitives";
 import { ReportProblemButton } from "./ReportProblem";
-
-export type LedState = "live" | "busy" | "warn" | "bad" | "off";
-
-export function LedStrip({
-  state,
-  label,
-  comic,
-}: {
-  state: LedState;
-  label: string;
-  comic: ComicKind;
-}) {
-  const strip = (
-    <button
-      type="button"
-      className="lr-leds"
-      data-state={state}
-      aria-label={label}
-    >
-      <span className="lr-connection-dots" aria-hidden="true"><i /><i /><i /></span>
-      <span className="lr-leds-label">{label}</span>
-    </button>
-  );
-  return (
-    <Notice tone={state}>
-      <Tooltip toggleOnClick kind={comic} tone={state} motion={state === "busy" || state === "warn" ? "progress" : "still"} text={label} place="below" align="start">
-        {strip}
-      </Tooltip>
-    </Notice>
-  );
-}
+import { BrandMark } from "./BrandMark";
 
 function WebVersion({ onClick }: { onClick(): void }) {
   return webRelease ? <a href={webRelease} onClick={onClick} target="_blank" rel="noopener noreferrer"
     aria-label={`Piik Web ${webVersion}`}>{webVersion}</a> : <span>{webVersion}</span>;
 }
 
-export function HeaderControls({ diagnostics = true, appControl, helpIdentity, previewControls }: {
+export function HeaderControls({ diagnostics = true, appControl, helpIdentity }: {
   helpIdentity?: ReactNode;
   /** Design previews leave out reporting: they have nothing to report. */
   diagnostics?: boolean;
   appControl?: ReactNode;
-  previewControls?: ReactNode;
 } = {}) {
   const { lang, t } = useCopy();
   const id = useId();
@@ -87,7 +52,7 @@ export function HeaderControls({ diagnostics = true, appControl, helpIdentity, p
       <Glyph name={icon} size={16} /><span>{label}</span><span aria-hidden="true">↗</span>
     </a>;
   return <div className="lr-top-right lr-header-controls">
-    {appControl}{previewControls}
+    {appControl}
     <span ref={trigger} className="lr-header-more" onKeyDown={event => {
       if (event.key === "ArrowDown") { event.preventDefault(); returnFocus()?.click(); }
     }}>
@@ -134,45 +99,28 @@ export function HeaderControls({ diagnostics = true, appControl, helpIdentity, p
   </div>;
 }
 
+/** The header of the App's own pages. Its identity keeps one place, so it does not move when the launcher has loaded. */
 export function AppHeader({
-  led,
-  appIdentity,
   appVersion,
-  leadingControl,
-  previewControls,
-  homeHref = "/",
+  leadingControl = <BrandMark size={30} />,
   diagnostics,
   appControl,
-  atHome = false,
 }: {
-  led?: React.ReactNode;
-  appIdentity?: React.ReactNode;
   appVersion?: string;
-  leadingControl?: React.ReactNode;
-  previewControls?: React.ReactNode;
-  homeHref?: string;
+  /** The figure before the name. It leads home where the page has one. */
+  leadingControl?: ReactNode;
   diagnostics?: boolean;
-  appControl?: React.ReactNode;
-  atHome?: boolean;
+  appControl?: ReactNode;
 }) {
-  const { t } = useCopy();
   return (
     <header className="lr-top">
-      {appIdentity && <span className="lr-top-app-identity">{appIdentity}</span>}
-      {leadingControl}
-      {homeHref !== "/app" && <a
-        className="lr-brand"
-        href={withBrowserDebug(homeHref)}
-        aria-label={t("brand.home")}
-        aria-current={atHome ? "page" : undefined}
-      >
-        {!atHome && <Glyph name="chevron" size={14} className="lr-home-arrow" />}
-        <BrandMark size={34} motion="once" />
-      </a>}
+      <div className="lr-top-identity lr-embedded-actions">
+        {leadingControl}
+        <strong>Piik<span className="lr-brand-dot">.</span><small>App</small></strong>
+      </div>
       <div className="lr-top-right">
-        {led}
-        <HeaderControls helpIdentity={homeHref === "/app" ? <>Piik App {appVersion}</> : undefined}
-          previewControls={previewControls} diagnostics={diagnostics}
+        <HeaderControls helpIdentity={<>Piik App {appVersion}</>}
+          diagnostics={diagnostics}
           appControl={appControl} />
       </div>
     </header>

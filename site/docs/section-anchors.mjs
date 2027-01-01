@@ -17,6 +17,7 @@ export const sectionAnchors = {
     ["invite-friends", "邀请朋友"],
     ["use-app-with-an-existing-site", "通过已有站点使用-app", ["use-app-with-an-existing-channel", "通过已有频道使用-app"]],
     ["upgrading", "版本升级", ["version-compatibility-and-upgrades", "版本兼容与升级"]],
+    ["uninstall-piik-app-on-windows", "在-windows-上卸载-piik-app"],
     ["share-from-an-existing-site", "使用已有站点分享", ["share-from-an-existing-channel", "使用已有频道分享"]],
     ["other-setups", "其他设置"],
     ["next-steps", "接下来可以做什么", ["want-to-learn-more", "想要进一步了解"]]
@@ -30,6 +31,7 @@ export const sectionAnchors = {
     ["finish-one-activity","停止观看或分享",["stop-watching-or-sharing","停止观看或分享"]],
     ["share-settings","更改分享设置",["change-share-settings","更改分享设置"]],
     ["name-your-share","给分享起个名字",["name-your-share","给分享起个名字"]],
+    ["watch-a-video-from-your-device-together","一起看本机视频"],
     ["watch-a-webpage-video-together","一起看网页视频",["watch-a-webpage-video-together","一起看网页视频"]],
     ["share-video-and-audio-from-obs","从-obs-分享",["share-from-obs","从-obs-分享"]],
     ["include-your-microphone","为分享添加麦克风",["add-your-microphone-to-a-share","为分享添加麦克风"]],
@@ -59,6 +61,7 @@ export const sectionAnchors = {
     ["gamepads","使用手柄",["use-a-gamepad","使用手柄"]],
     ["mouse-touch-and-permissions","使用鼠标和触摸控制",["use-mouse-and-touch-controls","使用鼠标和触摸控制"]],
     ["direct-touch","直接触摸画面",["control-the-picture-by-touch","直接触摸画面"]],
+    ["use-the-virtual-gamepad", "使用虚拟手柄"],
     ["virtual-mouse-and-keyboard","使用虚拟鼠标和键盘",["use-the-virtual-mouse-and-keyboard","使用虚拟鼠标和键盘"]],
     ["who-can-control","选择谁可以控制",["choose-who-can-control","选择谁可以控制"]]
   ],
@@ -72,6 +75,7 @@ export const sectionAnchors = {
     ["approved-site", "已授权站点", ["approved-channel", "已授权频道"]],
     ["return-to-app-or-stop-it", "返回-app-或结束运行"],
     ["data-and-backups", "数据与备份"],
+    ["move-a-desktop-channel-to-another-computer", "将桌面端频道迁到另一台电脑"],
     ["upgrading", "升级"],
     ["troubleshooting", "问题排查"],
     ["chromium-webrtc-connections", "chromium-webrtc-连接"],
@@ -133,6 +137,13 @@ export const sectionAnchors = {
     ["local-storage-and-backups", "本地存储与备份"],
     ["website", "项目网站"],
     ["contact", "联系方式"]
+  ],
+  "code-signing-policy.md": [
+    ["code-signing-policy", "代码签名政策"],
+    ["how-to-check-a-signature", "如何验证签名"],
+    ["what-piik-signs", "签名范围"],
+    ["who-reviews-and-approves-releases", "审阅与审批"],
+    ["privacy-and-removal", "隐私与卸载"]
   ],
   "network.md": [
     ["use-an-existing-public-address", "使用已有公网地址"],

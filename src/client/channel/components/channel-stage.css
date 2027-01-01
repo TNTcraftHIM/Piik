@@ -1,12 +1,13 @@
-.c3-monitor { --stage-padding: 18px; min-width: 0; min-height: 0; display: flex; flex-direction: column; gap: 16px; padding: var(--stage-padding); overflow-y: auto; overscroll-behavior: contain; container-type: inline-size; }
+.c3-monitor { --stage-padding: var(--room-inset); min-width: 0; min-height: 0; display: flex; flex-direction: column; padding: var(--stage-padding) var(--stage-padding) 4px; overflow: hidden auto; overscroll-behavior: contain; container-type: inline-size; }
 .c3-monitor[hidden], .c3-monitor [hidden] { display: none; }
 .c3-monitor-directory { flex: none; min-width: 0; }
-.c3-monitor-directory-heading, .c3-monitor-heading, .c3-monitor-heading > div, .c3-monitor-layout { display: flex; align-items: center; gap: 8px; }
+.c3-monitor-directory-heading, .c3-monitor-heading { display: flex; align-items: center; gap: 8px; }
 .c3-monitor-directory-heading { margin-bottom: 10px; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-strong); }
-.c3-monitor-directory-heading small, .c3-monitor-heading small { color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-regular); }
+.c3-monitor-directory-heading small { color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); font-weight: var(--type-weight-regular); }
 .c3-monitor-offers { display: flex; flex-wrap: wrap; gap: 10px; }
 .c3-monitor-offer { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; max-width: 100%; padding: 8px 10px; background: var(--wall); border: 1px solid var(--line); border-radius: var(--c3-surface-radius); }
-.c3-monitor-offer-identity { display: flex; flex: 1 1 min-content; align-items: center; gap: 8px; min-width: 0; }
+/* A long title is cut before Watch moves to a line of its own. */
+.c3-monitor-offer-identity { display: flex; flex: 1 1 8rem; align-items: center; gap: 8px; min-width: 0; max-width: max-content; }
 .c3-monitor-offer-identity > svg { flex: none; width: 26px; height: 33px; }
 .c3-monitor-offer-identity > div { min-width: 0; }
 .c3-monitor-offer-identity > div > .lr-comic-tip-wrap { max-width: 100%; }
@@ -16,26 +17,31 @@
 .c3-monitor-offer small { display: block; font-size: var(--type-caption-size); line-height: var(--type-caption-line); color: var(--muted); margin-top: 4px; overflow-wrap: anywhere; }
 .c3-monitor-offer .lr-btn { flex: none; }
 .c3-monitor-offer > .c3-picture-failure { flex-basis: 100%; }
-.c3-monitor-heading { flex: none; justify-content: space-between; gap: 8px 16px; font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
-.c3-monitor-heading > div:first-child { min-width: 0; }
-.c3-monitor-layout { min-width: 0; flex: 1; justify-content: flex-end; }
-.c3-monitor-layout > .lr-toggle { --selection-item-size: var(--control-dense-size); flex: none; }
-.c3-theater-source { display: none; align-items: center; gap: 8px; min-width: 0; font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
-.c3-theater-source select { width: 100%; max-width: min(260px, 40cqi); }
-.c3-monitor-grid { --stage-tile-min: 280px; display: grid; flex: 1; min-height: min-content; grid-template-columns: repeat(calc(var(--stage-columns, 1) * 2), minmax(0, 1fr)); grid-auto-rows: minmax(var(--c3-stage-picture-min), 1fr); gap: 14px; }
-.c3-monitor-grid.is-focused { container-type: inline-size; reading-flow: grid-order; min-height: 0; --thumbnail-width: clamp(min(280px, 100cqi), 24cqi, 320px); grid-template-columns: repeat(var(--stage-thumbnails), var(--thumbnail-width)); grid-template-rows: minmax(min-content, 1fr); overflow: auto; overscroll-behavior: contain; justify-content: start; }
+.c3-monitor-heading { flex: none; justify-content: space-between; padding: 8px 12px; background: var(--paper); font-size: var(--type-label-size); line-height: var(--type-label-line); }
+.c3-monitor-heading > select { min-width: 0; max-width: min(420px, 60%); }
+.c3-monitor-heading > strong { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-weight: var(--type-weight-strong); }
+/* One picture needs no header outside the App's own window, where this row is the title bar. */
+html:not([data-piik-native-window="integrated"]) .c3-monitor-heading:not(:has(> select)) { display: none; }
+/* The narrowest tile of several holds a request for control, the settings, Pause, Stop and the start of the picture's name. */
+.c3-monitor-grid { --stage-tile-min: 200px; --stage-gap: 12px; display: grid; flex: 1; min-height: min-content; grid-template-columns: repeat(calc(var(--stage-columns, 1) * 2), minmax(0, 1fr)); grid-auto-rows: minmax(var(--c3-stage-picture-min), 1fr); gap: var(--stage-gap); }
+@media (pointer: coarse) {
+  .c3-monitor-grid { --stage-tile-min: 232px; }
+}
+.c3-monitor-grid.is-focused { container-type: inline-size; reading-flow: grid-order; min-height: 0; grid-template-columns: repeat(var(--stage-thumbnails), var(--thumbnail-width)); grid-template-rows: minmax(min-content, 1fr); overflow: auto; overscroll-behavior: contain; justify-content: start; }
 .c3-monitor-grid.is-focused:has(> .is-thumbnail) { grid-template-rows: minmax(min-content, 1fr) auto; }
-.c3-monitor-grid:has(.lr-remote-keyboard, .lr-remote-password) { grid-auto-rows: minmax(min-content, 1fr); }
 .c3-monitor-tile { position: relative; display: flex; flex-direction: column; grid-column: span 2; min-width: 0; min-height: 0; background: var(--wall); border: 1px solid var(--line); border-radius: var(--c3-surface-radius); container-type: inline-size; }
-.c3-monitor > .c3-preparation { flex: none; }
 .c3-monitor-tile > :is(.c3-video, .c3-monitor-wait) { flex: 1; min-height: var(--c3-stage-picture-min); aspect-ratio: auto; }
 .c3-monitor-tile.is-focused { grid-column: 1 / -1; grid-row: 1; order: -1; position: sticky; left: 0; width: var(--stage-focused-width, 100cqi); justify-self: start; border-color: var(--action); }
 .c3-monitor-tile.is-thumbnail { grid-column: auto; grid-row: 2; width: 100%; height: max-content; min-height: 0; }
+/* The last row takes the height the previews leave; the gap stands between previews only, so none trails the last one. */
 .c3-monitor-grid.is-focused[data-side-strip]:has(> .is-thumbnail) {
   grid-template-columns: minmax(0, 1fr) var(--thumbnail-width);
   grid-template-rows: repeat(var(--stage-thumbnails), max-content) minmax(0, 1fr);
+  row-gap: 0;
 }
-.c3-monitor-grid[data-side-strip] > .is-focused { grid-area: 1 / 1 / -1 / 2; width: 100%; }
+.c3-monitor-grid[data-side-strip] > .is-thumbnail ~ .is-thumbnail { margin-block-start: var(--stage-gap); }
+/* The focused picture fills the stage and stays while more previews than fit scroll beside it. */
+.c3-monitor-grid[data-side-strip] > .is-focused { grid-area: 1 / 1 / -1 / 2; top: 0; align-self: start; width: 100%; height: var(--stage-focused-height, 100%); min-height: min-content; }
 .c3-monitor-grid[data-side-strip] > .is-thumbnail { grid-column: 2; grid-row: auto; }
 .c3-monitor-grid[data-fitted] {
   grid-template-columns: repeat(calc(var(--stage-columns, 1) * 2), max-content);
@@ -67,16 +73,23 @@
 }
 /* Publishing settings take the adjustments on small cards. */
 .c3-monitor-grid[data-fitted] .c3-monitor-tile-actions { flex: none; }
-.c3-share-live-actions, .c3-share-inline-actions { display: contents; }
-.c3-share-publication-actions > .c3-settings-error { flex-basis: 100%; margin: 0; }
-.c3-monitor-tile > footer > .c3-settings-error { margin: 0; padding: 2px 8px; overflow-wrap: anywhere; }
-.c3-share-publication-actions:empty { display: none; }
-.c3-share-publication-actions { display: flex; align-items: center; flex-wrap: wrap; gap: 4px; padding: 12px 12px 0; }
+/* What a share waits for, or what came of its last change, stands over the lower edge of its picture, clear of the playback
+   controls, so the picture and the buttons under it keep their places. Its settings card says it while it is open. */
+.c3-share-status { position: relative; height: 0; margin-block-end: -2px; --picture-controls: 70px; }
+.c3-share-status > .c3-share-wait {
+  position: absolute; z-index: 5; inset: auto 0 var(--picture-controls); width: fit-content; max-width: min(44ch, 100% - 24px); margin-inline: auto;
+  padding: 4px 12px; border-radius: var(--c3-inset-radius); background: var(--surface-floating); box-shadow: var(--control-shadow);
+  color: var(--ink); font-size: var(--type-label-size); line-height: var(--type-label-line);
+}
+.c3-share-status > .c3-share-failure { padding-inline-end: 4px; }
+[data-compact-caption] .c3-share-status { --picture-controls: 58px; }
+.is-thumbnail .c3-share-status { --picture-controls: 6px; }
+.c3-monitor-tile:has(.c3-quality-picker:popover-open) .c3-share-status { display: none; }
 .c3-monitor-grid [data-compact-caption] .c3-monitor-source-row { padding-inline: 4px; }
 /* Each of several pictures carries its own layout switch in its top corner, so Focus and Grid are found in one place.
    The switch belongs to its picture's overlay: it hides with the picture's playback controls and, with a pointer,
    while the pointer is over another picture, so it never stays over a picture and no other picture lights up with it.
-   Keyboard focus shows it wherever it is. */
+   Keyboard focus shows it wherever it is; the focus a press leaves does not. */
 .c3-monitor-grid .c3-monitor-layout-action {
   position: absolute; top: 4px; right: 4px; z-index: 1;
   background: var(--wall); border-radius: var(--c3-inset-radius);
@@ -84,54 +97,67 @@
 }
 /* On touch, the last tap can leave :hover set. A thumbnail itself already switches focus. */
 @media (hover: none) {
-  .c3-monitor-tile:is(.is-thumbnail, :has(.c3-mini-player[data-controls-hidden="true"])) .c3-monitor-layout-action:not(:has(:focus-visible)) {
+  .c3-monitor-tile:is(.is-thumbnail, :has(.c3-mini-player[data-controls-hidden="true"])) .c3-monitor-layout-action:not(:has(:focus-visible:not([data-pointer-focus]))) {
     opacity: 0; pointer-events: none;
   }
 }
 @media (hover: hover) {
-  .c3-monitor-tile:has(.c3-mini-player[data-controls-hidden="true"]) .c3-monitor-layout-action:not(:hover, :has(:focus-visible)),
-  .c3-monitor-tile:not(:hover) .c3-monitor-layout-action:not(:has(:focus-visible)) { opacity: 0; pointer-events: none; }
+  .c3-monitor-tile:has(.c3-mini-player[data-controls-hidden="true"]) .c3-monitor-layout-action:not(:hover, :has(:focus-visible:not([data-pointer-focus]))),
+  .c3-monitor-tile:not(:hover) .c3-monitor-layout-action:not(:has(:focus-visible:not([data-pointer-focus]))) { opacity: 0; pointer-events: none; }
 }
-@container source-info (width < 128px) {
-  .c3-monitor-social { position: absolute; top: 4px; left: 4px; max-width: calc(100% - 48px); min-width: 0; background: var(--wall); border-radius: var(--c3-inset-radius); }
+/* Move reactions and viewer count onto a narrow picture only while its controls are active.
+   A tap on a touch thumbnail brings the picture and its controls into focus. */
+@container source-info (width < 236px) {
+  .c3-monitor-social { position: absolute; top: 4px; left: 4px; max-width: calc(100% - 48px); min-width: 0; background: var(--wall); border-radius: var(--c3-inset-radius); transition: opacity var(--motion-feedback) ease; }
+  @media (hover: none) {
+    .c3-monitor-tile:is(.is-thumbnail, :has(.c3-mini-player[data-controls-hidden="true"])) .c3-monitor-social:not(:has(:focus-visible:not([data-pointer-focus]), :popover-open)) { opacity: 0; pointer-events: none; }
+  }
+  @media (hover: hover) {
+    .c3-monitor-tile:is(:not(:hover), :has(.c3-mini-player[data-controls-hidden="true"])) .c3-monitor-social:not(:hover, :has(:focus-visible:not([data-pointer-focus]), :popover-open)) { opacity: 0; pointer-events: none; }
+  }
+  .c3-monitor-tile:has(> .c3-monitor-wait, > .c3-video[data-message]) .c3-monitor-social { display: none; }
+  .c3-monitor-source-row .c3-message-reaction-counts { display: none; }
 }
 .c3-monitor-grid[data-fitted] > .c3-monitor-tile > :is(.c3-video, .c3-monitor-wait) {
   flex: none;
   min-height: 0;
   height: var(--stage-picture-height);
 }
-.c3-monitor-tile.is-thumbnail > :is(.c3-video, .c3-monitor-wait) { flex: none; min-height: 90px; aspect-ratio: 16 / 9; }
+.c3-monitor-tile.is-thumbnail > :is(.c3-video, .c3-monitor-wait) { flex: none; min-height: 90px; height: var(--thumbnail-height, auto); aspect-ratio: 16 / 9; }
 /* Waiting messages and their actions can outgrow the picture box, and so can a picture whose controls take their own
    row beneath it: an embedded player or a webpage the App shows. */
 .c3-monitor-grid[data-fitted] > .c3-monitor-tile > .c3-monitor-wait,
 .c3-monitor-tile.is-thumbnail > .c3-monitor-wait,
 .c3-monitor-grid[data-fitted] > .c3-monitor-tile > .c3-video:is([data-message], [data-embed], [data-native-page]) { min-height: min-content; }
+/* A remote control panel grows the picture box, and the stage scrolls. Theater keeps its height, and the panel scrolls there. */
+.c3-monitor:not(.is-theater) .c3-monitor-tile > .c3-video:has(.lr-remote-keyboard, .lr-remote-password) { min-height: min-content; }
 .c3-monitor-tile.is-thumbnail .c3-monitor-source-row { padding: 0 4px; }
+.c3-monitor-tile.is-thumbnail .c3-monitor-marks > :not(.lr-remote-trigger) { display: none; }
 /* Keep source drafts and detached panels mounted; only their tile invokers hide. */
 .c3-monitor-tile.is-thumbnail .c3-monitor-tile-actions > :not(.c3-monitor-close, .c3-monitor-publishing, .c3-monitor-layout-action),
-.c3-monitor-tile.is-thumbnail .c3-monitor-publishing > :not(.c3-monitor-close, .c3-source-audio, .lr-remote-trigger, [data-publication-actions]),
-.c3-monitor-tile.is-thumbnail [data-publication-actions] .c3-share-actions > :not(.c3-share-inline-actions),
-.c3-monitor-tile.is-thumbnail .c3-share-inline-actions .c3-share-live-actions > :not(.c3-source-audio) { display: none; }
+.c3-monitor-tile.is-thumbnail .c3-monitor-publishing > :not(.c3-monitor-close) { display: none; }
 .c3-monitor-close, .c3-monitor-layout-action, .c3-monitor-pause { display: inline-flex; }
+.c3-monitor-pause[data-awaited] { visibility: hidden; }
 /* Pause and Stop end a share's row together, 8 px from its tools with the row's 2 px gap: the scale's step between related actions. */
 .c3-monitor-publishing > :is(.c3-monitor-pause, :not(.c3-monitor-pause) + .c3-monitor-close) { margin-inline-start: 6px; }
-.c3-monitor-tile[data-focusable] .c3-video { cursor: pointer; }
+[data-focusable] > .c3-video { cursor: pointer; }
 .c3-monitor-tile > footer { display: flex; flex: none; flex-direction: column; gap: 2px; padding: 0; }
-.c3-monitor-source-row { align-items: center; min-width: 0; }
+/* The caption strip is the tile's content, so it stands 16 px inside the tile as a card's content does. */
+.c3-monitor-source-row { display: flex; align-items: center; gap: 6px; min-width: 0; padding: 2px var(--room-inset); }
 .c3-monitor-source-info > svg { width: 20px; height: 26px; flex: none; }
-.c3-monitor-source { flex: 1; min-width: 0; display: flex; flex-direction: column; align-items: stretch; gap: 3px; }
-.c3-monitor .c3-watch-paused { display: inline-flex; align-items: center; gap: 4px; margin: 0; color: var(--ink); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
-.c3-watch-paused > .lr-glyph { color: var(--warn); }
+.c3-monitor-source { flex: 0 1 auto; min-width: 0; }
+.c3-monitor .c3-watch-paused { display: inline-flex; flex: none; align-items: center; gap: 4px; margin: 0; color: var(--ink); font-size: var(--type-caption-size); line-height: var(--type-caption-line); white-space: nowrap; }
+.c3-monitor-source + .c3-watch-paused { margin-inline: 6px; }
+.c3-watch-paused:not([data-ended]) > .lr-glyph { color: var(--warn); }
 /* The sharer's name shows whole or not at all: where it does not fit beside the title it wraps onto a line the caption clips,
    so it gives way before the title truncates. The block padding keeps the title's focus ring inside the clip. */
 .c3-picture-caption { display: flex; flex-wrap: wrap; align-items: baseline; gap: 12px 4px; min-width: 0; padding-block: 6px; margin-block: -6px; max-block-size: calc(var(--type-label-line) + 12px); overflow-y: clip; }
 .c3-picture-caption > .lr-comic-tip-wrap { display: block; flex: none; min-width: 0; max-width: 100%; }
 .c3-picture-caption small { white-space: nowrap; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 .c3-monitor-source strong { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.c3-monitor-tile-actions { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 2px; min-width: 0; margin-inline-start: auto; }
-.c3-monitor-publishing { display: flex; align-items: center; justify-content: flex-end; flex-wrap: wrap; gap: 2px; min-width: 0; }
+.c3-monitor-tile-actions { display: flex; align-items: center; justify-content: flex-end; gap: 2px; min-width: 0; margin-inline-start: auto; }
+.c3-monitor-publishing { display: flex; align-items: center; justify-content: flex-end; gap: 2px; min-width: 0; }
 .c3-monitor-publishing .c3-monitor-close .lr-btn:focus-visible { outline-offset: -5px; }
-.c3-source-audio { display: inline-flex; flex: none; }
 .c3-monitor-tile-actions > .c3-message-reactions { min-width: 0; max-width: 100%; }
 .c3-screen-audience { display: inline-flex; flex: none; }
 .c3-screen-audience [data-viewing] { display: inline-flex; align-items: center; gap: 3px; }
@@ -146,9 +172,9 @@
 .c3-monitor-tile > :is(.c3-video, .c3-monitor-wait) {
   border-radius: var(--stage-picture-radius, var(--c3-media-radius)) var(--stage-picture-radius, var(--c3-media-radius)) 0 0;
 }
-/* Keep publication controls available alongside the picture. */
-.c3-monitor-source-row { display: flex; flex-wrap: wrap; padding: 3px 6px; gap: 2px 6px; }
 .c3-monitor-source-info { container: source-info / inline-size; display: flex; flex: 1; align-items: center; gap: 2px; min-width: 0; }
+/* What comes and goes, then what counts, then the buttons that are always there: the row grows towards the name. */
+.c3-monitor-marks { display: flex; flex: none; align-items: center; gap: 2px; margin-inline-start: auto; }
 .c3-monitor-social { display: flex; flex: none; align-items: center; gap: 2px; }
 .c3-monitor-social > .c3-message-reactions { flex-wrap: nowrap; }
 .c3-monitor-source-row .c3-message-reaction-counts { display: flex; align-items: center; gap: 5px; }
@@ -156,15 +182,18 @@
 /* Budget shortcuts from the space left after publication controls. The picker always offers the full set. */
 @container source-info (width < 396px) {
   .c3-monitor-social .c3-message-reaction:nth-child(n+3) { display: none; }
+  /* The share's name keeps the room; the pause mark says the rest. */
+  .c3-watch-paused > span { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 }
 @container source-info (width < 316px) {
   .c3-monitor-social .c3-message-reaction:nth-child(n+2) { display: none; }
 }
-@container source-info (width < 236px) {
-  .c3-monitor-source-row .c3-message-reaction-counts { display: none; }
-}
-@container source-info (width < 180px) {
+@container source-info (width < 128px) {
   .c3-monitor-source-info > svg { display: none; }
+}
+/* Beside the connection's mark the picture's name keeps its first characters. */
+@container source-info (width < 96px) {
+  .c3-source-connection { display: none; }
 }
 
 .c3-monitor-source-row .lr-btn:not(:where(.c3-monitor-source-row [popover] *)) { --button-size: var(--control-dense-size); --button-padding: 0; min-width: var(--button-size); height: var(--button-size); gap: 2px; }
@@ -172,65 +201,86 @@
 /* ChannelStage measures when the row's last action gives up its words; they stay measurable, so its tooltip names it. */
 .c3-monitor-source-row[data-close-icon] .c3-monitor-close .lr-btn { --button-padding: 0; gap: 0; }
 .c3-monitor-source-row[data-close-icon] .c3-monitor-close .lr-cap { position: absolute; inline-size: 0; overflow: hidden; }
-/* A share's quick tools are icons on its row and keep their words in its settings card, at the head of that surface's
-   compact size. On the row the words stay measurable, so the tooltips still name the tools. */
-.c3-share-inline-actions .c3-share-live-actions .lr-btn { --button-padding: 0; gap: 0; }
-.c3-share-inline-actions .c3-share-live-actions .lr-cap { position: absolute; inline-size: 0; overflow: hidden; }
-.c3-share-publication-actions .lr-btn:is(.is-dense, .is-compact) { --button-size: var(--control-compact-size); --button-padding: 10px; --button-icon-size: var(--control-icon-size); }
+/* The next steps move what the settings card also offers: the source has one place at a time, the card already says the sound. */
+.c3-monitor-source-row[data-source-in-card] .c3-share-actions > .c3-share-source,
+.c3-monitor-source-row:not([data-source-in-card]) .c3-share-tiles > .c3-share-source,
+.c3-monitor-source-row[data-sound-in-card] .c3-share-sound { display: none; }
 @media (pointer: coarse) {
   .c3-monitor-source-row .lr-btn:not(:where(.c3-monitor-source-row [popover] *)) { --button-size: var(--control-compact-size); }
+  .c3-monitor-source-row .c3-add-reaction.lr-btn { min-width: 44px; }
+  .c3-monitor-source-row .c3-message-reaction.lr-chip { min-height: var(--control-compact-size); }
 }
-/* The television is dark in both themes. */
-:is(.c3-monitor-wait, .c3-mini-player > .c3-mini-message:has(> .c3-waiting-game)) {
-  --ink: var(--piik-dark-ink);
-  --muted: var(--piik-dark-muted);
-  --danger-ink: var(--piik-dark-danger-ink);
-  --action: var(--piik-dark-action);
-  --control-hover: var(--piik-dark-hover);
+/* The television is dark in both themes, and so is what stands on it: its words, and the cards and controls beside them.
+   A colour the root derives from these is derived again here, since it reaches the television already worked out. */
+@media not (forced-colors: active) {
+  :is(.c3-quick-start, .c3-monitor-wait, .c3-mini-message) {
+    --paper: var(--piik-dark-paper);
+    --surface-floating: color-mix(in srgb, var(--paper) 94%, white);
+    --ink: var(--piik-dark-ink);
+    --muted: var(--piik-dark-muted);
+    --danger-ink: var(--piik-dark-danger-ink);
+    --action: var(--piik-dark-action);
+    --action-text: var(--piik-dark-action-text);
+    --control-edge: var(--piik-dark-control-edge);
+    --control-hover: var(--piik-dark-hover);
+    --control-selected: color-mix(in srgb, var(--action) 13%, transparent);
+    --control-selected-ink: var(--action-text);
+  }
 }
 .c3-monitor-wait {
   display: flex; align-items: center; justify-content: center; flex-direction: column; gap: 12px;
   min-width: 0; max-width: 100%; overflow: hidden; text-align: center;
   aspect-ratio: 16 / 9; padding: 18px;
-  background: var(--stage, var(--wall-2)); color: var(--muted); font-size: 12px;
+  background: var(--stage, var(--wall-2)); color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line);
 }
 .c3-monitor-wait > [role="status"] { max-width: 100%; overflow-wrap: anywhere; }
+/* An action on the television is a capsule, as the player's controls are. */
+:is(.c3-quick-start, .c3-monitor-wait, .c3-monitor-wait-actions, .c3-mini-message) > :is(.lr-btn, .lr-comic-tip-wrap) { --button-radius: 999px; }
 .c3-monitor-wait[data-failed] > svg { color: var(--danger); }
 .c3-monitor-wait-actions { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: 4px; max-width: 100%; }
 /* A group whose every action declined to show takes no room. */
 .c3-monitor-wait-actions:empty { display: none; }
-/* The help keeps its place through a wait that may still turn slow and shows with the slow line, so nothing moves. */
-.c3-wait-help { display: contents; }
-.c3-wait-help[data-later] { visibility: hidden; }
+/* The actions keep their place through a wait that goes well and show with the slow line, so nothing moves. */
+.c3-monitor-wait-actions[data-later] { visibility: hidden; }
 .c3-monitor-wait > .c3-picture-failure { justify-content: center; text-align: center; }
 /* The operation failure replaces the wait status and leaves Retry picture reachable. */
 .c3-monitor-wait:has(> .c3-picture-failure) > [role="status"] { display: none; }
 .c3-monitor-wait:has(> .c3-picture-failure) > .c3-monitor-wait-actions { order: 1; }
 :is(.c3-monitor-tile.is-thumbnail .c3-monitor-wait[data-failed], .c3-monitor-wait:has(> .c3-picture-failure)) { padding: 8px; gap: 4px; text-align: center; }
-:is(.c3-monitor-tile.is-thumbnail .c3-monitor-wait[data-failed], .c3-monitor-wait:has(> .c3-picture-failure)) > :is(svg, .lr-brand-loader) { display: none; }
-.c3-monitor-grid [data-compact-caption]:has(.c3-monitor-layout-action) > .c3-monitor-wait {
+:is(.c3-monitor-tile.is-thumbnail .c3-monitor-wait[data-failed], .c3-monitor-wait:has(> .c3-picture-failure)) > :is(.lr-glyph, .lr-brand-loader) { display: none; }
+/* Words that lead a small tile start under its layout button; a figure stands beside it. */
+.c3-monitor-grid [data-compact-caption]:has(.c3-monitor-layout-action) > .c3-monitor-wait:is(.is-thumbnail > [data-failed], :has(> .c3-picture-failure)) {
   padding-block-start: calc(8px + var(--control-compact-size));
 }
+/* A small tile's wait is no taller than the picture it waits for, so the grid stands still when that picture arrives. */
+.c3-monitor-grid [data-compact-caption] {
+  & > .c3-monitor-wait { gap: 8px; padding: 12px var(--room-inset); }
+  & > .c3-monitor-wait[data-failed] {
+    flex-flow: row wrap;
+    align-content: center;
+    & > .c3-monitor-wait-actions { flex-basis: 100%; }
+  }
+  & > .c3-video[data-message] > .c3-mini-message { padding-block: 4px; }
+  & .lr-brand-loader { height: min(56px, 12dvh); }
+}
 /* Theater changes the existing stage's layout; every subscription stays mounted. */
-.c3-app:has(.c3-monitor.is-theater) .c3-shell { visibility: hidden; }
-.c3-shell:has(.c3-monitor.is-theater) { container-type: normal; }
-.c3-app:has(.c3-monitor.is-theater) .lr-floating-panel { visibility: visible; }
-.c3-monitor.is-theater { position: fixed; inset: 0; z-index: 20; gap: 0; padding: 0; background: var(--stage, var(--wall-2)); overflow: hidden; visibility: visible; }
+.c3-shell[data-theater] { visibility: hidden; container-type: normal; }
+.c3-shell[data-theater] .lr-floating-panel { visibility: visible; }
+.c3-monitor.is-theater { position: fixed; inset: 0; z-index: 20; padding: 0; background: var(--stage, var(--wall-2)); overflow: hidden; visibility: visible; }
+/* A panel opened in theater takes its column beside the picture. */
+.c3-shell:not([data-companion="none"]) .c3-monitor.is-theater { inset-inline-end: var(--room-companion); }
+.c3-shell[data-theater] > .c3-companion:not([hidden]) { position: fixed; inset: 0 0 0 auto; z-index: 20; visibility: visible; }
 .c3-monitor.is-theater > .c3-monitor-directory { display: none; }
-.c3-monitor.is-theater > .c3-monitor-heading { padding: 8px 12px; background: var(--paper); }
-.c3-monitor.is-theater .c3-theater-source { display: flex; }
 .c3-monitor.is-theater .c3-monitor-grid { display: block; flex: 1; min-height: 0; height: auto; scrollbar-gutter: auto; }
 .c3-monitor.is-theater .c3-monitor-tile:not(.is-focused) { display: none; }
 .c3-monitor.is-theater .c3-monitor-tile.is-focused { width: 100%; height: 100%; border: 0; border-radius: 0; }
 .c3-monitor.is-theater .c3-mini-player { border-radius: 0; }
+/* On an upright phone a call's controls take a line of their own under the picture's name. */
+.c3-monitor.is-theater .c3-monitor-source-row { flex-wrap: wrap; }
+.c3-monitor.is-theater .c3-monitor-source-info { flex-basis: 240px; }
 @media (max-width: 700px) {
-  .c3-monitor { --stage-padding: 12px; gap: 12px; }
-  .c3-monitor-grid { gap: 12px; }
   .c3-monitor-offer { flex: 1 1 240px; }
 }
 @container channel-stage (max-height: 420px) {
-  .c3-monitor-heading { flex-wrap: nowrap; justify-content: flex-end; }
-  .c3-monitor-heading > div:first-child { display: none; }
   .c3-monitor-grid { grid-auto-rows: minmax(min-content, 1fr); }
-  .c3-monitor-heading:not(:has(.c3-monitor-layout)) { display: none; }
 }

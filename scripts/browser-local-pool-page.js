@@ -57,11 +57,17 @@ function watch(video, role) {
     const canvas = document.createElement('canvas');
     canvas.width = 640; canvas.height = 360;
     const context = canvas.getContext('2d', { willReadFrequently: true }), samples = [];
-    let stopped = false;
-    const next = () => video.requestVideoFrameCallback((_time, metadata) => {
-        if (stopped) return;
+    let segment = 0, track;
+    const split = () => { segment++; };
+    document.addEventListener('visibilitychange', split);
+    const next = (_time, metadata) => {
+        const live = video.srcObject?.getVideoTracks().filter(t => t.readyState === 'live');
+        const current = live?.length === 1 ? live[0] : null;
+        if (track !== current) { track = current; split(); }
+        const presentation = { presentationTime: metadata.presentationTime, presentedFrames: metadata.presentedFrames,
+            segment: current && document.visibilityState === 'visible' ? segment : null };
         if (nativeSource || displaySource) {
-            samples.push({ at: performance.now(), phase, id: metadata.presentedFrames, age: null,
+            samples.push({ ...presentation, at: performance.now(), phase, id: metadata.presentedFrames, age: null,
                 width: video.videoWidth, height: video.videoHeight });
         } else {
             try {
@@ -73,14 +79,17 @@ function watch(video, role) {
                     if (pixels[index] + pixels[index + 1] + pixels[index + 2] > 384) id |= 1 << bit;
                 }
                 const now = performance.now(), created = sourceTimes.get(id);
-                samples.push({ at: now, phase, id, age: created === undefined ? null : now - created,
+                samples.push({ ...presentation, at: now, phase, id, age: created === undefined ? null : now - created,
                     width: video.videoWidth, height: video.videoHeight });
             } catch (error) { errors.push(String(error.message)); }
         }
-        next();
-    });
-    next();
-    monitors.push({ role, samples, stop: () => { stopped = true; } });
+        callback = video.requestVideoFrameCallback(next);
+    };
+    let callback = video.requestVideoFrameCallback(next);
+    monitors.push({ role, samples, stop() {
+        video.cancelVideoFrameCallback(callback);
+        document.removeEventListener('visibilitychange', split);
+    } });
 }
 
 function watchAudio(video, role) {
@@ -202,11 +211,12 @@ const selectReport = report => Array.from(report.values())
     .filter(r => ['outbound-rtp', 'inbound-rtp', 'remote-inbound-rtp', 'remote-outbound-rtp',
         'candidate-pair', 'transport', 'local-candidate', 'remote-candidate'].includes(r.type))
     .map(r => {
-        const fields = ['type', 'kind', 'id', 'localCandidateId', 'remoteCandidateId', 'selectedCandidatePairId',
+        const fields = ['type', 'kind', 'id', 'timestamp', 'ssrc', 'codecId', 'active',
+            'mediaSourceId', 'trackIdentifier', 'localCandidateId', 'remoteCandidateId', 'selectedCandidatePairId',
             'port', 'nominated', 'framesEncoded', 'framesDecoded', 'framesSent', 'framesReceived', 'bytesSent',
             'bytesReceived', 'totalEncodeTime', 'totalDecodeTime', 'frameWidth', 'frameHeight', 'framesPerSecond',
             'targetBitrate', 'qualityLimitationReason', 'qualityLimitationDurations', 'encoderImplementation', 'powerEfficientEncoder',
-            'qpSum', 'pliCount', 'nackCount', 'retransmittedBytesSent',
+            'rid', 'qualityLimitationResolutionChanges', 'qpSum', 'pliCount', 'nackCount', 'retransmittedBytesSent',
             'packetsLost', 'jitter', 'jitterBufferDelay', 'jitterBufferEmittedCount', 'freezeCount',
             'totalFreezesDuration', 'reportsSent', 'remoteTimestamp', 'currentRoundTripTime', 'availableOutgoingBitrate', 'state'];
         return Object.fromEntries(fields.filter(key => r[key] !== undefined).map(key => [key, r[key]]));
@@ -216,7 +226,8 @@ async function statistics() {
     for (const edge of edges) {
         const report = await edge.send.getStats();
         const metrics = edge.peer.outgoingMetrics(report, new Set([edge.role]))[0]?.metrics ?? {};
-        result[edge.role] = { audioParameters: edge.send.getSenders().find(sender => sender.track?.kind === 'audio')?.getParameters(),
+        const member = productPool && [...productPool.members].find(m => m.sender === edge.sender);
+        result[edge.role] = { carrier: member?.carrier ?? false, audioParameters: edge.send.getSenders().find(sender => sender.track?.kind === 'audio')?.getParameters(),
             send: selectReport(report),
             receive: selectReport(await edge.receive.getStats()),
             details: Object.fromEntries(['frameWidth', 'frameHeight', 'framesPerSecond', 'bitrateKbps',
@@ -241,6 +252,20 @@ async function snapshot() {
     return { phase, at: performance.now(), stats: await statistics(),
         process: await fetch('/process').then(r => r.json()),
         ...(network ? { shaper: await fetch('/shaper').then(r => r.json()) } : {}) };
+}
+
+// Each probe uses one source and profile and at most two viewers. Only an
+// actual shared producer counts as sharing, even if the targets later diverge.
+function settledOutput() {
+    const members = [...productPool.members];
+    if (!members.length || members.length !== childEdges.length || members.some(m => !m.codecKey || !m.budget ||
+        m.disabled || m.replacement || m.pending || m.mixed || m.paused || !m.output?.frames ||
+        m.carrier !== !!m.current || m.output.lastProducerId !== (m.current?.producer.id ?? null))) return null;
+    const [a, b] = members;
+    if (!b) return a.current ? null : 'single';
+    if (a.current && a.current === b.current) return 'shared';
+    if (!a.current && !b.current && (a.budget !== b.budget || a.codecKey !== b.codecKey)) return 'independent';
+    return null;
 }
 
 async function run() {
@@ -319,21 +344,26 @@ async function run() {
     await wait(1900);
     if (productPool) {
         const deadline = performance.now() + 12000;
-        let activated = null;
+        let activated, output;
         for (;;) {
-            const members = [...productPool.members];
-            // Compatible allocations share an owner; distinct BWE budgets must
-            // remain independent even when this synthetic scene encodes cheaply.
-            const sharing = members.length === childEdges.length && members.every(m => m.current && m.carrier && !m.replacement) &&
-                new Set(members.map(m => m.current)).size === new Set(members.map(m => m.budget)).size;
-            if (sharing) activated ??= performance.now();
-            else activated = null;
-            if (activated !== null && monitors.every(m => {
+            const current = settledOutput();
+            const now = performance.now();
+            if (current !== output) {
+                output = current;
+                activated = now;
+            }
+            const fresh = output && monitors.length === childEdges.length && monitors.every(m => {
                 const last = m.samples.at(-1);
-                return last?.width > 16 && (nativeSource || displaySource ? last.at >= activated :
+                return last?.width > 16 && now - last.at < 1000 && (nativeSource || displaySource ? last.at >= activated :
                     last.age !== null && (sourceTimes.get(last.id) ?? -1) >= activated);
-            })) break;
-            if (performance.now() >= deadline) throw Error('Product shared output did not become fresh');
+            });
+            // Distinct startup budgets can converge. Give sharing the entire
+            // preparation window before recording independent delivery.
+            if (fresh && (output !== 'independent' || now >= deadline)) {
+                controls.push({ action: 'initial-output', output });
+                break;
+            }
+            if (now >= deadline) throw Error('Product video output did not settle with fresh frames');
             await wait(30);
         }
     }
@@ -404,9 +434,16 @@ async function run() {
         oldSource.stop(); await observe('replaced-source');
         if (productPool && [...productPool.groups].some(group => group.source !== rawSource)) throw Error('Old source group survived replacement');
         if (productPool) {
-            for (const group of [...productPool.groups]) group.producer.fail();
-            await observe('ordinary-after-producer-failure');
-            if (productPool.groups.size || childEdges.some(edge => edge.send.connectionState !== 'connected')) throw Error('Ordinary recovery did not retire the pool');
+            const producers = new Set([...productPool.members].flatMap(m =>
+                m.current && m.encoded.snapshot().lastProducerId === m.current.producer.id ? [m.current.producer] : []));
+            controls.push({ action: 'producer-failure', injected: producers.size });
+            if (producers.size) {
+                for (const producer of producers) producer.fail();
+                await observe('ordinary-after-producer-failure');
+                if (productPool.groups.size || childEdges.some(edge => edge.send.connectionState !== 'connected') ||
+                    [...productPool.members].some(m => m.carrier || m.current || m.encoded.snapshot().lastProducerId !== null))
+                    throw Error('Ordinary recovery did not retire the pool');
+            }
         }
     }
     if (background) {
@@ -455,7 +492,7 @@ try {
         const report = JSON.parse(await exportBrowserDebug());
         window.probeResult.debug = report;
         if (productPool && (!report.events.some(e => e.scope === 'encoding-pool' && e.event === 'sample') ||
-            !report.events.some(e => e.scope === 'webrtc' && e.event === 'stats' && e.details.role === 'pool-producer')))
+            (seenProductGroups.size > 0 && !report.events.some(e => e.scope === 'webrtc' && e.event === 'stats' && e.details.role === 'pool-producer'))))
             throw Error('Debug report omitted the pool or producer evidence');
     }
 } catch (error) {

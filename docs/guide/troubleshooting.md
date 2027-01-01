@@ -18,6 +18,7 @@ If you have trouble using Piik, try the suggestions below. Troubleshooting and h
 - [I cannot hear my friends](#if-you-cant-hear-someone-speaking)
 - [Sharing will not start or the picture is black](#if-sharing-doesnt-start-after-you-choose-a-source)
 - [Invitation is not ready or will not open](#if-a-friends-link-wont-open)
+- [Page opens but keeps reconnecting](#if-the-page-opens-but-wont-connect)
 
 </div>
 
@@ -45,45 +46,51 @@ If you have trouble using Piik, try the suggestions below. Troubleshooting and h
 
 If the room is offline, ask the host to bring it back online. If the [invitation won’t open](#if-a-friends-link-wont-open), check the link first.
 
-If you’re both in the room and can send chat messages, but video or voice won’t connect:
+If chat works but video or voice won’t connect, try these checks in the room.
 
-1. **Connect Piik App to this same channel on both the sharer’s and the viewer’s devices.** Simply installing or opening the App is not enough; check for the green checkmark beside **App** in the top bar (an update arrow can appear in its place).
+1. **If you use Piik App, check its connection to this channel.** On each device, open **More options → Report a problem → Connection check** and select **Check** to see the **App** status.
    - Open Piik App and [connect it to this channel](./getting-started.md#use-app-with-an-existing-channel).
    - [Download Piik App](https://piik.tv/#download) and choose [the same major version as the channel](./getting-started.md#version-compatibility-and-upgrades).
-2. **Do not switch invitation providers to fix in-room media.** Cloudflare Tunnel, Piik Tunnel servers (`piik.cc` or self-hosted), and `demo.piik.tv` only carry the webpage and signaling; they do not relay video or voice.
-
-If both sides already have Piik App connected (or a device stays in the browser), continue below. Select **Reconnect video** if it appears.
+2. **Keep the current invitation.** Cloudflare Tunnel and Piik Tunnel carry the channel page and signaling. Switching between them won’t turn on media forwarding.
 
 If you’re watching:
 
+- While the picture is stuck, open **More options → Report a problem**. Leave **Redact** on and select **Export diagnostic report**.
+- Close the dialog. If **Reconnect video** is available, select it once. Note the messages before and after. If you recently switched networks, note when you switched.
 - Open the link in another supported browser.
 - Try another network, such as a phone hotspot, if the invitation can be reached there. Keep the VPN or virtual LAN connected if your friend’s invitation uses it.
 
 If you’re sharing:
 
-- Check your preview. If it’s black, choose the window or screen again.
+- Check the viewer list below the picture and your own preview. If the preview is black, choose the window or screen again.
 - If only one friend can’t see the picture, ask them to try the steps above.
-- If no one can watch, try a [virtual LAN](./network.md#optional-a-virtual-lan). On a self-hosted Piik Server channel, open **Room settings → Network**; if **Use server forwarding** appears, turn it on and select **Save**.
+- If no one can watch, try a [virtual LAN](./network.md#optional-a-virtual-lan). If the channel operator offers [server forwarding for video](./network.md#campus-networks-and-strict-nat), ask the room manager to select **Room settings → Connection settings → Allow server forwarding**, then **Save**.
 
-If it still won’t connect, see [Advanced network checks](./network.md) or [report the problem](#reporting-a-problem).
+If it still won’t connect, see [Advanced network checks](./network.md) or [report the problem](#reporting-a-problem). If possible, include reports from the viewer and the sharer taken at the same time.
 
 ### If the picture blurs, freezes or stops
 
-If you’re watching:
+**If you’re watching**, pause other downloads or streams on the same network. Wait a few seconds and check whether the picture clears up and motion looks smooth again.
 
-- Give the picture a few seconds to recover.
-- Pause other downloads or video streams using the same network.
-- For brief network jitter, open **Playback settings → Playback & connection settings** and turn on **Increase playback buffering** (this adds some latency).
-- Try another network if it can reach the room.
-- Open **Room sidebar → Connections** (or **Playback settings → Connection details**) and expand **Detailed metrics** to check bitrate, packet loss, jitter and, in Piik App, **Local display hop**.
+- **Brief stalls.** Open **Playback settings → Playback & connection settings**. If available, try **Increase playback buffering**. This affects all incoming shared screens on this page and adds delay for you and anyone you forward to.
+- **Sound and picture are out of sync.** If **Increase playback buffering** is on, turn it off. Ask the sharer to repeat the same action and check whether the sound matches the action.
+- If the problem continues, try another network that can reach the room.
 
-If you’re sharing:
+**If you’re sharing**, change one setting at a time and ask a friend to compare the same content. Open [Share settings](./sharing.md#change-share-settings) and expand **Video → Fine-tune video**.
 
-- Lower the resolution or frame rate in **Share settings → Video**. For supported App sources, try another [encoding method](./sharing.md) under **Fine-tune video**.
-- Close other programs that are putting the computer under load.
-- If it happens only with a particular source, try sharing the window or screen another way.
+- **Blurry text.** Zoom in on the text in the original app. If the network has recovered, pause scrolling and check whether the text clears up. If **Video preference** is available, try **Clarity**. Switch back to **Balanced** if motion becomes choppy.
+- **Frequent stalls.** Lower **FPS limit**. If the pauses continue, lower **Resolution limit**. Close other programs that are putting the computer under load. If only one source is affected, try another way to share it. If you manually selected a video codec for an App window or screen share, try another **Encoding method** if available.
 
-If the problem continues, [report it](#reporting-a-problem).
+If the problem continues, [report it](#reporting-a-problem). If you’re watching a shared screen, first select the signal bars below the picture or open **Playback settings → Connection details** while it’s happening. Send the report from the same page to include the route type if Piik has confirmed it.
+
+<details>
+<summary>How to read connection and playback details</summary>
+
+- **My connection** shows the confirmed path from the sharer, directly or through another member or the server. Check **Packet loss** and **Round-trip latency**. This latency covers only the hop to the next device and back. Expand **Detailed metrics** for bitrate and jitter when available. If **Local display hop** appears, compare it with the network receive data.
+- **Video buffer** and **Audio buffer** show the average wait at the receiver during the sample. **A/V playout delta** is the browser’s estimate of the gap between sound and picture. Positive values mean audio leads. Both can be delayed by the same amount and still be in sync.
+- To see which devices carry the picture, open the channel menu at the top left and select **Connection details → Room network**. Under **View**, select the shared screen. For **Watch together**, connection details show the video source and forwarding status.
+
+</details>
 
 ### If a game appears black or stops sharing
 
@@ -151,8 +158,8 @@ this mod, remove that entry too.
   video player. Exit fullscreen and use **Theater mode** to keep Piik's playback
   controls, chat overlay and remote input on the page.
 - **Phone fullscreen has black bars:** video preserves its proportions. Try
-  landscape, or use **Switch video fit** on the playback bar to select **Fill**
-  or **Stretch**. Exit the browser's native video player to use Piik's video-fit
+  landscape, or open **Playback settings** on the playback bar and set
+  **Video fit** to **Fill** or **Stretch**. Exit the browser's native video player to use Piik's video-fit
   controls. See [viewing controls](./getting-started.md#join-a-friends-room).
 - **Sharing stops after sleep or suspension:** wake the device and return to the
   sharing tab. Start sharing again if needed; browser and OS suspension can
@@ -163,48 +170,62 @@ this mod, remove that entry too.
 [Source sound](#if-the-picture-has-no-sound) · [Room voice](#if-you-cant-hear-someone-speaking) ·
 [Echo / unwanted sound](#if-you-hear-an-echo-or-another-app) · [Microphone / control permissions](#if-you-cant-use-your-microphone-or-remote-control)
 
+Start by splitting what you hear:
+
+- **Can’t hear friends talking** → [Room voice](#if-you-cant-hear-someone-speaking)
+- **Can hear friends, but no game or video sound** → [Source sound](#if-the-picture-has-no-sound)
+- **Hear your own echo or another app** → [Echo / unwanted sound](#if-you-hear-an-echo-or-another-app)
+- **Microphone disabled or blocked** → [Microphone / control permissions](#if-you-cant-use-your-microphone-or-remote-control)
+
 ### If the picture has no sound
 
-If you’re watching:
+- **If you’re watching:** unmute the picture on its playback bar, turn up its volume, and check your device volume; confirm whether sound returns before asking the sharer to change capture.
+- **If you’re sharing:** open share settings or re-select the source and turn on the matching sound switch (**Share this application’s sound** for an App window, **Share device audio** for a full-screen share, or the audio toggle in the browser picker for a browser source), then ask a friend whether sound is back.
 
-- Unmute the picture on its playback bar and turn up its volume.
-- Check the volume on your device.
+<details>
+<summary>Using a camera or virtual mixer?</summary>
 
-If you’re sharing:
-
-- Turn on **Share sound** when selecting what to share, if the option is available.
 - If you share a camera, see [how to add an audio input](./sharing.md#share-a-camera-or-virtual-audio-input).
+- If a virtual mixer is involved, check that it sends the intended audio to the selected device.
+- If the problem continues, [report it](#reporting-a-problem).
 
-If a virtual mixer is involved, check that it is sending the intended audio to the selected device. If the problem continues, [report it](#reporting-a-problem).
+</details>
 
 ### If you can’t hear someone speaking
 
-If you can’t hear a friend:
+- **If you can’t hear a friend:**
+  1. Check that both of you selected **Join voice** in the same room.
+  2. Check that **Listen to voice** is on, and that **Listen to this person** is on in your friend’s row under **People**.
+  3. Open **Personal settings → Audio & voice** (or **Voice settings** in the voice controls), check **Playback device**, and ask your friend to speak to confirm.
+- **If friends can’t hear you:**
+  1. Turn on your microphone in the room voice controls (allow the browser prompt if asked).
+  2. Open **Personal settings → Audio & voice** (or **Voice settings**), select your **Input device**, and confirm the speaking indicator lights up when you talk.
 
-- Check that both of you selected **Join voice** in the same room.
-- Check that **Listen to voice** is on and that you haven’t muted your friend in **People**.
-- Open **Personal settings** (the sliders icon beside your name at the bottom-left) → **Audio & voice** (or **Voice settings** in the voice controls) and check the **Playback device**.
+<details>
+<summary>More checks: crackle in full-screen games or voice still won’t connect</summary>
 
-If friends can’t hear you:
+- If **Enhanced** noise reduction crackles or sounds robotic while playing a full-screen game, keep the browser window unminimized; if it continues, choose **Standard**.
+- If voice still won’t connect, see the [network guide](./network.md) or [report the problem](#reporting-a-problem).
 
-- Turn on your microphone in the room voice controls. If the browser asks for permission, allow it.
-- Open **Personal settings → Audio & voice** (or **Voice settings** in the voice controls) and choose your **Voice microphone**.
-- If **Enhanced noise reduction** crackles or sounds robotic while playing a full-screen game, keep the browser window unminimized; if it continues, turn **Enhanced noise reduction** off.
-
-If voice still won’t connect, see the [network guide](./network.md) or [report the problem](#reporting-a-problem).
+</details>
 
 ### If you hear an echo or another app
 
-If a viewer hears their own voice coming back through the stream, keep room voice on for this check.
+Keep room voice on and isolate the source in two steps:
 
-1. Ask the viewer to turn just that stream's playback volume to zero and speak. If the echo stops, turn the volume back up and continue to step 2. If it persists, check the microphones and monitoring settings below.
-2. Have the sharer temporarily turn off the source audio, labeled **System sound** for a full-screen share. If the echo stops while the sharer can still hear the viewer in the call, the share is capturing room voices.
+1. Ask the viewer to turn just that stream’s playback volume to zero and speak. If the echo stops, turn the volume back up and continue to step 2. If it persists, expand the details below to check microphones and monitoring.
+2. Have the sharer temporarily turn off the source audio (**Share device audio** for a full-screen share). If the echo stops while the sharer can still hear the viewer, the share is capturing room voices.
 
-To keep both game audio and the conversation, select the game under **Windows** in the Windows App. For a full-screen share, use **Exclude application audio** and choose the window playing the call. In a desktop browser, share the game tab with tab audio and keep the call in a separate tab. Window or full-screen audio can pick up the call. [Sharing sound settings](./sharing.md#exclude-a-voice-app-from-screen-audio)
+To keep both game audio and the call: select the game under **Windows** in the Windows App; for a full-screen share, use **Exclude application audio** and pick the call window. In a desktop browser, share the game tab with tab audio and keep the call in a separate tab. [Sharing sound settings](./sharing.md#exclude-a-voice-app-from-screen-audio)
 
-On a phone, first turn off the **share microphone** and keep room voice on, so the microphone is not sent through both the stream and the call. If source audio is available and turning it off removes the echo, share only the picture; use another device for the call when you also need content sound. Headphones can reduce speaker sound picked up by a microphone, but cannot prevent system recording from capturing the call directly.
+<details>
+<summary>Phones, virtual mixers and more detail</summary>
 
-If muting source sound leaves the echo audible, try turning off the sharer’s **share microphone**, then have anyone using speakers switch to headphones. Check a virtual mixer's playback and monitoring outputs if one is in use.
+- On a phone, first turn off the **share microphone** and keep room voice on so the microphone isn’t sent through both the stream and the call. If turning off source audio removes the echo, share only the picture; use another device for the call when you also need content sound.
+- Headphones reduce speaker pickup by a microphone, but cannot stop system recording from capturing the call directly.
+- If muting source sound leaves the echo audible, turn off the sharer’s **share microphone**, then have anyone using speakers switch to headphones. Check a virtual mixer’s playback and monitoring outputs if one is in use.
+
+</details>
 
 ### If you can’t use your microphone or remote control
 
@@ -213,7 +234,7 @@ If muting source sound leaves the echo audible, try turning off the sharer’s *
    APIs only on an HTTPS or `localhost` page (a secure context). A plain HTTP LAN
    page can still play video, chat and listen to voice. Changing only the
    URL scheme does not enable HTTPS; `localhost` means the current device.
-2. For a microphone or camera, review browser permissions for this address, make sure no other app is using the device, and check the selected input.
+2. For a microphone or camera, make sure the device is connected and no other app is using it, review the browser permissions for this address and the system permissions, and check the selected input.
 3. For remote control, update the sharer's App and the App or Server running the channel, then refresh the watching
    page. Check that the share is one that [can receive control](./remote-control.md#allow-a-friend-to-control-your-computer)
    and follow the [authorization steps](./room-tools.md#let-a-friend-control-your-shared-screen).
@@ -246,6 +267,7 @@ chooser. Missing App sources are covered below.
 
 - Allow screen recording if your system asks.
 - If the source list did not load, select **Refresh sharing sources**.
+- If the Android encoder fails to start after you change resolution or frame rate, open **Start sharing → More options**, select **Light** (720p at 30 fps) and set **Video codec** to **Auto**. Try sharing again. You can change these settings without clearing App data.
 - Choose the window again, or try sharing the screen it’s on.
 - If a game goes black in fullscreen, try its borderless window mode.
 - If only a protected video is black, try sharing an ordinary window to check whether capture is working.
@@ -255,7 +277,7 @@ If sharing still won’t start, [report the problem](#reporting-a-problem) and i
 ### If H264 sharing fails on Windows
 
 1. **Compare codecs on the same source.** In **Share settings → Video → Fine-tune video**, change the
-   video codec from **H264** to **Auto** or **VP8**, then start sharing again.
+   video codec from **H.264** to **Auto** or **VP8**, then start sharing again.
    If VP8 works, you can keep using it while checking the H264 path.
 2. **Update and restart.** Update Piik App and Chrome, and install the appropriate
    graphics driver from your computer or GPU manufacturer's official support
@@ -286,8 +308,10 @@ If a terminal says WebView2 is unavailable, press **O** to open the launcher in 
 Update or repair the [Microsoft Edge WebView2 Runtime](https://developer.microsoft.com/microsoft-edge/webview2/), then reopen Piik.
 If both window and screen capture fail, open the channel in a browser and choose **Browser** as the share source.
 
-If an iPhone or iPad asks you to update the browser, update the operating system and reopen the invitation in Safari.
-iPadOS 14 lacks WebAssembly features required for Piik 3 rooms. If you can’t update, use another device.
+Piik 3.3 uses [native popovers](https://developer.mozilla.org/en-US/docs/Web/API/HTMLElement/showPopover).
+Use Chrome or Edge 114+, Firefox 125+ or Safari 17+. On iPhone and iPad, update
+to iOS or iPadOS 17 or later and reopen the invitation in Safari.
+If your device can’t run a supported browser, open the invitation on another device.
 
 1. Read the reason on the launch page and in the terminal. If the App is still
    running, copy its displayed address into your browser.
@@ -299,14 +323,14 @@ iPadOS 14 lacks WebAssembly features required for Piik 3 rooms. If you can’t u
 If the Android notification says Piik is ready but the launcher asks you to
 update your browser, update **Android System WebView** and reopen Piik.
 You can also select **Open in browser** and leave the App running. When
-sharing, select **Confirm in App** if the system capture prompt does not open.
+sharing, select **Confirm sharing in App** if the system capture prompt does not open.
 
 In Piik App on Windows or Android, open the channel menu at the top left
 and choose **Return to launcher**. On a phone, open the room list first.
 While connecting, choose **Return to launcher** on the page.
 Leaving ends voice, sharing and viewing on the current page. Rooms hosted by App stay online.
 
-If App opens an expired temporary address, return to the launcher. In **App settings → On startup**, choose **Launcher** (the default) to change the connection mode before starting, or **Local channel (last settings)** to reuse your last public or local network settings. For an external channel, **Open this address when App starts** uses its fixed address.
+If App opens an expired temporary address, return to the launcher. In **App settings → On startup**, choose **Launcher** (the default) to change the connection mode before starting, or **Local channel (last settings)** to reuse your last public or local network settings. You can also choose the fixed address of an external channel that has App access.
 
 ### If the APK won’t install on Android
 
@@ -335,39 +359,39 @@ If macOS reports malware, says the App will damage your computer or moves it to 
 
 ### If a friend's link won't open
 
-A public invitation stops working when Piik App closes, the host computer sleeps, or the address is revoked or replaced. A temporary link from Cloudflare Tunnel may also show Error 1033 when disconnected.
+A public invitation stops working when Piik App closes, the host computer sleeps, or the address is replaced (Cloudflare Tunnel temporary links may show Error 1033).
 
-If your friend sent you the link:
+- **Want to meet friends right now:** create a room at [demo.piik.tv](https://demo.piik.tv) and send friends the new invitation.
+- **HTTP 429 rate limit** (when requesting a Cloudflare Tunnel address): wait for the countdown in the App, or select **Stop** and switch to **Piik Tunnel** or [demo.piik.tv](https://demo.piik.tv).
+- **Address unreachable or Error 1033:** follow the steps below to confirm the host App is still running, the link is current, or get a fresh address.
+- **If your friend sent you the link:**
+  1. Open the complete invitation; if a freshly created link shows host-not-found or 503 during its first few seconds, wait a moment and refresh once.
+  2. Ask your friend to check that Piik App is running and awake; for a temporary link, ask for a fresh one after an App restart.
+  3. If it still times out, try a phone hotspot once.
+- **If you sent the link:**
+  1. Keep Piik App running and awake; open the invitation beside the room title and select **Copy** to confirm the current link.
+  2. If you use **Cloudflare Tunnel**, try the link in your own browser. If it fails there too, select **Get another address** beside **Channel address** in the launcher and confirm. Friends using the old address will disconnect. Send them the new invitation.
 
-- Check that you opened the complete invitation. If a freshly created link returns host-not-found or 503 during its first few seconds, wait a moment and refresh once.
-- Ask your friend to check that Piik App is running and the computer is awake.
-- If your friend uses a temporary address, ask for a fresh room link after an App restart.
-- If the link repeatedly times out, your network may not reach that provider. Try a phone hotspot, or ask the host to switch providers or use one of the alternatives below.
+**If chat works but voice or video won’t connect**, see [If you can’t watch a shared picture](#if-you-cant-watch-a-shared-picture). The demo channel at `demo.piik.tv` does not offer Piik Server forwarding.
 
-If you sent the link:
+<details>
+<summary>Details: switching tunnels, Piik Tunnel notices, HTTP 429 and your own address</summary>
 
-- Keep Piik App running and your device awake. Restarting the App preserves a **Fixed address** from **Piik Tunnel**, whereas a temporary address from **Cloudflare Tunnel** may change.
-- In the room, open the invitation beside the room title and select **Copy** beside the link.
-- If you use **Cloudflare Tunnel**: open the copied link in your browser. If it fails there too, return to the launcher in the App hosting the channel, open **Channels → Manage**, select **Get another address** and confirm. Replacing a temporary address invalidates old links; send the new room link to friends, including those already in the room.
-  - If a network request fails before the App gets an address, it can retry up to three times at one-second intervals. For **HTTP 429**, the App waits at least as long as Cloudflare requests, even on the first attempt. Repeated failures cause longer waits. Select **Stop** to cancel automatic retries.
-- If you use **Piik Tunnel** (`piik.cc` or self-hosted):
-  - The App retries the same server after a temporary connection failure. If it stays unavailable, you can switch tunnels as described below. Your fixed address stays on its original server.
-  - If the tunnel server asks for a **Join key**, enter it beside **Retry** and retry.
+- **Cloudflare Tunnel retries and HTTP 429:** if a request fails before getting an address, the App can retry up to three times at one-second intervals. For **HTTP 429**, the App honors any delay it receives from Cloudflare starting with the first retry. If no delay reaches the desktop App, the countdown shows its own retry interval. Repeated failures can extend the wait. Select **Stop** to cancel automatic retries.
+- **Piik Tunnel** (`piik.cc` or self-hosted):
+  - After a temporary drop, the App reconnects to the same server. The **Channel address** shown in the launcher stays the same across App restarts.
+  - If asked for a **Join key**, enter it beside **Retry** and retry.
   - If the address says it is in use on another device, select **Use here** on the device you want to publish from.
-  - If the address was revoked or is no longer valid, select **Get a new address** while running in Piik Tunnel mode.
-  - If the tunnel server reports that your App version is no longer supported, update Piik App (see [App & page version guide](./getting-started.md#version-compatibility-and-upgrades)).
-  - While the channel is stopped or running in another mode, the previously assigned fixed address shows as offline and stays unreachable until you publish through that tunnel server again.
-  - If the self-check reports that the address opens another Piik channel or that this device couldn't open it, you can still copy the connected address while testing from another network (or, on a self-hosted tunnel server, checking wildcard DNS and TLS for `*.<domain>`).
+  - If revoked or invalid, select **Get a new address** in Piik Tunnel mode.
+  - If your App version is no longer supported, update Piik App ([version guide](./getting-started.md#version-compatibility-and-upgrades)).
+  - When you stop the channel or switch modes, the address appears offline. **Revoke address** permanently disables it without requesting a replacement.
+  - To replace an active address, warn friends before you confirm **Get another address**. Anyone using the old address will disconnect. Piik Tunnel permanently revokes it before requesting a new one. If that request fails, the old link stays invalid. Send a fresh invitation once the new address works.
+  - If this device can't open the address, you can still copy it and test it from another network. After a missing HTTP response, the App checks again in a minute if the tunnel stays connected.
+  - If another Piik channel answers, check the address before inviting friends. For a self-hosted tunnel, check wildcard DNS and TLS for `*.<domain>`.
+- **Switch tunnels on your local channel:** on the launcher, open **Change settings → Public access → Automatic**, select **Piik Tunnel** or **Cloudflare Tunnel** (expand **Piik Tunnel server address** to change nodes). Viewing or cancelling leaves the channel running; **Restart channel** interrupts calls and shares—resend the new invitation once ready.
+- **Your own domain, DDNS or virtual LAN:** under **Public access → Your own**, set up a [reverse proxy](./network.md#use-an-existing-public-address) or [frp](./frp.md); if everyone shares a [virtual LAN](./network.md#optional-a-virtual-lan), use **Local network**. If your permanent domain fails, ask the channel operator to check server and proxy settings.
 
-**If you can't get a public address or friends still can't open the page**
-
-- **Meet now.** Create a room at [demo.piik.tv](https://demo.piik.tv) and send friends the new invitation.
-- **Switch tunnels on your local channel.** On the launcher, select **Change settings → Public access → Automatic**. The current provider is selected. Choose **Piik Tunnel** or **Cloudflare Tunnel**. To change nodes, expand **Piik Tunnel server address**. Viewing or cancelling leaves the channel running. Select **Restart channel** and confirm. This interrupts calls and shares. The App automatically starts the channel with the new settings. If startup fails, edit the draft and retry. Send friends the new invitation once the address is ready.
-- **Use your own domain or DDNS.** Under **Public access → Your own**, set up a [reverse proxy](./network.md#use-an-existing-public-address) or [frp](./frp.md). If everyone can join the same [virtual LAN](./network.md#optional-a-virtual-lan), you can also use **Local network**.
-
-**If the page opens and chat works, but voice or video won’t connect:** first verify that **both the sharer and viewers have connected Piik App to this channel** (look for the green checkmark beside **App** in the top bar). Cloudflare Tunnel, Piik Tunnel servers and `demo.piik.tv` only carry the webpage and signaling, never video or voice—see [If you can’t watch a shared picture](#if-you-cant-watch-a-shared-picture) for the media checklist.
-
-If the link uses your own permanent domain, ask the channel operator to check it.
+</details>
 
 ### If a local invitation won’t open
 
@@ -409,18 +433,27 @@ App or Server hosting it.
 
 ### If the page opens but won’t connect
 
-Open **Connection help** on the connection screen, or select **Reconnect** if the connection takes longer than usual. Try another network, such as a phone hotspot, to compare results. If Piik answered the web
-request but the channel still cannot connect, ask the channel administrator to check
-that the proxy forwards WebSockets to the same Piik service as the webpage.
-If the check cannot confirm a Piik response, ask the channel administrator for the current channel address.
+When the screen stays on **Reconnecting to the channel** or says **Couldn’t connect to this channel**:
+
+1. Expand **Connection help** on the connection screen; if **Reconnect** appears, try it once. To check connection status and look for network addresses, select **More options → Report a problem → Connection check → Check**.
+2. Follow the exact message shown in **Connection help**:
+   - **“Couldn’t confirm a Piik channel at this address.”** → Check the complete current link with whoever sent it (for a temporary link, check that their App is running).
+   - **“The channel address responded, but you’re not connected yet.”** → Try a phone hotspot or another browser once; if it still fails, contact the channel administrator.
+   - **You can already chat in the room, and only picture or voice fails** → The channel itself is connected; go straight to [If you can’t watch a shared picture](#if-you-cant-watch-a-shared-picture).
+
+<details>
+<summary>Self-hosted channel administrators only: check WebSocket proxying</summary>
+
+Confirm that your reverse proxy forwards WebSockets to the same Piik service that serves the webpage, and inspect the proxy logs, upstream target and exact browser origin. [server setup](../../crates/server/README.md#run)
+
+</details>
 
 #### If you can’t create a room
 
 When room creation fails, check the channel connection. Room creation
 uses the channel's established WebSocket. If Piik says the room does not meet the
 channel's creation policy, ask the channel owner which rooms guests can create.
-If the WebSocket connection itself returns HTTP 403, check the proxy logs,
-the upstream service and the browser's exact origin. [server setup](../../crates/server/README.md#run)
+If the WebSocket returns HTTP 403, check the Piik log for **WebSocket origin mismatch**. Compare the browser’s scheme, host and port with the App’s public address or the Server’s `PIIK_WEB_ORIGIN` and `PIIK_INVITATION_ORIGIN`. Check the proxy logs and upstream service too. [Server setup](../../crates/server/README.md#run)
 
 ### If the page can’t connect to Piik App
 
@@ -429,8 +462,12 @@ allow access to this device or local network if your browser asks. Some browsers
 do not allow HTTPS pages to connect to a local App at all—if no prompt appears
 or connecting keeps failing while Piik App is running, try another supported
 browser or open the channel directly in Piik App (**Open a channel or invitation**).
-If the **Open App page** button does not open the approval page, allow popups
+If **Open approval page** opens no page, allow popups
 for this web address and try again.
+
+If the page says **Piik App is running but couldn’t reach this channel**, check
+the system proxy and your network. Piik App follows the system proxy settings,
+not a proxy set by a browser extension.
 
 An older page may not recognize a running App. [Check the versions](./getting-started.md#version-compatibility-and-upgrades) before reinstalling.
 
@@ -456,7 +493,7 @@ If Piik reports that storage is full, free up space on the device that is
 downloading, then choose **Download** again.
 
 1. Ask the sender to keep the page with the original online or send the file again. If you already saved a copy, use it on your device.
-2. Try **Download** or **View image**. Use **Cancel download** to stop a pending transfer, then retry when the source or connection is available.
+2. Try **Download** or **View image**. If the room host reconnects, an interrupted download may resume from the last part written. Keep the page open. If the download still says it’s waiting after the room returns, you don’t need to select **Download** again. It can resume when the sender returns with the file. If the download fails, retry when the original is available. **Cancel download** ends the transfer and discards partial progress.
 3. If messages arrive but downloads do not, check [peer connectivity](./network.md). File bytes and chat descriptions use separate delivery paths.
 4. If the browser reports a failed save, check its download list, free space and chosen folder permissions. Include the exact browser error in your report.
 
@@ -486,7 +523,7 @@ If a container keeps restarting after an update, follow the
 
 ### If a gamepad doesn’t respond
 
-1. The sharer shares an App window or screen and enables **Remote control**.
+1. The sharer shares an App window or screen and checks that **Remote control** is on.
 2. Check the sharer against [supported platforms and gamepad setup](./remote-control.md#use-a-gamepad).
    The sharer installs external drivers from the official source; Piik includes no
    input SDK or driver. Turn Remote control off and on after installation.
@@ -508,18 +545,27 @@ start with [channel connection and hosting](#if-chat-or-history-wont-load).
 
 Before refreshing or closing the affected page, open **More options → Report a problem**.
 Redaction is on by default and hides IP addresses, hostnames and ports. Keep it on for public reports.
-Select **Export diagnostic report**. The webpage cannot confirm that the file was saved.
-Check your downloads or the location you chose.
+Select **Export diagnostic report**. If Piik can’t confirm the save,
+check your downloads or the location you chose.
 
-When a connected App responds, Piik includes its records in the ZIP. If the App is unavailable,
-you can still export the webpage records. If **Save page report only** appears while you wait,
-you can use it to export without the App records.
+Only the App connected when you started the export can combine its records
+with the page report in a ZIP. If you switch Apps before the page sends its
+report, or an older App can’t confirm its identity, Piik exports the page
+records as JSON. For App records, export from the original App’s launcher.
 
-In a channel, **Connection check** shows what the page reaches: the channel, the App
-and the network addresses the browser finds. It runs only when you select **Check**.
+While waiting for the App, you may see **Export page logs only (JSON)** (**Save page report only** on 3.2.1 pages). Selecting it stops the wait and exports only the page logs.
+**Cancel** in the export window stops a pending export. If saving has already
+started or the window closes without a result, check your downloads before
+trying again.
+
+In a channel, open **More options → Report a problem → Connection check**. The check runs only when you select **Check**.
+
+- **Channel** shows whether the page is connected. If it isn't, Piik checks whether the site responds at `/healthz`. The site can respond even when you can't join.
+- **App** shows the current connection status. The check doesn't search for a local App.
+- **Network addresses** shows what kinds of addresses the browser found during ICE gathering. Finding an address doesn't guarantee that voice or video can reach a friend.
 
 Review the report, then select **Report on GitHub** to open a public issue form with a short summary.
-You decide whether to attach the file. Without a GitHub account, select **Copy summary**
+You decide whether to attach the file. Without a GitHub account, select **Copy environment info**
 and ask someone to report the problem for you.
 
 After restarting the App, select **Report a problem** on the launcher to export a report.

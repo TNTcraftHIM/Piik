@@ -8,13 +8,14 @@ export function useRoomFormFocus(blocked: boolean) {
     if (blocked || !field) return;
     setField(null);
     const owner = field.ownerDocument;
-    if (owner.activeElement === owner.body && field.getClientRects().length) {
+    const active = owner.activeElement;
+    if ((active === owner.body || active?.matches("button[type=submit]:disabled") && field.form?.contains(active)) && field.getClientRects().length) {
       field.focus();
     }
   }, [blocked, field]);
   return (form: HTMLFormElement) => {
     const field = form.querySelector<HTMLInputElement>("input.c3-input:focus")
-      ?? form.querySelector<HTMLInputElement>("input.c3-input");
+      ?? form.querySelector<HTMLInputElement>("input.c3-input:not([hidden])");
     return () => setField(field);
   };
 }

@@ -119,42 +119,94 @@ test("a player that answers slower than the periodic look still takes its person
   } finally { player.close(); }
 });
 
-test.each([false, true])("a viewer rejoins a buffered target after each stall (seek waits: %s)", async seekWaits => {
+test("a viewer who fell behind returns once by themselves after the connection has recovered", async () => {
   vi.useFakeTimers();
   const state: WatchMediaState = { position: 0, duration: 600, rate: 1, paused: false, readyState: 3, ended: false, buffered: [[0, 30]] };
   const moves: number[] = [];
   const patch = vi.fn(async (value: WatchMediaPatch) => { if (value.position !== undefined) { moves.push(value.position); state.position = value.position; } });
   const media: WatchMedia = { read: async () => ({ ...state }), patch, ready: async () => {}, listen: () => () => {}, close: vi.fn() };
   const player = new WatchPlayer("room", false, media, () => {});
+  const look = async (patch: Partial<WatchMediaState>, seconds = 1) => { Object.assign(state, patch); await vi.advanceTimersByTimeAsync(seconds * 1000); };
   try {
     await player.ready();
     const now = performance.now();
     player.calibrate(now, now, now);
     player.update({ timeline: "media", position: 0, paused: false, rate: 1, anchorTime: now });
-    await vi.advanceTimersByTimeAsync(0);
-    // A minute without data: the room is at sixty, far outside what this player holds.
-    state.readyState = 2;
-    await vi.advanceTimersByTimeAsync(60_000);
+    // A minute without data: the room is far outside what this player holds.
+    await look({ readyState: 2, buffered: [[0, 0.1]] }, 60);
+    // One long segment arrives. That alone does not show that the line keeps up.
+    await look({ position: 1, readyState: 3, buffered: [[0, 40]] });
     expect(moves).toEqual([]);
-    state.readyState = 3;
-    state.buffered = [[0, 30], [60, 62]];
+    expect(player.resyncAvailable).toBe(true);
+    await look({ position: 2, buffered: [[0, 50]] });
+    expect(moves).toEqual([62]);
+    expect(player.resyncAvailable).toBe(false);
+    // The data there takes a second. What that costs is made good inside the buffer, whose own short wait asks for nothing.
+    await look({ readyState: 1, buffered: [[0, 50]] });
+    await look({ position: 62.5, readyState: 3, buffered: [[60, 70]] });
+    await look({ position: 63.5, buffered: [[60, 80]] });
+    expect(moves).toEqual([62, 65]);
+    await look({ readyState: 2 });
+    for (let second = 0; second < 5; second++) await look({ position: 66.3 + second, readyState: 3 });
+    expect(moves).toEqual([62, 65]);
+  } finally { player.close(); }
+});
+
+test.each(["continuous", "refresh", "forward", "backward", "early forward", "early backward", "host seek", "late start", "distant"] as const)("initial unbuffered file alignment keeps its landing distinct from a later wait (%s)", async scenario => {
+  vi.useFakeTimers();
+  let now = 443.8;
+  vi.spyOn(performance, "now").mockImplementation(() => now);
+  const state: WatchMediaState = { position: 0, duration: 60, rate: 1, paused: true, readyState: 1, ended: false, buffered: [] };
+  const moves: number[] = [];
+  let emit!: Parameters<WatchMedia["listen"]>[0];
+  const media: WatchMedia = { presentation: { kind: "video", element: {} as HTMLVideoElement },
+    read: async () => ({ ...state }), ready: async () => {}, listen: listener => { emit = listener; return () => {}; }, close: vi.fn(),
+    patch: async patch => { if (patch.position !== undefined) moves.push(patch.position); Object.assign(state, patch); } };
+  const player = new WatchPlayer("room", false, media, () => {});
+  const clock = { timeline: "media" as const, position: 0, paused: false, rate: 1, anchorTime: 0 };
+  try {
+    player.calibrate(now, now, now);
+    player.update(clock);
+    await player.ready();
+    expect(moves).toEqual([now / 1000]);
+    expect(state.paused).toBe(false);
+    emit("waiting");
+    if (scenario === "distant") {
+      now = 30000;
+      Object.assign(state, { readyState: 4, position: 1, buffered: [[0, 15]] });
+      await vi.advanceTimersByTimeAsync(1000);
+      expect(moves).toHaveLength(1);
+      return;
+    }
+    const early = scenario === "early forward" || scenario === "early backward";
+    const shifts: Record<string, number> = {
+      refresh: 0, forward: 0.1, backward: -0.1, "early forward": 0.1, "early backward": -0.1, "host seek": 0.3,
+    };
+    const adjustment = shifts[scenario];
+    const adjust = (seconds: number) => player.update({ ...clock, position: now / 1000 + seconds, anchorTime: now });
+    if (early) {
+      now = 500;
+      adjust(adjustment);
+      await player.serialize(async () => {});
+      expect(moves).toHaveLength(1);
+    }
+    // The first sample has a picture but no sustained reserve yet.
+    now = 1064.3;
+    Object.assign(state, { readyState: 4, position: 0.7828, buffered: [[0, 4]] });
     await vi.advanceTimersByTimeAsync(1000);
-    expect(moves).toEqual([61]);
-    // The clock advances beyond the buffer during the next three seconds.
-    state.readyState = seekWaits ? 2 : 3;
-    state.buffered = [[61, 62]];
-    await vi.advanceTimersByTimeAsync(3000);
-    state.readyState = 3;
-    state.buffered = [[0, 30], [60, 62]];
+    now = 3064.3;
+    Object.assign(state, { position: scenario === "late start" ? 1.5 : 2.7828, buffered: [[0, 18]] });
+    if (!early && adjustment !== undefined) adjust(adjustment);
     await vi.advanceTimersByTimeAsync(1000);
-    expect(moves).toEqual([61]);
-    // A second stall is rejoined from again.
-    state.position = 62;
-    state.readyState = 2;
-    await vi.advanceTimersByTimeAsync(20_000);
-    state.readyState = 3;
-    state.buffered = [[61, 63], [85, 90]];
-    await vi.advanceTimersByTimeAsync(1000);
-    expect(moves).toEqual([61, 86]);
+    if (scenario === "continuous" || scenario === "refresh") {
+      expect(moves).toHaveLength(1);
+      // An actual interruption after startup still uses the existing one-off catch-up.
+      emit("waiting");
+      now += 1000;
+      state.position += 1;
+      emit("playing");
+      await player.serialize(async () => {});
+      expect(moves).toEqual([443.8 / 1000, now / 1000]);
+    } else expect(moves).toEqual([443.8 / 1000, now / 1000 + (adjustment ?? 0)]);
   } finally { player.close(); }
 });

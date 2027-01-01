@@ -141,6 +141,12 @@ fn broadcast_matches_personal_directory_for_active_reserved_and_offline_rooms() 
     });
     let channel = &mut authority.channel;
     let [owner, creator, reader] = sessions;
+    let mut recovering = channel.identity.sessions[&reader].clone();
+    recovering.id = Uuid::new_v4();
+    recovering.connection = None;
+    recovering.disconnected_at = Some(1);
+    let other_device = recovering.id;
+    channel.identity.sessions.insert(other_device, recovering);
     for (id, session) in [("a", creator), ("b", owner), ("c", reader), ("d", creator), ("e", reader)] {
         let summary = RoomSummary {
             id: id.into(), name: id.into(), icon: RoomIcon::default(),
@@ -164,6 +170,9 @@ fn broadcast_matches_personal_directory_for_active_reserved_and_offline_rooms() 
     }
     for scoped in [true, false] {
         channel.room_scoped_presence = scoped;
+        // A profile edit from a conversation-only client can have no full-state recipients.
+        let empty = channel.broadcast_directory(std::iter::empty());
+        assert!(empty.shared.is_empty() && empty.by_user.is_empty());
         let directory = channel.broadcast_directory(channel.identity.sessions.values().map(|s| s.user_id));
         let candidates = |id: Uuid| directory.for_user(channel.identity.sessions[&id].user_id)
             .iter().map(|room| room.summary().id.clone()).collect::<Vec<_>>();
@@ -172,6 +181,13 @@ fn broadcast_matches_personal_directory_for_active_reserved_and_offline_rooms() 
         let reader_id = channel.identity.sessions[&reader].user_id;
         let only_reader = channel.broadcast_directory([reader_id, reader_id].into_iter());
         assert_eq!(only_reader.by_user.len(), 1);
+        if scoped {
+            let expected = BTreeSet::from([reader, other_device]);
+            assert_eq!(only_reader.by_user[&reader_id].sessions, expected.iter().copied().collect::<Vec<_>>());
+            let rows = channel.session_rows(channel.presence(reader), Some(&only_reader), |session| session.id);
+            assert!(rows.contains(&other_device));
+            assert_eq!(rows, channel.session_rows(channel.presence(reader), None, |session| session.id));
+        }
         assert_eq!(only_reader.for_user(reader_id).iter().map(|room| room.summary().id.as_str())
             .collect::<Vec<_>>(), ["c", "e"]);
         let creator_id = channel.identity.sessions[&creator].user_id;
@@ -253,8 +269,18 @@ fn paused_rooms_release_the_projection_and_preserve_only_confirmed_directory_acc
     channel.remote.get_mut("room").unwrap().bind(host, writer, summary.clone(), None);
     check(channel, reader, false);
     check(channel, pending, false);
+    // A second reload retains only the same already-confirmed offline rows.
     channel.remote.get_mut("room").unwrap().pause(OfflineReason::Stopped);
+    check(channel, reader, false);
+    check(channel, pending, false);
+    assert!(channel.snapshot(outsider).channel.rooms.is_empty());
+    let mut changed = summary.clone();
+    changed.name = "Changed".into();
+    let room = channel.remote.get_mut("room").unwrap();
+    room.bind(host, writer, changed, None);
+    room.pause(OfflineReason::Stopped);
     assert!(channel.snapshot(reader).channel.rooms.is_empty());
+    assert!(channel.snapshot(pending).channel.rooms.is_empty());
     let room = channel.remote.get_mut("room").unwrap();
     room.bind(host, writer, summary, None);
     room.apply_output(1, project(&channel.identity.endpoints()), Some(&channel.identity));
@@ -371,6 +397,37 @@ fn only_the_registered_lightweight_writer_skips_other_owners_inventory() {
     channel.identity.sessions.get_mut(&service.session_id).unwrap().connection = Some(service.connection_id);
     channel.hosting_mode = HostingMode::Hosted;
     assert_eq!(channel.snapshot(service.session_id).channel.managed_room_ids.len(), 4);
+    channel.hosting_mode = HostingMode::Lightweight;
+
+    // The service joins before its socket is registered. Paging changes only the
+    // removal list, including when the same session returns on another socket.
+    let mut resume = None::<Uuid>;
+    for now in [1, 2] {
+        let socket = Uuid::new_v4();
+        let request = serde_json::json!({
+            "type":"join", "name":"Owner", "ownerKey":"owner", "sessionId":resume,
+            "major":crate::PRODUCT_VERSION.major, "minor":crate::PRODUCT_VERSION.minor,
+            "canPageRoomRemovals":true
+        });
+        let effects = authority.handle(socket, Request::parse(&request.to_string()).unwrap(), now);
+        let (session_id, state) = effects.events.into_iter().find_map(|(to, event)| match event {
+            Event::Welcome { session_id, state, .. } if to == socket => Some((session_id, state)),
+            _ => None,
+        }).expect("service Welcome");
+        if let Some(previous) = resume { assert_eq!(session_id, previous); }
+        assert_eq!(state.channel.managed_room_ids, ["hidden", "own", "seed", "left"]);
+        assert!(state.channel.removable_rooms.is_empty());
+        assert_eq!(state.channel.removable_room_count, Some(2));
+        assert!(!state.channel.rooms.iter().any(|room| room.id == "hidden"));
+        authority.set_room_writer(ServiceEndpoint { connection_id: socket, session_id }).unwrap();
+        let registered = authority.channel.snapshot(session_id);
+        assert_eq!(registered.channel.managed_room_ids, ["own", "seed"]);
+        assert!(registered.channel.removable_room_count.is_none());
+        resume = Some(session_id);
+    }
+    let remove = serde_json::json!({"type":"delete_room","roomId":"hidden","deleteData":false});
+    authority.handle(page.connection_id, Request::parse(&remove.to_string()).unwrap(), 3);
+    assert_eq!(authority.channel.snapshot(page.session_id).channel.managed_room_ids, ["own", "seed", "left"]);
 }
 
 #[test]
@@ -542,7 +599,176 @@ fn a_stalled_writer_backpressures_only_new_requests_for_its_room() {
 }
 
 #[test]
-fn pair_repair_uses_only_an_acknowledged_room_scope() {
+fn an_interrupted_registered_handoff_withdraws_the_new_leaf_from_the_source() {
+    use serde_json::json;
+    let mut site = crate::Authority::new("owner".into(), vec![]).unwrap();
+    let mut join = |credential: Option<String>| {
+        let connection = Uuid::new_v4();
+        let join = json!({"type":"join", "credential":credential, "name":"Guest", "canUsePeerTransport":true,
+            "major":crate::PRODUCT_VERSION.major, "minor":crate::PRODUCT_VERSION.minor});
+        site.handle(connection, Request::parse(&join.to_string()).unwrap(), 0).events.into_iter()
+            .find_map(|(_, event)| match event {
+                Event::Welcome { session_id, credential, .. } => Some((connection, session_id, credential)),
+                _ => None,
+            }).unwrap()
+    };
+    let (writer, host, _) = join(None);
+    let (publisher, source, source_key) = join(None);
+    let (socket, viewer, viewer_key) = join(None);
+    let (_, sibling, _) = join(None);
+    let (bystander, unrelated, _) = join(None);
+    let (second_view, viewer_device, _) = join(Some(viewer_key));
+    let (second_source, source_device, _) = join(Some(source_key));
+    assert_ne!(viewer_device, viewer);
+    assert_ne!(source_device, source);
+    let channel = &mut site.channel;
+    let creator = channel.identity.sessions[&host].user_id;
+    let mut policy = crate::RoomState::new("room".into(), "Room".into(), Default::default(),
+        creator, RoomAccess::Private, true, None).unwrap();
+    policy.grants.extend([source, viewer, sibling, unrelated].map(|id| channel.identity.sessions[&id].user_id));
+    let mut projection = crate::RoomRuntime::new(policy).projection(&channel.identity.endpoints(), channel.identity.owner_id);
+    let [publication, old, fresh, other, binding] = std::array::from_fn(|_| Uuid::new_v4());
+    projection.publications.push(PublicationInfo {
+        id: publication, room_id: "room".into(), session_id: source, user_id: channel.identity.sessions[&source].user_id,
+        kind: Kind::Screen, paused: false, audience: vec![], video_settings: None,
+        screen: Some(ScreenInfo { predecessor: None, direct_limit: None, source: Default::default(), title: None }),
+    });
+    for (receiver, id) in [(viewer, old), (sibling, other)] {
+        projection.views.get_mut(&receiver).unwrap().subscriptions.push(publication);
+        projection.flows.push(Flow {
+            id, publication_id: publication, sender: source, receiver,
+            selected: true, input_flow_id: None, proof: None, presentation: false,
+        });
+    }
+    channel.remote.insert("room".into(), RemoteRoom::hosted_for_test(
+        Binding::for_test(binding, host, writer, 2, 1), projection.clone()));
+    let register = |c: &mut Channel, session, flow_id, byte| {
+        let context = RequestContext { session_id: session, connection: c.identity.sessions[&session].connection.unwrap(),
+            request_id: None, now: 1 };
+        c.handle(&context, Command::InputRegister { publication_id: publication, flow_id, secret: [byte; 32] },
+            &crate::Effects::default(), None).unwrap().events
+    };
+    register(channel, sibling, other, 1);
+    register(channel, viewer, old, 2);
+    channel.input_presence.insert(publication, vec![InputParticipant { controller_session_id: viewer, flow_id: old }]);
+    projection.flows[0].id = fresh;
+    channel.remote.get_mut("room").unwrap().replace_projection(projection);
+    let handoff = channel.input_states(None);
+    assert!(matches!(handoff.as_slice(), [(to, Event::InputState { rerouting, .. })]
+        if *to == source && rerouting.len() == 1 && rerouting[0].flow_id == old));
+    let registered = register(channel, viewer, fresh, 3);
+    assert!(matches!(registered.as_slice(), [(to, Event::InputState { registrations, rerouting })]
+        if *to == source && rerouting.is_empty() && registrations.len() == 2
+            && registrations.iter().any(|r| r.flow_id == fresh)));
+    assert!(channel.input_states(None).is_empty());
+    // Rekeying retires the source's old registration. A confirmed replacement
+    // also leaves the handoff window. Both now behave like the ordinary sibling.
+    for confirmed in [false, true] {
+        let mut current = channel.clone();
+        register(&mut current, sibling, other, 1);
+        register(&mut current, viewer, fresh, 3);
+        if confirmed {
+            let context = RequestContext { session_id: source, connection: publisher, request_id: None, now: 2 };
+            let controllers = vec![InputParticipant { controller_session_id: viewer, flow_id: fresh }];
+            current.handle(&context, Command::InputPresence { publication_id: publication, controllers },
+                &crate::Effects::default(), None).unwrap();
+            assert!(current.input_states(None).is_empty());
+        } else {
+            register(&mut current, viewer, fresh, 4);
+        }
+        current.remote.get_mut("room").unwrap().binding_mut().unwrap().invalidate_scope();
+        assert!(current.input_states(None).is_empty());
+        let expected = if confirmed { [3; 32] } else { [4; 32] };
+        assert!(matches!(current.input_states(Some(source)).as_slice(),
+            [(to, Event::InputState { registrations, rerouting })] if *to == source && rerouting.is_empty()
+                && registrations.len() == 2 && registrations.iter().any(|r| r.flow_id == other)
+                && registrations.iter().any(|r| r.flow_id == fresh && r.secret == expected)));
+    }
+    for cause in ["viewer", "source", "routes", "read", "repeat"] {
+        let mut current = channel.clone();
+        match cause {
+            "repeat" => {
+                // The source ignores identical registrations, retaining the pending handoff.
+                register(&mut current, viewer, fresh, 3);
+                register(&mut current, viewer, fresh, 3);
+                current.remote.get_mut("room").unwrap().binding_mut().unwrap().invalidate_scope();
+            }
+            "viewer" => current.identity.disconnect(viewer, socket, 2),
+            "source" => current.identity.disconnect(source, publisher, 2),
+            "routes" => current.remote.get_mut("room").unwrap().binding_mut().unwrap().invalidate_scope(),
+            "read" => {
+                let context = RequestContext { session_id: host, connection: writer, request_id: None, now: 2 };
+                let target = crate::identity::Member { user_id: current.identity.sessions[&viewer].user_id };
+                current.host_input("room", HostAction::Revoke { context, target }, 2).unwrap();
+                let b = current.remote["room"].binding().unwrap();
+                assert!(b.routes_current() && !b.read_policy_current());
+            }
+            _ => unreachable!(),
+        }
+        let only_sibling = |events: &[(Uuid, Event)]| matches!(events,
+            [(to, Event::InputState { registrations, rerouting })] if *to == source
+                && rerouting.is_empty() && registrations.len() == 1 && registrations[0].flow_id == other);
+        assert!(only_sibling(&current.input_states(None)), "no withdrawal after {cause}");
+        assert!(current.input_states(None).is_empty());
+        assert!(only_sibling(&current.input_states(Some(source))), "stale registration on refresh after {cause}");
+    }
+
+    // Keep the writer's reply pending. Only the affected handoff loses its old consent.
+    let pending = channel.clone();
+    let revoke = |id: Uuid| json!({"type":"revoke_room_access","roomId":"room",
+        "userId":pending.identity.sessions[&id].user_id});
+    let policy = json!({"type":"update_room","roomId":"room","access":"private"});
+    for steps in [
+        vec![(revoke(viewer), false)],
+        vec![(revoke(source_device), false)],
+        vec![(revoke(unrelated), true), (revoke(viewer), false)],
+        vec![(policy, false), (revoke(unrelated), false)],
+    ] {
+        site.channel = pending.clone();
+        let mut present = true;
+        for (action, keep) in steps {
+            let effects = site.handle(writer, Request::parse(&action.to_string()).unwrap(), 2);
+            assert!(effects.events.iter().any(|(to, event)| *to == writer && matches!(event, Event::HostInput { .. })));
+            let binding = site.channel.remote["room"].binding().unwrap();
+            assert!(binding.routes_current() && !binding.read_policy_current());
+            let expected = |event: &Event| matches!(event, Event::InputState { registrations, rerouting }
+                if rerouting.is_empty() && registrations.iter().any(|r| r.flow_id == other)
+                    && registrations.iter().any(|r| r.flow_id == fresh) == keep);
+            let mut sent = false;
+            for (to, event) in &effects.events {
+                if matches!(event, Event::InputState { .. }) {
+                    assert!(*to == publisher && expected(event));
+                    sent = true;
+                }
+            }
+            assert!(sent || present == keep, "withdrawal must reach the source before the writer replies");
+            assert!(matches!(site.channel.input_states(Some(source)).as_slice(),
+                [(to, event)] if *to == source && expected(event)));
+            present = keep;
+        }
+    }
+    for (actor, target) in [(bystander, viewer), (socket, source), (second_source, viewer)] {
+        site.channel = pending.clone();
+        let effects = site.handle(actor, Request::parse(&revoke(target).to_string()).unwrap(), 2);
+        assert!(effects.events.iter().any(|(to, event)| *to == actor && matches!(event,
+            Event::Error { code, .. } if code == "forbidden")));
+        assert!(!effects.events.iter().any(|(_, event)| matches!(event, Event::HostInput { .. } | Event::InputState { .. })));
+        assert!(site.channel.remote["room"].binding().unwrap().read_policy_current());
+        assert!(site.channel.input_states(None).is_empty());
+    }
+    // Leave belongs to the person, not just the session that requested it.
+    for (actor, target) in [(second_source, source), (second_view, viewer)] {
+        site.channel = pending.clone();
+        let effects = site.handle(actor, Request::parse(&revoke(target).to_string()).unwrap(), 2);
+        assert!(effects.events.iter().any(|(to, event)| *to == writer && matches!(event, Event::HostInput { .. })));
+        assert!(effects.events.iter().any(|(to, event)| *to == publisher && matches!(event,
+            Event::InputState { registrations, rerouting } if rerouting.is_empty()
+                && !registrations.iter().any(|r| r.flow_id == fresh))));
+    }
+}
+
+#[test]
+fn pair_repair_still_requires_a_covering_room_output() {
     for invalidate_scope in [false, true] {
         let mut binding = crate::remote::Binding::for_test(
             Uuid::from_u128(1),
@@ -555,7 +781,9 @@ fn pair_repair_uses_only_an_acknowledged_room_scope() {
             binding.invalidate_scope();
         }
         binding.retire_routes();
-        assert_eq!(binding.awaiting_pair_failure(), !invalidate_scope);
+        assert!(!binding.routes_current());
+        assert!(!binding.routes_covered_by(24));
+        assert!(binding.routes_covered_by(25));
     }
 }
 
@@ -728,6 +956,7 @@ fn image_directory_and_active_host_output_fit_the_domain_socket_budget() {
                     Vec::new()
                 },
                 video_settings: (kind == Kind::Screen).then_some(VideoSettings {
+                    strict_codec: None,
                     degradation_preference: DegradationPreference::Balanced,
                     ceiling: VideoCeiling {
                         resolution: VideoResolution {
@@ -954,6 +1183,46 @@ fn image_directory_and_active_host_output_fit_the_domain_socket_budget() {
     assert!(snapshot_bytes < CHANNEL_MESSAGE_BYTES);
     assert!(host_bytes < CHANNEL_MESSAGE_BYTES);
     assert!(backup_bytes < crate::backup::RECORD_BYTES);
+}
+
+#[test]
+fn reconcile_screen_routes_only_to_the_original_writer_and_rejects_unknown_codecs() {
+    use serde_json::json;
+    let mut site = crate::Authority::new("owner".into(), vec![]).unwrap();
+    let [connection, binding, screen] = std::array::from_fn(|_| Uuid::new_v4());
+    let join = json!({"type":"join", "name":"Guest", "canUsePeerTransport":true,
+        "major":crate::PRODUCT_VERSION.major, "minor":crate::PRODUCT_VERSION.minor});
+    site.handle(connection, Request::parse(&join.to_string()).unwrap(), 0);
+    let session = site.channel.identity.session_for_connection(connection).unwrap();
+    let user = site.channel.identity.sessions[&session].user_id;
+    let policy = crate::RoomState::new("room".into(), "Room".into(), Default::default(),
+        user, RoomAccess::Public, false, None).unwrap();
+    let description = json!({"source":{"kind":"screen","name":null},"videoSettings":{
+        "ceiling":{"resolution":{"width":1280,"height":720},"maxFramerate":30,"maxBitrate":3000000},
+        "degradationPreference":"balanced"}});
+    let mut request = json!({"type":"reconcile_screen","requestId":"restore","publicationId":screen,
+        "bindingId":binding,"expected":description,"restore":description});
+    request["restore"]["videoSettings"]["strictCodec"] = json!("av1");
+    for (side, value) in [("expected", json!("future")), ("restore", json!("future")), ("expected", json!(null))] {
+        let mut bad = request.clone();
+        bad[side]["videoSettings"]["strictCodec"] = value;
+        assert!(matches!(Request::parse(&bad.to_string()), Err((Some(id), "invalid_request")) if id == "restore"));
+    }
+    let mut room = crate::RoomRuntime::new(policy);
+    let endpoints = site.channel.identity.endpoints();
+    room.publish(endpoints[&session].member, session, screen, Kind::Screen,
+        Some(serde_json::from_value(description["videoSettings"].clone()).unwrap()), Some(Default::default()), None).unwrap();
+    site.channel.remote.insert("room".into(), RemoteRoom::hosted_for_test(
+        Binding::for_test(binding, session, connection, 1, 1), room.projection(&endpoints, user)));
+    let mut stale = request.clone();
+    stale["bindingId"] = json!(Uuid::new_v4());
+    let rejected = site.handle(connection, Request::parse(&stale.to_string()).unwrap(), 1);
+    assert!(matches!(rejected.events.as_slice(), [(_, Event::Reply {
+        result: ReplyResult::Error { code }, .. })] if code == "stale_room_host"));
+    let accepted = site.handle(connection, Request::parse(&request.to_string()).unwrap(), 2);
+    assert!(matches!(accepted.events.as_slice(), [(_, Event::HostInput { input, .. })]
+        if input.binding_id == binding && matches!(&input.action,
+            HostAction::Command { command: Command::ReconcileScreen { publication_id, .. }, .. } if *publication_id == screen)));
 }
 
 #[test]
@@ -1660,4 +1929,29 @@ fn scoped_broadcasts_match_authoritative_snapshots_across_third_bystander_cross_
     let del_rec = net.cmd("delete_room room A", alice, json!({"type":"delete_room","roomId":room_a,"deleteData":false}), 31_200);
     assert!(del_rec.is_disjoint(&room_b_c_idle));
     let _ = owner;
+}
+
+#[test]
+fn idle_room_loses_its_relay_when_the_writer_no_longer_supports_peers() {
+    let mut site = crate::Authority::new("owner".into(), vec![]).unwrap();
+    let connection = Uuid::new_v4();
+    let join = serde_json::json!({"type":"join","name":"Host","major":crate::PRODUCT_VERSION.major,
+        "minor":crate::PRODUCT_VERSION.minor,"canUsePeerTransport":true});
+    site.handle(connection, Request::parse(&join.to_string()).unwrap(), 0);
+    let channel = &mut site.channel;
+    let writer = channel.identity.session_for_connection(connection).unwrap();
+    let policy = crate::RoomState::new("idle".into(), "Idle".into(), Default::default(),
+        channel.identity.sessions[&writer].user_id, RoomAccess::Private, true, None).unwrap();
+    let mut room = crate::RoomRuntime::new(policy);
+    room.set_writer(writer, HostingMode::Lightweight);
+    let projection = room.projection(&channel.identity.endpoints(), channel.identity.owner_id);
+    assert!(projection.relay_session_ids.contains(&writer));
+    let binding = Binding::for_test(Uuid::new_v4(), writer, connection, 1, 1);
+    channel.remote.insert("idle".into(), RemoteRoom::hosted_for_test(binding, projection));
+    assert!(channel.reconcile_scoped(1, &BTreeSet::new()).is_some());
+
+    channel.identity.sessions.get_mut(&writer).unwrap().capabilities.can_use_peer_transport = false;
+    assert!(channel.reconcile_scoped(2, &BTreeSet::new()).is_none());
+    assert!(channel.remote["idle"].projection().unwrap().relay_session_ids.is_empty());
+    assert!(channel.reconcile_scoped(3, &BTreeSet::new()).is_some());
 }

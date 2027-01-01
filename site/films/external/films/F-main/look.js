@@ -4,13 +4,28 @@
 // S-c/film.js and changed here (S-c keeps rendering as it does); unlike S-c the motion runs at 60 frames.
 import { h, s } from '../../engine/core.js';
 import { clamp, rng, lerp, E } from '../S-kit/kit.js';
+import { turbulence, fractal } from '../S-kit/boil.js';
 
 export const PAPER = '#FCFCFA', BLUE = '#2D4FB0', PINK = '#FF4FA8', YEL = '#FFE14D';
 export const MIS = 'rgba(255,79,168,.92)'; // the pink plate, off register
 export const F = { say: '"SC Say", "SC Sans", sans-serif', ui: '"SC Sans", sans-serif', brand: '"SC Brand", "SC Sans", sans-serif' };
 export const SAY = { x: 76, y: 50, size: 124, gap: 140 };
+/**
+ * A said row's slab (SAYLOOK): how far it reaches past the row's words on the left and on the right (px at the line's
+ * size), its pink plate's offset, and its pop as the row lands (over its own scale, about its left end).
+ */
+const SLAB = { left: 20, right: 30, plate: [9, 8], pop: 0.08 };
+/**
+ * The list's sum lands big: k times its size about the line's corner, standing `hold` seconds (or the line's own
+ * `hold`), then settling into its box over `settle` (main.js).
+ */
+export const BIG = { k: 1.6, hold: 0.6, settle: 0.35 };
+/**
+ * The right edge on the frame of a said row whose words are w px wide, at scale k about the line's corner: its slab's,
+ * popped, with the plate.
+ */
+export const sayRight = (w, k = 1) => SAY.x + k * ((SLAB.left + w + SLAB.right + SLAB.plate[0]) * (1 + SLAB.pop) - SLAB.left);
 export const PAINTER = { ink: BLUE, line: BLUE, reg: [4, 3] };
-export const DEVLOOK = { bezel: BLUE, deck: '#E8ECF8', deckD: '#C5CEEA' };
 export const SPARKS = [PINK, YEL, BLUE];
 export const COUCH_C = { c: '#FA9A52', cD: '#F27B47' };
 
@@ -26,19 +41,19 @@ export function blobPath(cx, cy, r, seed, n = 9) {
   return d + 'Z';
 }
 
-/** The boil filter for marker doodles in one svg; returns {url, step(t)}. */
-export function boilFilter(svg, id, scale = 6) {
-  const defs = svg.querySelector(':scope > defs') || s('defs', {}, svg);
-  const f = s('filter', { id, x: '-10%', y: '-10%', width: '120%', height: '120%' }, defs);
-  const turb = s('feTurbulence', { type: 'fractalNoise', baseFrequency: 0.03, numOctaves: 2, seed: 1, result: 'n' }, f);
-  s('feDisplacementMap', { in: 'SourceGraphic', in2: 'n', scale, xChannelSelector: 'R', yChannelSelector: 'G' }, f);
-  let last = -1;
-  return { url: `url(#${id})`, step(t) { const n = 1 + (Math.floor(t * 8) % 3); if (n !== last) { turb.setAttribute('seed', n); last = n; } } };
+/** The printed star field behind a big hit (n points, its inner corners a little uneven). */
+export function starPath(cx, cy, r, n = 16) {
+  let d = '';
+  for (let i = 0; i < n * 2; i++) {
+    const a = (i / (n * 2)) * Math.PI * 2, rr = i % 2 ? r * (0.62 + 0.08 * Math.sin(i * 7)) : r;
+    d += `${i ? 'L' : 'M'}${(cx + Math.cos(a) * rr).toFixed(2)} ${(cy + Math.sin(a) * rr).toFixed(2)}`;
+  }
+  return d + 'Z';
 }
 
 /** A marker line drawn on with dashoffset: draw(t, t0, d, t1) shows it drawn from t0 over d, gone at t1. */
-export function marker(svg, d, { w = 7, col = BLUE, filter } = {}) {
-  const el = s('path', { d, fill: 'none', stroke: col, 'stroke-width': w, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', filter, pathLength: 1 }, svg);
+export function marker(svg, d, { w = 7, col = BLUE } = {}) {
+  const el = s('path', { d, fill: 'none', stroke: col, 'stroke-width': w, 'stroke-linecap': 'round', 'stroke-linejoin': 'round', pathLength: 1 }, svg);
   el.setAttribute('stroke-dasharray', '1 1');
   return {
     el,
@@ -75,7 +90,7 @@ const LIST_SEP = /[、，,]$/;
 export const SAYLOOK = {
   slab(row, li) {
     const sl = h('div', { class: 'abs' }, row);
-    Object.assign(sl.style, { left: '-20px', right: '-30px', top: '6%', bottom: '0%', background: li ? YEL : PAPER, transformOrigin: '0 50%', boxShadow: `9px 8px 0 ${MIS}`, borderRadius: '4px 10px 6px 12px' });
+    Object.assign(sl.style, { left: `${-SLAB.left}px`, right: `${-SLAB.right}px`, top: '6%', bottom: '0%', background: li ? YEL : PAPER, transformOrigin: '0 50%', boxShadow: `${SLAB.plate[0]}px ${SLAB.plate[1]}px 0 ${MIS}`, borderRadius: '4px 10px 6px 12px' });
     sl.rot = li ? 1.4 : -1.6;
     return sl;
   },
@@ -95,6 +110,7 @@ export const SAYLOOK = {
     (byWord ? txt.split(/ +/) : [...txt]).forEach((unit, k) => {
       // (the space between two words stays plain text: inside a stamp of its own it would collapse to nothing)
       if (byWord && k) row.append(' ');
+      if (!byWord && unit === ' ') { row.append(' '); k0 += 1; return; }
       const sp = h('span', { text: unit }, row);
       Object.assign(sp.style, { display: 'inline-block', transformOrigin: '50% 80%', position: 'relative' });
       spans.push(sp);
@@ -105,7 +121,7 @@ export const SAYLOOK = {
   },
   /** Stamp a row: each stamp at its offset from the row's time, landing big and tilted, the tilt alternating. */
   animRow(slab, { spans, offs }, lt, outK) {
-    if (slab) { slab.style.transform = `rotate(${slab.rot}deg) scale(${(1 + 0.08 * popK(lt, 0)).toFixed(3)})`; slab.style.opacity = (1 - outK).toFixed(3); }
+    if (slab) { slab.style.transform = `rotate(${slab.rot}deg) scale(${(1 + SLAB.pop * popK(lt, 0)).toFixed(3)})`; slab.style.opacity = (1 - outK).toFixed(3); }
     spans.forEach((c, k) => {
       const q = lt - offs[k];
       if (q < 0 || outK >= 1) { c.style.opacity = '0'; return; }
@@ -125,12 +141,20 @@ export const SMALLLOOK = {
   },
 };
 
-/** Paper grain over everything (a print, not a screen). */
+/** The grain's tile (px): its noise repeats after this many, so the tiles join. */
+const GRAIN = 284;
+/**
+ * Paper grain over everything (a print, not a screen): SVG's fractal noise in greys, faint over the picture. It is
+ * worked out once: as a filter over the whole frame it would be run again on every frame.
+ */
 export function grain(root) {
-  const svg = frameSvg(root, 'mix-blend-mode:multiply;opacity:.16');
-  const f = s('filter', { id: 'fmGrain' }, s('defs', {}, svg));
-  s('feTurbulence', { type: 'fractalNoise', baseFrequency: 0.9, numOctaves: 2, seed: 4 }, f);
-  s('feColorMatrix', { type: 'saturate', values: 0 }, f);
-  s('rect', { width: 1920, height: 1080, filter: 'url(#fmGrain)' }, svg);
-  return () => {};
+  const cv = h('canvas', { width: 1920, height: 1080, style: 'position:absolute;left:0;top:0;image-rendering:pixelated' }, root), g = cv.getContext('2d');
+  const tile = new OffscreenCanvas(GRAIN, GRAIN), pen = tile.getContext('2d'), px = pen.createImageData(GRAIN, GRAIN), table = turbulence(4), rg = [0, 0], ba = [0, 0];
+  for (let y = 0, i = 3; y < GRAIN; y++) for (let x = 0; x < GRAIN; x++, i += 4) {
+    fractal(table, 256 / GRAIN, 0, 1, x + 0.5, y + 0.5, rg); fractal(table, 256 / GRAIN, 2, 3, x + 0.5, y + 0.5, ba);
+    const grey = clamp(0.2126 * rg[0] + 0.7152 * rg[1] + 0.0722 * ba[0]) ** (1 / 2.2);  // (the noise is linear light)
+    px.data.fill(255 * grey, i - 3, i); px.data[i] = 255 * 0.16 * clamp(ba[1]);
+  }
+  pen.putImageData(px, 0, 0);
+  g.fillStyle = g.createPattern(tile, 'repeat'); g.fillRect(0, 0, 1920, 1080);
 }

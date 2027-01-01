@@ -1,13 +1,14 @@
 //! One encoder worker and its ordered access units, independent of other outputs.
 use super::{
-    cadence::Cadence, frames::RawFrame, mf, software, CaptureClock, EncoderImplementation,
-    EncodingExecution, FrameTiming, Settings, VideoCodec,
+    cadence::Cadence, frames::RawFrame, mf, software, ActualEncoderExecution, CaptureClock,
+    EncoderImplementation, EncodingExecution, FrameTiming, Settings, VideoCodec,
 };
 use crate::{media::clock::VIDEO_RTP_TICK_NS, EncodedFrame};
 use anyhow::{anyhow, Result};
 use std::{
     collections::VecDeque,
-    sync::{Arc, Condvar, Mutex},
+    sync::{Arc, Condvar, Mutex, MutexGuard},
+    time::Instant,
     thread,
 };
 use tokio::sync::{oneshot, Notify};
@@ -27,12 +28,13 @@ pub(super) struct State {
     pub stop: bool,
     done: bool,
     pub latest: Option<RawFrame>,
-    pub event: Option<windows::core::Result<u32>>,
+    pub event: Option<Result<u32>>,
     pub force_keyframe: bool,
     /// The encoder loop's record, as of its last turn.
     pub limitation: super::adaptation::LimitationObservation,
     pub bitrate: Option<u32>,
     raw_requested: bool,
+    deferred_until: Option<Instant>,
     implementation: Option<EncoderImplementation>,
     output: VecDeque<(EncodedFrame, Option<EncoderImplementation>)>,
 }
@@ -48,7 +50,8 @@ impl State {
         let raw = self.latest.as_ref()?;
         let fresh = last_capture != Some(raw.qpc);
         let accepted = match timing {
-            FrameTiming::Capture => self.force_keyframe || (fresh && cadence.accept(raw.qpc)),
+            FrameTiming::Capture => self.force_keyframe || (fresh
+                && cadence.admit_latest(raw.qpc, Instant::now(), &mut self.deferred_until)),
             FrameTiming::Source => {
                 fresh
                     && presentation.last_qpc().is_none_or(|last| raw.qpc > last)
@@ -102,11 +105,19 @@ impl Shared {
         if let Some(frame) = frame {
             state.latest = Some(frame);
         }
+        state.deferred_until = None;
         state.force_keyframe |= keyframe;
         state.raw_requested = false;
         drop(state);
         self.wake();
         Ok(())
+    }
+    pub fn wait_for_frame<'a>(&self, state: MutexGuard<'a, State>) -> MutexGuard<'a, State> {
+        if let Some(due) = state.deferred_until {
+            self.changed.wait_timeout(state, due.saturating_duration_since(Instant::now())).unwrap().0
+        } else {
+            self.changed.wait(state).unwrap()
+        }
     }
     pub fn request_frame(&self, state: &mut State) {
         if !state.raw_requested {
@@ -209,6 +220,24 @@ impl EncodingControl {
     }
 }
 
+// Check in the parent before spawning and at the worker's dispatch boundary.
+pub(super) fn windows_encoder(
+    codec: VideoCodec,
+    execution: EncodingExecution,
+) -> Result<ActualEncoderExecution> {
+    match (codec, execution) {
+        (VideoCodec::Vp8, EncodingExecution::HardwareOnly) => {
+            anyhow::bail!("unsupported_encoding_execution")
+        }
+        (VideoCodec::Vp8, _) | (_, EncodingExecution::Software) => {
+            Ok(ActualEncoderExecution::Software)
+        }
+        (VideoCodec::H264 | VideoCodec::Av1 | VideoCodec::Hevc { .. }, _) => {
+            Ok(ActualEncoderExecution::Hardware)
+        }
+    }
+}
+
 pub struct Encoding {
     pub(super) shared: Arc<Shared>,
     thread: Option<thread::JoinHandle<Result<()>>>,
@@ -222,11 +251,10 @@ impl Encoding {
         timing: FrameTiming,
         requests: tokio::sync::mpsc::Sender<Option<i64>>,
     ) -> Result<(Self, oneshot::Receiver<()>)> {
-        Self::spawn(requests, move |worker| match (codec, execution) {
-            (VideoCodec::H264 | VideoCodec::Av1 | VideoCodec::Hevc { .. }, EncodingExecution::Auto | EncodingExecution::Hardware) => {
-                mf::Encoder::run(worker, settings, codec, clock, timing)
-            }
-            _ => software::run(worker, settings, codec, clock, timing),
+        let encoder = windows_encoder(codec, execution)?;
+        Self::spawn(requests, move |worker| match encoder {
+            ActualEncoderExecution::Hardware => mf::Encoder::run(worker, settings, codec, clock, timing),
+            ActualEncoderExecution::Software => software::run(worker, settings, codec, clock, timing),
         })
     }
     pub(super) fn spawn(

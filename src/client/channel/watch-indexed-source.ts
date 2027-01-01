@@ -1,4 +1,4 @@
-import {mediaFragmentBytes} from "../../shared/media-resource";
+import { WATCH_MEDIA_FRAGMENT_BYTES } from "../../shared/core-limits";
 import type { DataStream, ISOFile, Movie } from "mp4box";
 import { NATIVE_PAGE_METADATA_PREFIX_BYTES, NATIVE_PAGE_READ_BYTES, nativePageIndexedTrackRecipeSchema,
   type NativePageIndexedCandidate, type NativePageIndexedTrackRecipe,
@@ -10,8 +10,8 @@ export interface IndexedMetadataRead {
 export interface IndexedTrackInspection {
   candidate: NativePageIndexedCandidate;
   metadata: {
-    kind: "video" | "audio"; codec: string; duration: number; firstPTS: number; timescale: number;
-    width?: number; height?: number; channels?: number; sampleRate?: number; language: string;
+    kind: "video" | "audio"; codec: string; duration: number; language: string;
+    width?: number; height?: number; channels?: number;
   };
   recipe: NativePageIndexedTrackRecipe;
 }
@@ -97,7 +97,7 @@ export async function inspectIndexedTrack(candidate: NativePageIndexedCandidate,
         && [0, 1, 2].includes(reference.SAP_type) && reference.SAP_delta_time === 0);
       requireValue(safe(reference.referenced_size) && reference.referenced_size > 0
         && safe(reference.subsegment_duration) && reference.subsegment_duration > 0);
-      requireValue(reference.referenced_size <= mediaFragmentBytes(), "watch_resource_limit");
+      requireValue(reference.referenced_size <= WATCH_MEDIA_FRAGMENT_BYTES, "watch_resource_limit");
       end += reference.referenced_size; durationTicks += reference.subsegment_duration;
       requireValue(safe(end) && end <= candidate.totalSize && safe(durationTicks));
       return [reference.referenced_size, reference.subsegment_duration];
@@ -119,10 +119,9 @@ export async function inspectIndexedTrack(candidate: NativePageIndexedCandidate,
       codec: track.codec, timescale: index.timescale, mediaOffset, initBase64: encode(init), segments });
     requireValue(checked.success);
     return { candidate, recipe: checked.data, metadata: { kind: track.type, codec: track.codec,
-      duration: durationTicks / index.timescale, firstPTS: index.earliest_presentation_time,
-      timescale: index.timescale, language: track.language,
+      duration: durationTicks / index.timescale, language: track.language,
       ...(track.video && { width: track.video.width, height: track.video.height }),
-      ...(track.audio && { channels: track.audio.channel_count, sampleRate: track.audio.sample_rate }) } };
+      ...(track.audio && { channels: track.audio.channel_count }) } };
   } finally { parser.stop(); }
 }
 

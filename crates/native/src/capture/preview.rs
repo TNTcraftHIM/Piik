@@ -8,6 +8,7 @@ mod macos;
 #[cfg(all(feature = "capture", target_os = "windows"))]
 pub(super) mod windows;
 
+/// Released pages cap the JPEG data URL at the base64 length of a 64 KiB preview.
 pub const MAX_PREVIEW_BYTES: usize = 64 * 1024;
 
 #[cfg(all(feature = "capture", any(target_os = "windows", target_os = "macos")))]

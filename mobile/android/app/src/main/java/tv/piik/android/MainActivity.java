@@ -57,7 +57,7 @@ public final class MainActivity extends Activity {
     }
     TextView waiting = new TextView(this);
     waiting.setPadding(24, 48, 24, 24);
-    waiting.setText(R.string.preparing);
+    waiting.setText(NativeStrings.of(this).getText(R.string.preparing));
     setContentView(WindowContent.wrap(waiting));
   }
 

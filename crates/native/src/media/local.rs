@@ -73,28 +73,41 @@ enum VideoChange {
 
 struct VideoSettingsRequest {
     change: VideoChange,
+    publish: Option<PublishSettings>,
     result: oneshot::Sender<Result<VideoCodec>>,
+}
+
+type PublishSettings = Box<dyn Fn(piik_core::wire::VideoSettings) -> futures_util::future::BoxFuture<'static, Result<()>> + Send>;
+
+fn publication_settings(settings: Settings, mode: VideoCodecMode) -> piik_core::wire::VideoSettings {
+    let mut wire: piik_core::wire::VideoSettings = settings.into();
+    wire.strict_codec = mode.strict_codec();
+    wire
 }
 
 impl Control {
     pub fn settings(&self) -> Settings {
         *self.video_settings.borrow()
     }
+    pub fn publication_settings(&self) -> Option<piik_core::wire::VideoSettings> {
+        let (_, mode, _) = (*self.encoding.borrow())?;
+        Some(publication_settings(self.settings(), mode))
+    }
     pub async fn stopped(&self) {
         let _ = self.video.stopped().await;
     }
     pub async fn configure_video(&self, settings: Settings) -> Result<()> {
-        self.change_video(VideoChange::Quality(settings)).await.map(|_| ())
+        self.change_video(VideoChange::Quality(settings), None).await.map(|_| ())
     }
-    pub async fn configure_encoding(&self, mode: VideoCodecMode, execution: EncodingExecution) -> Result<VideoCodec> {
+    pub async fn configure_encoding(&self, mode: VideoCodecMode, execution: EncodingExecution, publish: Option<PublishSettings>) -> Result<VideoCodec> {
         execution.validate(mode)?;
-        self.change_video(VideoChange::Encoding(mode, execution)).await
+        self.change_video(VideoChange::Encoding(mode, execution), publish).await
     }
-    async fn change_video(&self, change: VideoChange) -> Result<VideoCodec> {
+    async fn change_video(&self, change: VideoChange, publish: Option<PublishSettings>) -> Result<VideoCodec> {
         anyhow::ensure!(!self.is_stopped(), "capture_unavailable");
         let (result, applied) = oneshot::channel();
         self.video_requests
-            .send(VideoSettingsRequest { change, result })
+            .send(VideoSettingsRequest { change, publish, result })
             .await
             .map_err(|_| anyhow!("capture_unavailable"))?;
         applied.await.map_err(|_| anyhow!("capture_unavailable"))?
@@ -109,9 +122,8 @@ impl Control {
         if let Err(error) = published.await {
             if !self.is_stopped() {
                 if let Err(rollback) = self.configure_video(previous).await {
-                    return Err(
-                        error.context(format!("capture quality rollback failed: {rollback:#}"))
-                    );
+                    log::warn!(target: "piik.encoder", "capture quality rollback failed: {rollback:#}");
+                    return Err(error.context("capture_quality_rollback_failed"));
                 }
             }
             return Err(error);
@@ -149,7 +161,6 @@ impl AudioProducer {
         ready_sources: mpsc::Sender<SourceReady>,
         events: mpsc::Sender<Event>,
         relay: Relay,
-        _cancelled: watch::Receiver<bool>,
     ) -> Self {
         let epoch = Instant::now();
         let (joining, joined) = oneshot::channel();
@@ -190,6 +201,25 @@ pub(crate) struct Producer {
     system_audio: Option<AudioLeaseControl>,
 }
 impl Producer {
+    // Keep the completion outside the worker, including its pending edit.
+    // After an unwind that edit must be dropped, never polled to completion.
+    fn spawn_video(
+        video: Uuid,
+        route: watch::Receiver<Option<CaptureOutput>>,
+        worker: impl std::future::Future<Output = Option<String>> + Send + 'static,
+    ) -> JoinHandle<Option<String>> {
+        use futures_util::FutureExt;
+        use std::panic::{resume_unwind, AssertUnwindSafe};
+
+        tokio::spawn(async move {
+            let outcome = AssertUnwindSafe(worker).catch_unwind().await;
+            CaptureOutput::event(&route, |publication_id| Event::CaptureEnded {
+                publication_id, source: video,
+            }).await;
+            outcome.unwrap_or_else(|payload| resume_unwind(payload))
+        })
+    }
+
     pub fn settings(&self) -> Settings {
         self.control.settings()
     }
@@ -200,6 +230,17 @@ impl Producer {
 
     pub(crate) fn diagnostics_demands(&self) -> watch::Ref<'_, Vec<VideoDemand>> {
         self.demands.borrow()
+    }
+
+    pub(crate) fn request_pending_keyframes(&self) {
+        use super::video::EncodingDemand;
+        // The worker re-resolves each RID against the latest source. Only the
+        // output grant is authoritative here. Release the watch before locking inputs.
+        let readers: Vec<_> = self.demands.borrow().iter()
+            .filter(|d| !matches!(d.allocation.forwarding, EncodingDemand::Paused | EncodingDemand::Limited(0)))
+            .filter_map(|d| d.input.upgrade())
+            .collect();
+        super::video::Input::refresh_capture(readers);
     }
 
     pub fn set_demands(&self, next: Vec<VideoDemand>) {
@@ -236,7 +277,7 @@ impl Producer {
         // The picture and the retained audio clock both project capture PTS to NTP.
         let now = Instant::now();
         let clock = SystemInstant::now(now);
-        anyhow::ensure!(mode.initial().supported(), "capture_codec_unsupported");
+        encodings::check_codec(mode.initial())?;
         let video = Uuid::new_v4();
         #[cfg(target_os = "android")]
         let capture = {
@@ -302,7 +343,7 @@ impl Producer {
             relay: Relay::default(),
             bandwidth: bandwidth_changed,
         }));
-        let task = tokio::spawn(encodings::run(
+        let task = Self::spawn_video(video, route.clone(), encodings::run(
             capture,
             settings,
             mode,
@@ -358,6 +399,7 @@ impl Producer {
             self.task = None;
             match result {
                 Ok(error) => error,
+                Err(error) if error.is_panic() => Some("capture_failed".into()),
                 Err(error) => Some(error.to_string()),
             }
         } else {
@@ -431,7 +473,6 @@ impl RtpSource {
                 layers: None,
                 feed: SourceFeed::Rtp {
                     codec,
-                    keyframes: watch::channel(0).0,
                     report,
                 },
             },
@@ -511,7 +552,6 @@ pub(crate) mod tests {
             let epoch = Instant::now();
             let (sources, _ready) = mpsc::channel(1);
             let (events, _events) = mpsc::channel(1);
-            let (_cancel, cancelled) = watch::channel(false);
             let (_joining, joined) = oneshot::channel();
             let (_output, route) = watch::channel(Some(CaptureOutput { publication: Uuid::new_v4(), sources, events, relay: Relay::default(), bandwidth: Arc::new(Notify::new()) }));
             let (audio, audio_task) = audio::start(epoch, SystemInstant::now(epoch), route, joined);
@@ -523,7 +563,7 @@ pub(crate) mod tests {
                 video_settings, video_requests };
 
             // A codec edit and a quality edit can arrive before the actor takes the first.
-            let codec = control.configure_encoding(VideoCodecMode::Auto, EncodingExecution::Auto);
+            let codec = control.configure_encoding(VideoCodecMode::Auto, EncodingExecution::Auto, None);
             tokio::pin!(codec);
             assert!(futures_util::poll!(&mut codec).is_pending());
 
@@ -576,6 +616,23 @@ pub(crate) mod tests {
             assert_eq!(rejected.await.unwrap_err().to_string(), "room_rejected");
             assert_eq!(control.settings(), next);
 
+            // An unsuccessful rollback keeps platform details out of the control reply.
+            let change = control.configure_published_video(previous, async { Err(anyhow!("room_rejected")) });
+            let respond = async {
+                let apply = requests.recv().await.unwrap();
+                control.video_settings.send_replace(previous);
+                apply.result.send(Ok(VideoCodec::Vp8)).unwrap();
+                let undo = requests.recv().await.unwrap();
+                assert!(matches!(undo.change, VideoChange::Quality(value) if value == next));
+                let failure = anyhow!("private provider detail").context(crate::capture::EncoderConfigurationFailed);
+                undo.result.send(Err(failure)).unwrap();
+            };
+            let (result, ()) = tokio::join!(change, respond);
+            let error = result.unwrap_err();
+            assert_eq!(error.to_string(), "capture_quality_rollback_failed");
+            assert_eq!(error.root_cause().to_string(), "room_rejected");
+            assert_eq!(control.settings(), previous);
+
             let (accepted, reply) = oneshot::channel();
             let retired = control.configure_published_video(previous, async { reply.await? });
             tokio::pin!(retired);
@@ -586,7 +643,7 @@ pub(crate) mod tests {
             let VideoChange::Quality(value) = request.change else { panic!("expected quality request") };
             control.video_settings.send_replace(value);
             request.result.send(Ok(VideoCodec::Vp8)).unwrap();
-            let queued = control.configure_encoding(VideoCodecMode::Auto, EncodingExecution::Auto);
+            let queued = control.configure_encoding(VideoCodecMode::Auto, EncodingExecution::Auto, None);
             let waiting = control.configure_video(next);
             tokio::pin!(queued, waiting);
             assert!(futures_util::poll!(&mut queued).is_pending());

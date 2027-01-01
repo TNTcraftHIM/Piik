@@ -13,12 +13,12 @@ mod macos;
 mod tests;
 #[cfg(test)]
 pub(crate) use tests::{held_input_fixture, HeldInputFixture};
-#[cfg(all(test, feature = "capture"))]
+#[cfg(all(test, any(feature = "capture", target_os = "windows")))]
 pub(crate) use tests::lifecycle_fixture_desktop;
 #[cfg(target_os = "windows")]
 mod windows;
 
-use crate::capture::Target;
+use crate::capture::{Target, TargetKind};
 use anyhow::{anyhow, bail, ensure, Result};
 use cipher::Cipher;
 use futures_util::future::{AbortHandle, Abortable};
@@ -43,6 +43,20 @@ pub enum Mode {
     Password,
 }
 
+// Desktop system input can accept requests before OS consent. Linux needs the
+// Portal-selected target when enabling control, even in Ask mode.
+const ASK_BEFORE_PERMISSION: bool = cfg!(any(target_os = "windows", target_os = "macos"));
+
+impl Mode {
+    fn authorize_on_enable(self) -> bool {
+        match self {
+            Self::Off => false,
+            Self::Ask => !ASK_BEFORE_PERMISSION,
+            Self::Room | Self::Password => true,
+        }
+    }
+}
+
 /// Trusted domain registration, never accepted from an input relay.
 pub struct Registration {
     pub controller: Uuid,
@@ -65,6 +79,8 @@ pub struct RequestView {
     pub id: String,
     pub peer_id: Uuid,
     pub state: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub reason: Option<&'static str>,
 }
 
 /// Matches the shared native remote-control state, without secret or grant tokens.
@@ -78,6 +94,8 @@ pub struct SourceView {
     pub gamepad: Option<bool>,
     pub simultaneous: bool,
     pub can_set_stop_shortcut: bool,
+    /// Ask can receive requests before OS consent and stop-key registration.
+    pub ask_before_permission: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub stop_shortcut: Option<u8>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -111,8 +129,8 @@ impl Drop for SourceHandle {
 
 impl Desktop {
     pub fn new() -> Self {
-        // Opening the optional bus must never hold the input executor lock.
-        let gamepad = gamepad::Backend::connect().ok();
+        let probe: GamepadProbe = Arc::new(gamepad::Backend::connect);
+        let gamepad = cfg!(target_os = "windows").then_some(probe);
         #[cfg(target_os = "windows")]
         {
             Self::with_backend(Box::new(windows::System), gamepad)
@@ -135,7 +153,9 @@ impl Desktop {
         Self::with_backend(sink, None)
     }
 
-    fn with_backend(sink: Box<dyn Sink>, gamepad: Option<gamepad::Backend>) -> Self {
+    fn with_backend(sink: Box<dyn Sink>, gamepad_probe: Option<GamepadProbe>) -> Self {
+        // The optional bus is opened outside the input executor lock.
+        let gamepad = gamepad_probe.as_ref().and_then(|probe| probe().ok());
         let executor = Arc::new(Mutex::new(Executor {
             sink,
             sources: BTreeMap::new(),
@@ -143,6 +163,7 @@ impl Desktop {
             releases: BTreeMap::new(),
             tick_wake: Arc::new(Notify::new()),
             gamepad,
+            gamepad_probe,
         }));
         Self(
             executor.clone(),
@@ -151,6 +172,18 @@ impl Desktop {
             #[cfg(all(feature = "capture", target_os = "linux"))]
             Arc::new(linux_shortcut::Shortcut::new(Arc::downgrade(&executor))),
         )
+    }
+
+    /// A shell reminder is valid only for an outstanding, local approval.
+    #[cfg(target_os = "windows")]
+    pub fn pending_control(&self, publication: Uuid, controller: Uuid, intent: Uuid) -> bool {
+        let Ok(executor) = self.0.try_lock() else { return false };
+        executor.sources.values().any(|source| {
+            source.publication == publication && source.availability == Availability::Active
+                && source.mode == Mode::Ask
+                && source.controllers.get(&controller)
+                    .is_some_and(|c| c.grant.is_none() && c.intent == Some(intent))
+        })
     }
 
     pub fn shortcut_label(&self) -> Option<Option<String>> {
@@ -166,11 +199,19 @@ impl Desktop {
 
     /// Browser preferences own the key; Native holds only this process binding.
     pub fn set_shortcut(&self, key: u8) -> Result<()> {
+        self.bind_shortcut(key, true)
+    }
+
+    // Only a deliberate shortcut edit may replace another page's active binding.
+    fn bind_shortcut(&self, key: u8, replace: bool) -> Result<()> {
+        ensure!((1..=11).contains(&key), "invalid_input_shortcut");
         #[cfg(any(target_os = "windows", target_os = "macos"))]
         {
             let mut current = self.1.lock().unwrap();
-            if current.as_ref().is_some_and(|shortcut| shortcut.key() == Some(key)) {
-                return Ok(());
+            if let Some(bound) = current.as_ref().and_then(|shortcut| shortcut.key()) {
+                if !replace || key == bound {
+                    return Ok(());
+                }
             }
             #[cfg(target_os = "windows")]
             let next = windows::Shortcut::new(key, Arc::downgrade(&self.0))?;
@@ -191,7 +232,7 @@ impl Desktop {
         }
         #[cfg(not(any(target_os = "windows", target_os = "macos")))]
         {
-            let _ = key;
+            let _ = replace;
             bail!("input_platform_unavailable")
         }
     }
@@ -202,15 +243,16 @@ impl Desktop {
         video: Uuid,
         target: Target,
     ) -> Result<(Source, mpsc::Receiver<Reply>, watch::Receiver<SourceView>)> {
-        self.source_replacing(publication, video, target, None)
+        self.source_replacing(publication, video, target, None, false)
     }
 
-    fn source_replacing(
+    pub(crate) fn source_replacing(
         &self,
         publication: Uuid,
         video: Uuid,
         target: Target,
-        previous: Option<Uuid>,
+        previous: Option<&Source>,
+        control_off: bool,
     ) -> Result<(Source, mpsc::Receiver<Reply>, watch::Receiver<SourceView>)> {
         #[cfg(any(target_os = "windows", target_os = "macos"))]
         let shortcut = self.1.lock().unwrap();
@@ -226,7 +268,15 @@ impl Desktop {
             !executor.sources.values().any(|source| source.video == video),
             "input_source_already_active"
         );
+        let mut mode = if !control_off && ASK_BEFORE_PERMISSION
+            && matches!(target.kind, TargetKind::Window | TargetKind::Display)
+        {
+            Mode::Ask
+        } else {
+            Mode::Off
+        };
         let controllers = if let Some(previous) = previous {
+            let previous = previous.0.key;
             ensure!(
                 executor
                     .sources
@@ -235,8 +285,13 @@ impl Desktop {
                 "input_source_retired"
             );
             let mut previous = executor.retire_source(previous).unwrap();
+            // Keep a share closed to requests, but never inherit automatic grants.
+            if previous.mode == Mode::Off {
+                mode = Mode::Off;
+            }
             for controller in previous.controllers.values_mut() {
-                controller.last = None;
+                // The retired output no longer owns the reply route.
+                controller.reply_pending = true;
             }
             previous.controllers
         } else {
@@ -244,12 +299,13 @@ impl Desktop {
         };
         let (replies, receiver) = mpsc::channel(64);
         let (view, changed) = watch::channel(SourceView {
-            mode: Mode::Off,
+            mode,
             platform: platform(),
             requests: vec![],
             gamepad: cfg!(target_os = "windows").then_some(executor.gamepad.is_some()),
             simultaneous: false,
             can_set_stop_shortcut: cfg!(any(target_os = "windows", target_os = "macos")),
+            ask_before_permission: ASK_BEFORE_PERMISSION,
             stop_shortcut: shortcut_view,
             stop_shortcut_label: None,
         });
@@ -268,12 +324,13 @@ impl Desktop {
                 target,
                 endpoint: Endpoint::default(),
                 permission: None,
-                mode: Mode::Off,
+                mode,
                 password: [0; 32],
                 password_retry: None,
                 simultaneous: false,
                 availability: Availability::Active,
                 controllers,
+                reroutes: BTreeMap::new(),
                 replies,
                 view,
             },
@@ -298,11 +355,29 @@ impl Desktop {
         loop {
             if self.needs_tick() {
                 let tick = timer.get_or_insert_with(|| {
-                    tokio::time::interval_at(tokio::time::Instant::now() + period, period)
+                    let mut tick = tokio::time::interval_at(tokio::time::Instant::now() + period, period);
+                    tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+                    tick
                 });
+                let wait = async {
+                    #[cfg(target_os = "macos")]
+                    if self.0.lock().unwrap().owner.is_some() {
+                        let deadline = self.1.lock().unwrap().as_ref().map(|s| s.next_check);
+                        if let Some(deadline) = deadline {
+                            return tokio::time::timeout_at(deadline, tick.tick()).await.is_ok();
+                        }
+                    }
+                    tick.tick().await;
+                    true
+                };
                 tokio::select! {
                     _ = wake.notified() => {}
-                    _ = tick.tick() => {
+                    observed = wait => {
+                        #[cfg(target_os = "macos")]
+                        self.check_stop_shortcut();
+                        if !observed {
+                            continue;
+                        }
                         self.tick();
                         return;
                     }
@@ -314,10 +389,25 @@ impl Desktop {
         }
     }
 
+    #[cfg(target_os = "macos")]
+    fn check_stop_shortcut(&self) {
+        let mut binding = self.1.lock().unwrap();
+        let Some(shortcut) = binding.as_mut() else { return };
+        // Track the release of a held chord without repeating the stop.
+        if !shortcut.held && !self.0.lock().unwrap().stop_available() {
+            return;
+        }
+        let stop = shortcut.pressed();
+        drop(binding);
+        if stop {
+            self.revoke();
+        }
+    }
+
     fn needs_tick(&self) -> bool {
-        // macOS observes a registered stop chord by polling its key state.
+        // Finish the release edge even when the last capture just closed.
         #[cfg(target_os = "macos")]
-        if self.1.lock().unwrap().is_some() {
+        if self.1.lock().unwrap().as_ref().is_some_and(|s| s.held) {
             return true;
         }
         let executor = self.0.lock().unwrap();
@@ -325,18 +415,19 @@ impl Desktop {
     }
 
     fn tick(&self) {
-        #[cfg(target_os = "macos")]
-        if self
-            .1
-            .lock()
-            .unwrap()
-            .as_mut()
-            .is_some_and(macos::Shortcut::pressed)
-        {
-            self.revoke();
-        }
         let mut executor = self.0.lock().unwrap();
         executor.retry_releases();
+        // Waiting decisions do not own the desktop. Still observe target loss and expiry.
+        let waiting: Vec<_> = executor.sources.iter()
+            .filter(|(key, source)| !source.reroutes.is_empty() && executor.owner != Some(**key))
+            .map(|(key, _)| *key)
+            .collect();
+        for key in waiting {
+            let _ = executor.with_source(key, None, |e, source| {
+                e.observe(key, source);
+                Ok(())
+            });
+        }
         if let Some(key) = executor.owner {
             let _ = executor.with_source(key, None, |e, source| {
                 for c in source.controllers.values_mut() {
@@ -413,6 +504,41 @@ impl Source {
         }
     }
 
+    /// Called only on local approval. decide rechecks the intent after registration.
+    pub fn ensure_decision_shortcut(&self, controller: Uuid, intent: Uuid, preferred: Option<u8>) -> Result<()> {
+        #[cfg(any(target_os = "windows", target_os = "macos"))]
+        {
+            let desktop = &self.0.desktop;
+            {
+                let executor = desktop.0.lock().unwrap();
+                let source = executor
+                    .sources
+                    .get(&self.0.key)
+                    .ok_or_else(|| anyhow!("input_source_retired"))?;
+                let request = source
+                    .controllers
+                    .get(&controller)
+                    .filter(|c| c.intent == Some(intent))
+                    .ok_or_else(|| anyhow!("input_request_retired"))?;
+                if request.grant.is_some() {
+                    return Ok(());
+                }
+                ensure!(
+                    source.availability == Availability::Active && source.mode == Mode::Ask,
+                    "input_source_unavailable"
+                );
+            }
+            // Registration publishes to every source and takes the executor lock.
+            // Earlier pages omit the preference. F10 is the original stop key.
+            desktop.bind_shortcut(preferred.unwrap_or(10), false)
+        }
+        #[cfg(not(any(target_os = "windows", target_os = "macos")))]
+        {
+            let _ = (controller, intent, preferred);
+            Ok(())
+        }
+    }
+
     pub fn publication(&self) -> Uuid {
         self.0.publication
     }
@@ -454,12 +580,16 @@ impl Source {
     }
 
     /// Capture ended; its authenticated registration may still serve a replacement.
-    pub fn retire_capture(&self) {
+    /// Return just the opt-out for a retained capture, atomically with retiring consent.
+    pub fn retire_capture(&self) -> bool {
         let key = self.0.key;
+        let mut control_off = true;
         let _ = self.run(|executor, source| {
+            control_off = source.mode == Mode::Off;
             executor.retire_capture(key, source);
             Ok(())
         });
+        control_off
     }
 
     pub(crate) fn set_share_paused(&self, paused: bool) {
@@ -493,7 +623,7 @@ impl Source {
     ) -> Result<(Source, mpsc::Receiver<Reply>, watch::Receiver<SourceView>)> {
         self.0
             .desktop
-            .source_replacing(self.0.publication, video, target, Some(self.0.key))
+            .source_replacing(self.0.publication, video, target, Some(self), false)
     }
 
     #[cfg(test)]
@@ -519,7 +649,8 @@ impl Source {
     ) -> Result<impl std::future::Future<Output = Result<()>> + Send + 'static> {
         let (request, registration) = AbortHandle::new_pair();
         let mut changed_password = None;
-        self.run(|_, source| {
+        let mut probe = None;
+        self.run(|e, source| {
             ensure!(
                 source.availability == Availability::Active || mode == Mode::Off,
                 "input_source_unavailable"
@@ -527,17 +658,30 @@ impl Source {
             if password.is_some() || source.mode != mode {
                 changed_password = Some(policy_password(mode, password.as_deref().unwrap_or(""))?);
             }
+            if source.mode == Mode::Off && mode != Mode::Off && e.gamepad.is_none() {
+                probe = e.gamepad_probe.clone();
+            }
             source.cancel_permission();
+            // Off needs no platform prompt. Revoke before returning the queued reply.
+            if mode == Mode::Off {
+                if let Some(password) = changed_password.take() {
+                    e.set_policy(source, mode, password)?;
+                }
+            }
             source.permission = Some(request.clone());
             Ok(())
         })?;
         let source = self.clone();
         Ok(async move {
             let permit = request.clone();
+            let mut discovered = None;
             let result = Abortable::new(
-                async move {
-                    if mode != Mode::Off {
+                async {
+                    if mode.authorize_on_enable() {
                         authorize(permit).await?;
+                    }
+                    if let Some(connect) = probe {
+                        discovered = tokio::task::spawn_blocking(move || connect().ok()).await.ok().flatten();
                     }
                     Ok(())
                 },
@@ -555,6 +699,13 @@ impl Source {
                     }
                     if let Some(enabled) = simultaneous {
                         e.set_simultaneous(source, enabled);
+                    }
+                    // Commit only for the current policy, never replace a live bus.
+                    if e.gamepad.is_none() && discovered.is_some() {
+                        e.gamepad = discovered.take();
+                        for other in e.sources.values() {
+                            other.view.send_modify(|view| view.gamepad = Some(true));
+                        }
                     }
                     Ok(())
                 })
@@ -642,7 +793,23 @@ impl Source {
         })
     }
 
+    /// The peer owner has confirmed a route change for this same viewer and source.
+    pub fn reroute(&self, controller: Uuid, flow: Uuid) -> Result<()> {
+        self.remove_registration(controller, flow, true)
+    }
+
+    pub fn cancel_reroute(&self, controller: Uuid) -> Result<()> {
+        self.run(|_, source| {
+            source.reroutes.remove(&controller);
+            Ok(())
+        })
+    }
+
     pub fn retire(&self, controller: Uuid, flow: Uuid) -> Result<()> {
+        self.remove_registration(controller, flow, false)
+    }
+
+    fn remove_registration(&self, controller: Uuid, flow: Uuid, reroute: bool) -> Result<()> {
         self.run(|e, source| {
             if source
                 .controllers
@@ -650,11 +817,27 @@ impl Source {
                 .is_some_and(|c| c.flow == flow)
             {
                 let mut c = source.controllers.remove(&controller).unwrap();
+                if !reroute {
+                    source.reroutes.remove(&controller);
+                } else if let (Some(intent), Some(_)) = (c.intent, &c.grant) {
+                    source.reroutes.insert(controller, Reroute {
+                        intent,
+                        previous_flow: flow,
+                        until: tokio::time::Instant::now() + Duration::from_millis(piik_core::input::INPUT_ROUTE_RESUME_MS),
+                    });
+                }
                 log::info!(target: "piik.input", "Input registration retired publication={} video={} flow={flow} controller={controller}", source.publication, source.video);
                 e.release(source, &mut c);
             }
             Ok(())
         })
+    }
+
+    pub(crate) fn signaling_lost(&self) {
+        let _ = self.run(|e, source| {
+            e.revoke_all(source);
+            Ok(())
+        });
     }
 
     /// Carrier loss ends consent, while the domain-owned registration and its
@@ -667,6 +850,7 @@ impl Source {
                 .is_some_and(|c| c.flow == flow)
             {
                 let mut c = source.controllers.remove(&controller).unwrap();
+                source.reroutes.remove(&controller);
                 log::info!(target: "piik.input", "Input binding retired reason={reason} publication={} video={} flow={flow} controller={controller}", source.publication, source.video);
                 e.release(source, &mut c);
                 source.controllers.insert(controller, c);
@@ -678,13 +862,16 @@ impl Source {
     pub fn decide(&self, controller: Uuid, intent: Uuid, allow: bool) -> Result<()> {
         let key = self.0.key;
         self.run(|e, source| {
-            if !source
-                    .controllers
-                    .get(&controller)
-                    .is_some_and(|c| c.intent == Some(intent))
-            {
+            if !allow && source.cancel_resume(controller, intent) {
+                return Ok(());
+            }
+            let Some(current) = source.controllers.get(&controller).filter(|c| c.intent == Some(intent)) else {
                 log::info!(target: "piik.input", "Input decision expired publication={} video={} controller={controller}", source.publication, source.video);
                 bail!("input_request_retired");
+            };
+            // A denied OS prompt leaves both the request and the current owner intact.
+            if ASK_BEFORE_PERMISSION && allow && current.grant.is_none() && source.mode == Mode::Ask {
+                source.endpoint.authorize(e.sink.as_mut())?;
             }
             let mut c = source.controllers.remove(&controller).unwrap();
             if !allow {
@@ -733,13 +920,13 @@ impl Source {
             command
         };
         let response = match &command {
-            Command::Request { intent, .. } => Some((controller, Some(*intent))),
+            Command::Request { intent, .. } | Command::Resume { intent } => Some((controller, Some(*intent))),
             Command::Sync => Some((controller, None)),
             _ => None,
         };
         executor.with_source(key, response, |e, source| {
             let mut c = source.controllers.remove(&controller).unwrap();
-            let result = e.command(key, source, &mut c, command);
+            let result = e.command(key, source, controller, &mut c, command);
             source.controllers.insert(controller, c);
             result
         })
@@ -849,6 +1036,8 @@ impl Sink for Unsupported {
     }
 }
 
+type GamepadProbe = Arc<dyn Fn() -> Result<gamepad::Backend> + Send + Sync>;
+
 struct Executor {
     sink: Box<dyn Sink>,
     sources: BTreeMap<Uuid, SourceState>,
@@ -857,12 +1046,20 @@ struct Executor {
     releases: BTreeMap<Held, Endpoint>,
     tick_wake: Arc<Notify>,
     gamepad: Option<gamepad::Backend>,
+    gamepad_probe: Option<GamepadProbe>,
 }
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Availability {
     Active,
     Paused,
     Retired,
+}
+
+// Only the decision survives. The registered route, keys, grant and devices do not.
+struct Reroute {
+    intent: Uuid,
+    previous_flow: Uuid,
+    until: tokio::time::Instant,
 }
 
 struct SourceState {
@@ -877,10 +1074,19 @@ struct SourceState {
     simultaneous: bool,
     availability: Availability,
     controllers: BTreeMap<Uuid, Controller>,
+    reroutes: BTreeMap<Uuid, Reroute>,
     replies: mpsc::Sender<Reply>,
     view: watch::Sender<SourceView>,
 }
 impl SourceState {
+    fn cancel_resume(&mut self, controller: Uuid, intent: Uuid) -> bool {
+        if self.reroutes.get(&controller).is_some_and(|r| r.intent == intent) {
+            self.reroutes.remove(&controller);
+            return true;
+        }
+        false
+    }
+
     fn cancel_permission(&mut self) {
         if let Some(request) = self.permission.take() {
             request.abort();
@@ -950,6 +1156,15 @@ struct RemoteState {
 }
 
 impl Executor {
+    #[cfg(any(test, target_os = "macos"))]
+    fn stop_available(&self) -> bool {
+        self.owner.is_some() || self.sources.values().any(|s| {
+            s.availability != Availability::Retired
+                && (!s.reroutes.is_empty() || matches!(s.mode, Mode::Room | Mode::Password)
+                    || s.controllers.values().any(|c| c.intent.is_some()))
+        })
+    }
+
     fn set_policy(
         &mut self,
         source: &mut SourceState,
@@ -960,7 +1175,7 @@ impl Executor {
             source.availability == Availability::Active || mode == Mode::Off,
             "input_source_unavailable"
         );
-        if mode != Mode::Off {
+        if mode.authorize_on_enable() {
             source.endpoint.authorize(self.sink.as_mut())?;
         }
         self.revoke_all(source);
@@ -1001,6 +1216,7 @@ impl Executor {
             .sources
             .remove(&key)
             .ok_or_else(|| anyhow!("input_source_retired"))?;
+        source.reroutes.retain(|_, r| tokio::time::Instant::now() < r.until);
         let result = action(self, &mut source);
         self.emit(&mut source, response);
         if self.owner == Some(key) && !source.controllers.values().any(|c| c.grant.is_some()) {
@@ -1079,10 +1295,30 @@ impl Executor {
         c.reason = None;
     }
     fn revoke_all(&mut self, source: &mut SourceState) {
+        source.reroutes.clear();
         let ids: Vec<_> = source.controllers.keys().copied().collect();
         for id in ids {
             let mut c = source.controllers.remove(&id).unwrap();
             self.release(source, &mut c);
+            source.controllers.insert(id, c);
+        }
+    }
+
+    fn suspend(&mut self, source: &SourceState, c: &mut Controller) {
+        self.release_holds(source, c);
+        if !c.suspended {
+            c.reset_pad();
+        }
+        c.suspended = true;
+    }
+
+    fn suspend_all(&mut self, source: &mut SourceState) {
+        let ids: Vec<_> = source.controllers.keys().copied().collect();
+        for id in ids {
+            let mut c = source.controllers.remove(&id).unwrap();
+            if c.grant.is_some() {
+                self.suspend(source, &mut c);
+            }
             source.controllers.insert(id, c);
         }
     }
@@ -1094,20 +1330,7 @@ impl Executor {
                     c.suspended = false;
                 }
             }
-            TargetState::Suspended => {
-                let ids: Vec<_> = source.controllers.keys().copied().collect();
-                for id in ids {
-                    let mut c = source.controllers.remove(&id).unwrap();
-                    if c.grant.is_some() {
-                        self.release_holds(source, &mut c);
-                        if !c.suspended {
-                            c.reset_pad();
-                        }
-                        c.suspended = true;
-                    }
-                    source.controllers.insert(id, c);
-                }
-            }
+            TargetState::Suspended => self.suspend_all(source),
             TargetState::Lost => self.retire_capture(key, source),
         }
     }
@@ -1132,10 +1355,31 @@ impl Executor {
         getrandom::fill(&mut token).map_err(|_| anyhow!("input_random_unavailable"))?;
         c.grant = Some(token.iter().map(|byte| format!("{byte:02x}")).collect());
         c.reason = None;
+        // A different share taking the desktop ends any prior handover.
+        if self.owner != Some(key) {
+            let waiting: Vec<_> = self.sources.iter()
+                .filter(|(_, s)| !s.reroutes.is_empty())
+                .map(|(id, _)| *id)
+                .collect();
+            for id in waiting {
+                let _ = self.with_source(id, None, |_, s| {
+                    s.reroutes.clear();
+                    Ok(())
+                });
+            }
+        }
+        if !source.simultaneous {
+            source.reroutes.clear();
+        }
         self.owner = Some(key);
+        #[cfg(target_os = "macos")]
+        self.tick_wake.notify_one();
         match source.endpoint.observe(self.sink.as_mut(), &source.target) {
             TargetState::Ready(_) => c.suspended = false,
-            TargetState::Suspended => c.suspended = true,
+            TargetState::Suspended => {
+                c.suspended = true;
+                self.suspend_all(source);
+            }
             TargetState::Lost => {
                 self.release(source, c);
                 self.retire_capture(key, source);
@@ -1148,12 +1392,26 @@ impl Executor {
         &mut self,
         key: Uuid,
         source: &mut SourceState,
+        controller: Uuid,
         c: &mut Controller,
         command: Command,
     ) -> Result<()> {
         match command {
             Command::Sync => {}
+            Command::Resume { intent } => {
+                if c.intent.is_none() && source.reroutes.get(&controller).is_some_and(|r| {
+                    r.intent == intent && r.previous_flow != c.flow && tokio::time::Instant::now() < r.until
+                }) {
+                    source.reroutes.remove(&controller);
+                    c.intent = Some(intent);
+                    if let Err(error) = self.grant(key, source, c) {
+                        c.intent = None;
+                        return Err(error);
+                    }
+                }
+            }
             Command::Release { intent } => {
+                source.cancel_resume(controller, intent);
                 if c.intent == Some(intent) {
                     self.release(source, c);
                 }
@@ -1165,6 +1423,7 @@ impl Executor {
                 if c.intent == Some(intent) {
                     return Ok(());
                 }
+                source.reroutes.remove(&controller);
                 self.release(source, c);
                 c.intent = Some(intent);
                 match source.mode {
@@ -1218,11 +1477,9 @@ impl Executor {
                         bounds
                     }
                     TargetState::Suspended => {
-                        self.release_holds(source, c);
-                        if !c.suspended {
-                            c.reset_pad();
-                        }
-                        c.suspended = true;
+                        // receive temporarily removes this controller from the source.
+                        self.suspend(source, c);
+                        self.suspend_all(source);
                         return Ok(());
                     }
                     TargetState::Lost => {
@@ -1232,7 +1489,7 @@ impl Executor {
                     }
                 };
                 if let InputEvent::Gamepad { gamepad } = event {
-                    if c.pad_failed {
+                    if c.pad_failed || !self.releases.is_empty() {
                         return Ok(());
                     }
                     let result = (|| {
@@ -1251,7 +1508,11 @@ impl Executor {
                     }
                     return Ok(());
                 }
+                let key_down = matches!(&event, InputEvent::Key { down: true, .. });
                 let Some(action) = event.action() else {
+                    if key_down {
+                        c.failed = true;
+                    }
                     return Ok(());
                 };
                 let releasing = matches!(action, Action::Held(_, false));
@@ -1328,10 +1589,19 @@ impl Executor {
             .values()
             .filter(|c| c.grant.is_some())
             .count();
+        // Capability is independent of consent and pause. Retirement keeps the
+        // route for replacement but no longer advertises a controllable source.
+        let supported = source.availability != Availability::Retired;
         let ids: Vec<_> = source.controllers.keys().copied().collect();
         for id in ids {
             let mut c = source.controllers.remove(&id).unwrap();
             let mut capabilities = Vec::new();
+            if supported {
+                capabilities.push("remoteControl");
+                if source.reroutes.get(&id).is_some_and(|r| r.previous_flow != c.flow) {
+                    capabilities.push("route-resume");
+                }
+            }
             if count <= 1 && source.endpoint.has_text() {
                 capabilities.push("text");
             }
@@ -1353,7 +1623,7 @@ impl Executor {
                 } else {
                     "ready"
                 },
-                mode: source.mode,
+                mode: if supported { source.mode } else { Mode::Off },
                 platform: platform(),
                 intent: c
                     .intent
@@ -1403,6 +1673,7 @@ impl Executor {
             gamepad: cfg!(target_os = "windows").then_some(self.gamepad.is_some()),
             simultaneous: source.simultaneous,
             can_set_stop_shortcut: source.view.borrow().can_set_stop_shortcut,
+            ask_before_permission: ASK_BEFORE_PERMISSION,
             stop_shortcut: source.view.borrow().stop_shortcut,
             stop_shortcut_label: source.view.borrow().stop_shortcut_label.clone(),
             requests: source
@@ -1412,6 +1683,7 @@ impl Executor {
                     c.intent.map(|intent| RequestView {
                         id: intent.simple().to_string(),
                         peer_id: *id,
+                        reason: None,
                         state: if c.grant.is_none() {
                             "pending"
                         } else if c.suspended {
@@ -1421,6 +1693,12 @@ impl Executor {
                         },
                     })
                 })
+                .chain(source.reroutes.iter().map(|(id, r)| RequestView {
+                    id: r.intent.simple().to_string(),
+                    peer_id: *id,
+                    state: "suspended",
+                    reason: Some("route"),
+                }))
                 .collect(),
         };
         source.view.send_if_modified(|current| {
@@ -1442,6 +1720,9 @@ enum Command {
         #[serde(serialize_with = "uuid::serde::simple::serialize")]
         intent: Uuid,
         password: Option<String>,
+    },
+    Resume {
+        intent: Uuid,
     },
     Release {
         intent: Uuid,

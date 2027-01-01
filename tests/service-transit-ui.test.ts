@@ -15,7 +15,7 @@ test("a projected service relay names required traffic without exposing the rout
   expect(relay.safeParse({ ...status, required: ["not a name"] }).success).toBe(false);
 });
 
-test.each(["zh", "en"] as const)("service permission reflects the manager's confirmed preference (%s)", lang => {
+test.each(["zh", "zh-Hant", "en", "ja", "ko"] as const)("service permission reflects the manager's confirmed preference (%s)", lang => {
   setCopy({ lang });
   const room = { id: "room", available: true, can: ["read", "manage", "moderate", "remove"] } as ChannelRoom;
   const render = (overrides: Partial<ChannelRoom>) => renderToStaticMarkup(createElement(ServiceTransit, {
@@ -26,7 +26,13 @@ test.each(["zh", "en"] as const)("service permission reflects the manager's conf
   expect(render({ serviceRelay: standby, can: ["read"] })).toBe("");
   expect(render({ serviceRelay: standby })).toContain('type="checkbox" checked=""');
   expect(render({ serviceRelay: standby })).toContain('role="status"');
-  const available = render({ serviceRelay: { ...standby, enabled: false, available: true } });
+  const off = { ...standby, enabled: false };
+  const noService = render({ serviceRelay: off });
+  expect(noService).toContain('<input type="checkbox" disabled=""/>');
+  expect(noService).toContain(say("room.transit.unavailable"));
+  expect(noService).not.toContain(say("room.transit.note"));
+  expect(render({ serviceRelay: standby })).not.toContain('disabled=""');
+  const available = render({ serviceRelay: { ...off, available: true } });
   expect(available).toContain('<input type="checkbox"/>');
   expect(available).not.toContain('role="status"');
   const serviceRelay = roomSchema.shape.serviceRelay.parse({ ...standby, required: ["whiteboard", "files"] });

@@ -5,7 +5,7 @@ import { readFile } from "node:fs/promises";
 import * as coreLimits from "../src/shared/core-limits";
 import { CHANNEL_EVENT_BYTES } from "../src/shared/core-limits";
 import { REACTION_IDS } from "../src/shared/room-interactions";
-import { ChannelEventDecoder, encodeChannelCommand, eventSchema, attachmentSchema, HISTORY_INLINE_IMAGES, messageSchema, sharableWatchURL, signalSchema, snapshotSchema, watchSourceSchema } from "../src/client/channel/protocol";
+import { ChannelEventDecoder, encodeChannelCommand, eventSchema, attachmentSchema, HISTORY_INLINE_IMAGE_INFO, HISTORY_INLINE_IMAGES, messageSchema, sharableWatchURL, signalSchema, snapshotSchema, watchSourceSchema } from "../src/client/channel/protocol";
 import { roomSessionViewing } from "../src/client/channel/presentation";
 
 const picture = "data:image/png;base64,YWJj";
@@ -100,14 +100,25 @@ it("decodes a wire specimen for every declared Domain event kind", async () => {
   expect(decodedKinds.sort()).toEqual(eventSchema.options.map(option => option.shape.type.value).sort());
 });
 
-it("matches the compiled Core wire contract for schemas built before WASM initialization", async () => {
+it("matches the compiled Core for every limit the page reads before WASM initialization", async () => {
   const core = await import("../crates/browser/pkg/piik_browser.js");
   await core.default({ module_or_path: await readFile("crates/browser/pkg/piik_browser_bg.wasm") });
-  expect(JSON.parse(core.channel_wire_limits())).toEqual({
+  expect({
     ...PRODUCT_VERSION,
     ...coreLimits,
     INTERACTION_REACTIONS: [...REACTION_IDS],
     HISTORY_INLINE_IMAGES,
+    HISTORY_INLINE_IMAGE_INFO,
+  }).toEqual({
+    ...JSON.parse(core.channel_wire_limits()),
+    CONTROL_FRAME_BYTES: core.data_frame_bytes(false),
+    BULK_FRAME_BYTES: core.data_frame_bytes(true),
+    CONTROL_QUEUE_FRAMES: core.control_queue_frames(false),
+    CANCEL_QUEUE_FRAMES: core.control_queue_frames(true),
+    RANGE_BYTES: core.range_bytes(),
+    READ_WINDOW: core.read_window(),
+    WATCH_MEDIA_FRAGMENT_BYTES: core.watch_media_fragment_bytes(),
+    WATCH_MEDIA_MANIFEST_BYTES: core.watch_media_manifest_bytes(),
   });
 });
 

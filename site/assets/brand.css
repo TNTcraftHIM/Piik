@@ -1,4 +1,4 @@
-@import "./brand-motion.css";
+@import "../../src/client/components/living/brand-motion.css";
 
 .identity { display:flex; gap:11px; align-items:baseline; text-decoration:none; font-size:32px; font-weight:800; letter-spacing:-.065em; line-height:1; color:inherit; }
 .identity .mascot { width:37px; height:37px; overflow:visible; }

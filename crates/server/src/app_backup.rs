@@ -154,7 +154,7 @@ pub(super) async fn restore(
         None,
         None,
         None,
-        Some(app.config.data_root.join("tmp")),
+        app.config.data_root.join("tmp"),
         &headers,
         body,
     )

@@ -37,10 +37,10 @@ async fn native_carrier_respects_each_receivers_operating_envelope() -> Result<(
             let _supply = sender.add_carrier_output(output, actual.clone(), stream.into()).await?;
             let bindings = HashMap::from([(stream.to_string(), (Uuid::new_v4(), DeclaredFamily::Carrier(CarrierFamily::Av1)))]);
             let offer = sender.offer().await?.context("missing declaration")?;
-            let answer = receiver.accept_flows(offer.kind, offer.sdp.unwrap(), bindings.clone())
-                .await?.context("missing declaration answer")?;
+            let accepted = receiver.accept_flows(offer.kind, offer.sdp.unwrap(), bindings.clone()).await?;
+            let answer = accepted.answer.context("missing declaration answer")?;
             sender.accept(answer.kind, answer.sdp.unwrap()).await?;
-            let supply = receiver.carrier_supplies().await?.into_iter().find(|s| s.stream_id == stream)
+            let supply = accepted.supplies.into_iter().find(|s| s.stream_id == stream)
                 .context("missing received supply")?;
             assert!(receiver.set_carrier_receiving(supply.clone(), true).await?);
             let offer = receiver.offer().await?.context("missing receive demand")?;
@@ -88,6 +88,94 @@ async fn native_carrier_respects_each_receivers_operating_envelope() -> Result<(
     low_runtime.close().await;
     result
 }
+
+#[cfg(all(windows, feature = "capture"))]
+#[tokio::test]
+async fn strict_av1_primary_can_negotiate_but_fail_the_derived_frame_limit() -> Result<()> {
+    use crate::capture::{Encoding, EncodingExecution, VideoCodec, VideoCodecMode};
+    use crate::media::{
+        clock::SourceTime, encodings::{self, EncodingRequest, Encodings},
+        video::{EncodingDemand, Layers, Video, VideoAllocation}, Output as MediaOutput,
+        Source, SourceFeed, SourceOrigin,
+    };
+    use crate::peer::tests::support::endpoint;
+    use rtc_shared::time::SystemInstant;
+
+    // Synthetic Main/9/1 key prefix from media::av1, not a captured picture.
+    let now = Instant::now();
+    let frame = crate::EncodedFrame {
+        bytes: vec![0x0a, 0x0f, 0, 0, 0, 0x4e, 0xab, 0xbf, 0xc3, 0x7e, 0, 0x10, 0xcc, 0x81,
+            0, 0x83, 2, 0x32, 1, 0x10],
+        presentation_time: now, keyframe: true, vp8: None,
+    };
+    let mode = VideoCodecMode::StrictAv1;
+    let family = mode.initial();
+    let candidates = mode.candidates(family, EncodingExecution::Auto);
+    assert_eq!(candidates, [VideoCodec::Av1]);
+    let time = SourceTime::local(now, SystemInstant::now(now));
+    let changed = Arc::new(Notify::new());
+    let primary = Video::new(time.clone(), changed.clone());
+    primary.set_codec(encodings::first_codec(family, &frame)?)?;
+    let layers = Layers::new(vec!["q".into(), "h".into()]);
+    layers.insert("h".into(), primary.clone());
+    let source = Source {
+        id: Uuid::new_v4(), publication_id: Uuid::new_v4(), kind: MediaKind::Video,
+        origin: SourceOrigin::Capture(candidates.into()), layers: Some(layers), feed: SourceFeed::Video(primary),
+    };
+    let mut config = str0m::format::CodecConfig::empty();
+    config.add_config(47.into(), Some(48.into()), Codec::Av1, Frequency::NINETY_KHZ, None,
+        FormatParams { profile: Some(0), level_idx: Some(5), tier: Some(0), ..Default::default() });
+    let tx = Runtime::ipv4_loopback();
+    let rx = Runtime::ipv4_loopback().with_codecs(config);
+    let pair = Uuid::new_v4();
+    let (sender, _tx_events) = endpoint(&tx, pair).await?;
+    let (receiver, _rx_events) = endpoint(&rx, Uuid::new_v4()).await?;
+    let (events, mut failed) = mpsc::channel(8);
+    let key = (Uuid::new_v4(), MediaKind::Video);
+    let output = MediaOutput::new(&sender, &source, "primary".into(), pair, key, events,
+        Default::default(), false, false, false).await?;
+    let mut pool = Encodings::new(time, changed);
+    let result = async {
+        let offer = sender.offer().await?.context("no offer")?;
+        let answer = receiver.accept(offer.kind, offer.sdp.unwrap()).await?.context("no answer")?;
+        sender.accept(answer.kind, answer.sdp.unwrap()).await?;
+        let formats = sender.confirm(output.id).await?.flatten().context("video MID refused")?;
+        let [answer] = formats.as_slice() else { anyhow::bail!("expected only standard AV1") };
+        ensure!(crate::media::compatible(&family.encoder_format(), &answer.rtp_codec));
+        ensure!(!crate::media::compatible(source.codec(), &answer.rtp_codec));
+        ensure!(output.confirm(Some(formats), Some(&source)));
+        ensure!(!output.wants_picture() && !output.can_forward(source.codec()));
+        let demand = |formats: &[RtpCodecParameters]| encodings::demands(
+            &source, output.id, output.video_inputs(),
+            VideoAllocation { forwarding: EncodingDemand::Original, encoder_bps: 1_000_000 },
+            formats, false, now,
+        );
+        let wide = RtpCodecParameters { rtp_codec: source.codec().clone(), payload_type: 45 };
+        assert_eq!(demand(&[wide])[0].encoding, EncodingRequest::Forward);
+        let requests = demand(&output.encoding_codecs());
+        assert!(matches!(requests[0].encoding, EncodingRequest::Encode(VideoCodec::Av1, _)));
+        let mut worker = Some(Encoding::with_test_frame(frame));
+        ensure!(pool.reconcile(&requests, None, |_, _| Ok(worker.take().unwrap())).await.is_empty());
+        let event = tokio::time::timeout(Duration::from_secs(2), async {
+            tokio::select! {
+                event = failed.recv() => event.context("writer disappeared"),
+                _ = pool.pumps.next() => Err(anyhow!("worker exited before the output report")),
+            }
+        }).await??;
+        ensure!(matches!(event, Event::OutputFailed { pair: p, key: k, source: s, output: id }
+            if p == pair && k == key && s == source.id && id == output.id));
+        ensure!(output.video_input().and_then(|i| i.upgrade()).is_some_and(|i| i.is_closed()));
+        Ok(())
+    }.await;
+    output.close(&sender).await;
+    pool.stop().await;
+    sender.close().await?;
+    receiver.close().await?;
+    tx.close().await;
+    rx.close().await;
+    result
+}
+
 
 #[tokio::test]
 async fn native_picture_candidate_accepts_the_standard_av1_answer() -> Result<()> {
@@ -184,11 +272,12 @@ async fn carrier_supply_mid_resumes_without_replacing_floor_or_audio() -> Result
             ("supply".into(), (flow, DeclaredFamily::Carrier(CarrierFamily::Av1))),
         ]);
         let offer = publisher.offer().await?.context("missing supply offer")?;
-        let answer = carrier.accept_flows(
+        let accepted = carrier.accept_flows(
             offer.kind, offer.sdp.unwrap(), bindings.clone(),
-        ).await?.context("missing supply answer")?;
+        ).await?;
+        let answer = accepted.answer.context("missing supply answer")?;
         publisher.accept(answer.kind, answer.sdp.unwrap()).await?;
-        let supplies = carrier.carrier_supplies().await?;
+        let supplies = accepted.supplies;
         let [supply] = supplies.as_slice() else { anyhow::bail!("expected one declared supply") };
         ensure!(supply.stream_id == "supply" && supply.flow_id == flow && supply.family == CarrierFamily::Av1);
         ensure!(matches!(publisher.confirm(output).await?, Some(None)));
@@ -206,8 +295,7 @@ async fn carrier_supply_mid_resumes_without_replacing_floor_or_audio() -> Result
                 sdp = sdp.lines().filter(|line| !line.starts_with("a=msid:supply "))
                     .collect::<Vec<_>>().join("\r\n") + "\r\n";
             }
-            carrier.accept_flows(answer.kind, sdp, bindings.clone()).await?;
-            ensure!(carrier.carrier_supplies().await? == supplies);
+            ensure!(carrier.accept_flows(answer.kind, sdp, bindings.clone()).await?.supplies == supplies);
             let confirmed = publisher.confirm(output).await?;
             if receiving {
                 ensure!(confirmed.flatten().is_some_and(|codecs|
@@ -269,7 +357,9 @@ async fn carrier_supply_mid_resumes_without_replacing_floor_or_audio() -> Result
         let crossing_sdp = crossing.sdp.unwrap();
         let parsed = SdpOffer::from_sdp_string(&crossing_sdp)?;
         ensure!(parsed.media_lines.iter().any(|line| line.mid() == floor_mid && line.direction().is_sending()));
-        let resumed = carrier.accept_flows(crossing.kind, crossing_sdp, bindings.clone()).await?.context("missing floor resume answer")?;
+        let accepted = carrier.accept_flows(crossing.kind, crossing_sdp, bindings.clone()).await?;
+        ensure!(accepted.supplies == supplies);
+        let resumed = accepted.answer.context("missing floor resume answer")?;
         publisher.accept(resumed.kind, resumed.sdp.unwrap()).await?;
         ensure!(!publisher.output_muted(floor).await?);
         ensure!(publisher.confirm(floor).await?.flatten().is_some());
@@ -282,16 +372,20 @@ async fn carrier_supply_mid_resumes_without_replacing_floor_or_audio() -> Result
         ensure!(carrier.set_carrier_receiving(supply.clone(), false).await?);
         ensure!(carrier.set_carrier_receiving(supply.clone(), true).await?);
         ensure!(matches!(old_reader.try_recv(), Ok(TrackEvent::End)));
-        ensure!(carrier.call(move |e| Ok(!e.tracks.contains_key(&mid))).await?);
-        ensure!(carrier.carrier_supplies().await? == supplies);
+        let current = carrier.call(move |e| {
+            ensure!(!e.tracks.contains_key(&mid));
+            Ok(e.remote_media.iter().filter_map(|(&mid, remote)| {
+                remote.supply(mid).map(|s| (s, remote.receive_requested))
+            }).collect::<Vec<_>>())
+        }).await?;
+        ensure!(current == [(supply.clone(), true)]);
 
         publisher.retire_output(output).await?;
         publisher.retire_output(floor).await?;
         let offer = publisher.offer().await?.context("missing supply retirement offer")?;
         let mut remaining = bindings;
         remaining.remove("supply");
-        carrier.accept_flows(offer.kind, offer.sdp.unwrap(), remaining).await?;
-        ensure!(carrier.carrier_supplies().await?.is_empty());
+        ensure!(carrier.accept_flows(offer.kind, offer.sdp.unwrap(), remaining).await?.supplies.is_empty());
         ensure!(!carrier.set_carrier_receiving(supply.clone(), true).await?);
         ensure!(matches!(floor_reader.try_recv(), Ok(TrackEvent::End)));
         Ok(())
@@ -332,6 +426,117 @@ async fn invalid_hevc_offer_keeps_baseline_video_and_opus() -> Result<()> {
 }
 
 #[tokio::test]
+async fn fresh_resume_candidates_stop_at_nomination_without_closing_the_channel() -> Result<()> {
+    use crate::peer::{NativeEvent, tests::{driver, support::{endpoint, exchange, open}}};
+    use piik_core::wire::{Command as WireCommand, PairInfo};
+
+    let (mut driver, mut events, mut commands, _stop) = driver();
+    let (runtime, bound) = Runtime::fixed_loopback()?;
+    std::mem::replace(&mut driver.transport, runtime).close().await;
+    let remote = Runtime::ipv4_loopback();
+    let id = Uuid::new_v4();
+    driver.create_pair(&PairInfo { id, peer_id: Uuid::new_v4(), udp_preparation: None,
+        can_receive_large_h264: false, can_receive_video_layers: false,
+        rooms: vec![], incoming: vec![], outgoing: vec![] }).await?;
+    let pc = driver.pairs[&id].pc.clone();
+    let (other, mut incoming) = endpoint(&remote, id).await?;
+    let mut opened = None;
+    let mut sent = Vec::new();
+    let initial = pc.call(|e| Ok(e.rtc.direct_api().local_ice_credentials().ufrag)).await?;
+    let mut generation = initial.clone();
+    let mut delayed = None;
+    for port in [42000, 42001, 42002, 42003] {
+        // Keep the answer here until the new generation's first trickle has been checked.
+        let answer = if port == 42002 {
+            let offer = other.call(|e| {
+                let mut change = e.rtc.sdp_api();
+                change.ice_restart(true);
+                let (offer, pending) = change.apply().context("missing restart offer")?;
+                e.pending = Some(pending);
+                Ok(offer.to_sdp_string())
+            }).await?;
+            let answer = pc.accept("offer".into(), offer).await?.context("missing restart answer")?;
+            generation = pc.call(|e| {
+                ensure!(e.rtc.has_send_consent() && e.rtc.consented_send_path().is_none());
+                ensure!(e.connection_metrics().relayed.is_none());
+                Ok(e.rtc.direct_api().local_ice_credentials().ufrag)
+            }).await?;
+            ensure!(generation != initial);
+            ensure!(!pc.current_candidate(initial.clone(), false).await);
+            driver.event(delayed.take().unwrap()).await?;
+            Some(answer)
+        } else {
+            None
+        };
+        let mapped = SocketAddr::new("127.0.0.2".parse()?, port);
+        pc.call(move |e| {
+            e.admit_resumed_candidate(Candidate::server_reflexive(mapped, bound, "udp")?);
+            Ok(())
+        }).await?;
+        let event = tokio::time::timeout(Duration::from_secs(2), async {
+            loop {
+                let event = events.recv().await.expect("transport retired");
+                if matches!(event, Event::ResumeCandidate(..)) {
+                    break event;
+                }
+            }
+        }).await?;
+        if let Event::ResumeCandidate(pair, instance, candidate) = &event {
+            ensure!(*pair == id && *instance == pc.instance);
+            ensure!(candidate.ufrag() == Some(generation.as_str()));
+            if port == 42001 {
+                delayed = Some(Event::ResumeCandidate(*pair, *instance, candidate.clone()));
+            }
+            if port == 42002 {
+                driver.event(Event::ResumeCandidate(id, Uuid::new_v4(), candidate.clone())).await?;
+            }
+        }
+        let Event::ResumeCandidate(_, _, ref observed) = event else { unreachable!() };
+        let queued = observed.clone();
+        // A normal candidate need not wait for another turn on the transport.
+        let held = pc.tx.reserve_many(pc.tx.max_capacity()).await?;
+        tokio::time::timeout(Duration::from_secs(2), driver.event(event)).await??;
+        drop(held);
+        while let Ok(event) = commands.try_recv() {
+            let NativeEvent::Command(WireCommand::Signal { pair_id, payload }) = event else { continue };
+            if let Some(candidate) = payload.candidate {
+                ensure!(pair_id == id && candidate.username_fragment.as_ref() == Some(&generation));
+                sent.push(Candidate::from_sdp_string(&candidate.candidate.unwrap())?.addr().port());
+            }
+        }
+        if opened.is_none() {
+            let tx = driver.commands.clone();
+            let slots = tx.reserve_many(tx.max_capacity()).await?;
+            let pending = driver.send_candidate(id, queued, None);
+            tokio::pin!(pending);
+            ensure!(futures_util::poll!(&mut pending).is_pending());
+            opened = Some(open(&pc, &other, &mut incoming).await?);
+            ensure!(pc.selected_direct().await?);
+            drop(slots);
+            pending.await?;
+            ensure!(commands.try_recv().is_err());
+        }
+        if let Some(answer) = answer {
+            other.accept(answer.kind, answer.sdp.unwrap()).await?;
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while !pc.selected_direct().await? {
+                    tokio::task::yield_now().await;
+                }
+                Ok::<_, anyhow::Error>(())
+            }).await??;
+        }
+        // Ordinary replay checks currency, independently of the fresh trickle cutoff.
+        ensure!(pc.current_candidate(generation.clone(), false).await);
+    }
+    let (left, right) = opened.unwrap();
+    exchange(&left, &right, "still open").await?;
+    driver.close().await?;
+    remote.close().await;
+    assert_eq!(sent, [42000, 42002]);
+    Ok(())
+}
+
+#[tokio::test]
 async fn ordinary_trickle_reaches_the_ice_agent_before_or_after_the_first_sdp() -> Result<()> {
     use crate::peer::tests::driver;
     use piik_core::wire::{PairInfo, Signal};
@@ -366,6 +571,13 @@ async fn ordinary_trickle_reaches_the_ice_agent_before_or_after_the_first_sdp() 
             ensure!(signal.valid());
             driver.signal(id, signal).await?;
         }
+        // A browser finishes a generation with an empty candidate, not a malformed address.
+        let end = Signal { candidate: Some(piik_core::wire::Candidate {
+            candidate: Some(String::new()), ..batch[0].clone()
+        }), description: None, exchange_id: None, tracks: None, resync: None, picture: None, udp: None };
+        ensure!(end.valid());
+        driver.signal(id, end).await?;
+        assert_eq!(driver.pairs[&id].candidates.len(), if early { batch.len() } else { 0 });
         if early { driver.signal(id, description.clone()).await?; }
         let offered = batch.iter().map(|c| Candidate::from_sdp_string(c.candidate.as_deref().unwrap()))
             .collect::<std::result::Result<Vec<_>, _>>()?;
@@ -511,7 +723,7 @@ async fn refused_input_receive_resets_only_its_sctp_stream() -> Result<()> {
             ensure!(left.offer().await?.is_none());
             let remote = loop {
                 match events.recv().await.context("peer ended")? {
-                    Event::Channel(_, channel) if channel.label == label => break channel,
+                    Event::Channel(_, channel, _) if channel.label == label => break channel,
                     _ => {}
                 }
             };
@@ -582,6 +794,31 @@ async fn saturated_channel_announcement_closes_only_the_unclaimed_input() -> Res
 
 #[tokio::test]
 async fn source_ended_before_ready_fails_only_its_current_flow() -> Result<()> {
+    reader_end_case(None).await
+}
+
+#[derive(Clone, Copy, Debug)]
+enum ResumeReader {
+    Withdrawn,
+    Replaced,
+    Remapped,
+    ChangedPublisher,
+    ChangedCodec,
+    Retained,
+    TrialAudio,
+}
+
+#[cfg(not(target_os = "android"))]
+#[tokio::test]
+async fn offline_reader_failure_survives_only_its_current_lease() -> Result<()> {
+    use ResumeReader::*;
+    for case in [Withdrawn, Replaced, Remapped, ChangedPublisher, ChangedCodec, Retained, TrialAudio] {
+        reader_end_case(Some(case)).await?;
+    }
+    Ok(())
+}
+
+async fn reader_end_case(resume: Option<ResumeReader>) -> Result<()> {
     use crate::{
         media::MediaKind,
         peer::{
@@ -604,6 +841,7 @@ async fn source_ended_before_ready_fails_only_its_current_flow() -> Result<()> {
     drop(receiver); // Exercise Driver/Track queues without constructing a network engine.
     let pc = Transport {
         initial_candidates: Weak::new(),
+        trickle: Weak::new(),
         turn_possible: false,
         shared_v4: None,
         pair,
@@ -675,7 +913,9 @@ async fn source_ended_before_ready_fails_only_its_current_flow() -> Result<()> {
                 ("screen".into(), flows[0].id),
                 ("voice".into(), flows[1].id),
             ]),
+            floors: Default::default(),
             latest: HashMap::new(),
+            ended_inputs: HashMap::new(),
             outputs: HashMap::new(),
             picture: None,
             carriers: Default::default(),
@@ -686,6 +926,7 @@ async fn source_ended_before_ready_fails_only_its_current_flow() -> Result<()> {
             tasks: HashMap::new(),
             dc: None,
             bulk: None,
+            bulk_reopen_pending: false,
             input: None,
             data,
             state,
@@ -747,20 +988,48 @@ async fn source_ended_before_ready_fails_only_its_current_flow() -> Result<()> {
         let reported = |event, flow, expected| matches!(event, Ok(NativeEvent::Command(WireCommand::FlowState {
             pair_id, flow_id, state,
         })) if pair_id == pair && flow_id == flow && state == expected);
-        // The transport gets the track kind from its media line and the codec from its payload.
-        let (unusable, _) = track("voice", MediaKind::Audio, vp8());
-        driver.event(Event::Track(pair, unusable)).await?;
-        ensure!(reported(reports.try_recv(), flows[1].id, FlowState::Failed), "selected voice audio rejection must report Failed");
-        for (stream, kind) in [("voice", MediaKind::Video), ("screen", MediaKind::Audio)] {
-            let (extra, _) = track(stream, kind, vp8());
-            driver.event(Event::Track(pair, extra)).await?;
+        let settings: piik_core::wire::VideoSettings = crate::capture::Settings {
+            width: 640, height: 360, fps: 30, bitrate: 500_000,
+            degradation_preference: piik_core::wire::DegradationPreference::Balanced,
+        }.into();
+        if resume.is_none() {
+            // A format rejection is local to an admitted, selected video flow.
+            // The inactive name, voice companion and a retired stream cannot claim it.
+            use piik_core::wire::StrictCodec;
+            for (required, mime, expected) in [
+                (StrictCodec::Av1, "video/AV1", FlowState::CodecUnsupportedAv1),
+                (StrictCodec::H265, "video/H265", FlowState::CodecUnsupportedHevc),
+                (StrictCodec::H264, "video/H264", FlowState::CodecUnsupportedH264),
+                (StrictCodec::Vp8, "video/VP8", FlowState::CodecUnsupportedVp8),
+                (StrictCodec::Av1, "video/unknown", FlowState::VideoUnavailable),
+            ] {
+                driver.publications.get_mut(&screen).unwrap().video_settings =
+                    Some(piik_core::wire::VideoSettings { strict_codec: Some(required), ..settings });
+                let rejected = RtpCodec { mime_type: mime.into(), clock_rate: 1, ..Default::default() };
+                let (retired, _) = track("old", MediaKind::Video, rejected.clone());
+                driver.event(Event::Track(pair, retired)).await?;
+                ensure!(reports.try_recv().is_err());
+                let (bad, _) = track("screen", MediaKind::Video, rejected);
+                driver.event(Event::Track(pair, bad)).await?;
+                ensure!(reported(reports.try_recv(), flows[0].id, expected));
+                ensure!(reports.try_recv().is_err());
+            }
+            driver.publications.get_mut(&screen).unwrap().video_settings = None;
+            // The transport gets the track kind from its media line and the codec from its payload.
+            let (unusable, _) = track("voice", MediaKind::Audio, vp8());
+            driver.event(Event::Track(pair, unusable)).await?;
+            ensure!(reported(reports.try_recv(), flows[1].id, FlowState::Failed), "selected voice audio rejection must report Failed");
+            for (stream, kind) in [("voice", MediaKind::Video), ("screen", MediaKind::Audio)] {
+                let (extra, _) = track(stream, kind, vp8());
+                driver.event(Event::Track(pair, extra)).await?;
+            }
+            ensure!(reports.try_recv().is_err(), "extra media failed a selected flow");
+            driver.pairs.get_mut(&pair).unwrap().plan.incoming[0].selected = false;
+            let (trial_audio, _) = track("screen", MediaKind::Audio, vp8());
+            driver.event(Event::Track(pair, trial_audio)).await?;
+            ensure!(reported(reports.try_recv(), flows[0].id, FlowState::Failed));
+            driver.pairs.get_mut(&pair).unwrap().plan.incoming[0].selected = true;
         }
-        ensure!(reports.try_recv().is_err(), "extra media failed a selected flow");
-        driver.pairs.get_mut(&pair).unwrap().plan.incoming[0].selected = false;
-        let (trial_audio, _) = track("screen", MediaKind::Audio, vp8());
-        driver.event(Event::Track(pair, trial_audio)).await?;
-        ensure!(reported(reports.try_recv(), flows[0].id, FlowState::Failed));
-        driver.pairs.get_mut(&pair).unwrap().plan.incoming[0].selected = true;
 
         let (audio, audio_packets) = track("voice", MediaKind::Audio, crate::peer::codec());
         driver.track(pair, audio).await?;
@@ -782,9 +1051,109 @@ async fn source_ended_before_ready_fails_only_its_current_flow() -> Result<()> {
         for (index, payload) in payloads.into_iter().enumerate() {
             video_packets.send(TrackEvent::Rtp(packet(payload, index as u16 + 1, index + 1 == count), index as u64 + 1, 3000, vp8())).await?;
         }
+        if let Some(case) = resume {
+            // Unlike the queued-Ready test, first establish a live video source.
+            let ready = sources.recv().await.context("screen source")?;
+            let source = ready.source.id;
+            driver.source_ready(ready).await;
+            ensure!(driver.sources.contains_key(&source));
+            ensure!(reported(reports.try_recv(), key.0, FlowState::Forwardable));
+            driver.admitted.insert(pair);
+            #[cfg(not(target_os = "android"))]
+            {
+                driver.transport.test_interfaces = Some(n0_watcher::Watchable::new(netwatch::interfaces::State::fake()));
+            }
+            let trial = matches!(case, ResumeReader::TrialAudio);
+            let (ended_key, ended_reader) = if trial {
+                // A trial requires both tracks. Its picture survives this audio failure.
+                driver.pairs.get_mut(&pair).unwrap().plan.incoming[0].selected = false;
+                let (audio, sender) = track("screen", MediaKind::Audio, crate::peer::codec());
+                driver.track(pair, audio).await?;
+                let companion = (key.0, MediaKind::Audio);
+                sender.send(TrackEvent::End).await?;
+                (companion, driver.pairs[&pair].latest[&companion])
+            } else {
+                video_packets.send(TrackEvent::End).await?;
+                (key, reader)
+            };
+            let ended = events.recv().await.context("screen reader end")?;
+            ensure!(matches!(&ended, Event::SourceEnded { pair: id, key: k, reader: r, failure: None }
+                if *id == pair && *k == ended_key && *r == ended_reader));
+            driver.event(ended).await?;
+            ensure!(driver.sources.contains_key(&source) == trial);
+            ensure!(!driver.pairs[&pair].latest.contains_key(&ended_key));
+            let terminal = reports.try_recv()?;
+            ensure!(matches!(&terminal, NativeEvent::Command(WireCommand::FlowState {
+                pair_id, flow_id, state: FlowState::Failed,
+            }) if *pair_id == pair && *flow_id == key.0));
+            crate::session::consume_offline_report(pair, terminal).await?;
+            ensure!(reports.try_recv().is_err());
+
+            let mut plan = driver.pairs[&pair].plan.clone();
+            let mut replacement = None;
+            match case {
+                ResumeReader::Withdrawn => plan.incoming.retain(|flow| flow.id != key.0),
+                ResumeReader::Replaced => {
+                    let (next, packets) = track("screen", MediaKind::Video, vp8());
+                    driver.track(pair, next).await?;
+                    let new_reader = driver.pairs[&pair].latest[&key];
+                    ensure!(new_reader != reader);
+                    replacement = Some((new_reader, packets)); // Still waiting for its first packet.
+                }
+                ResumeReader::Remapped => {
+                    let remote = &mut driver.pairs.get_mut(&pair).unwrap().remote;
+                    remote.remove("screen");
+                    remote.insert("successor".into(), key.0);
+                }
+                ResumeReader::ChangedPublisher => {
+                    driver.publications.get_mut(&screen).unwrap().session_id = Uuid::new_v4();
+                }
+                ResumeReader::ChangedCodec => {
+                    driver.publications.get_mut(&screen).unwrap().video_settings = Some(piik_core::wire::VideoSettings {
+                        strict_codec: Some(piik_core::wire::StrictCodec::Vp8), ..settings
+                    });
+                }
+                ResumeReader::Retained => plan.incoming[0].presentation = true,
+                ResumeReader::TrialAudio => {}
+            }
+            driver.resumed().await;
+            let publications = driver.publications.values().cloned().collect();
+            driver.update(vec![plan], publications, vec![], vec![]).await;
+            driver.resync().await;
+            let current = &driver.pairs[&pair];
+            ensure!(current.connected() && current.pc.instance == pc.instance);
+            ensure!(driver.sources.contains_key(&audio_id));
+            if let Some((id, _)) = &replacement {
+                ensure!(current.latest.get(&key) == Some(id) && current.tasks.contains_key(id));
+            }
+            let states: Vec<_> = std::iter::from_fn(|| reports.try_recv().ok()).filter_map(|e| match e {
+                NativeEvent::Command(WireCommand::FlowState { pair_id, flow_id, state }) =>
+                    Some((pair_id, flow_id, state)),
+                _ => None,
+            }).collect();
+            ensure!(states.contains(&(pair, flows[1].id, FlowState::Forwardable)), "missing sibling voice proof");
+            let failures: Vec<_> = states.iter().copied().filter(|(_, flow, state)| {
+                *flow == key.0 || *state == FlowState::Failed
+            }).collect();
+            if trial {
+                ensure!(failures == [(pair, key.0, FlowState::Failed)], "contradictory trial reports: {states:?}");
+            } else if matches!(case, ResumeReader::Retained) {
+                ensure!(failures == [(pair, key.0, FlowState::Failed)], "lost current screen failure: {states:?}");
+                let (next, _packets) = track("screen", MediaKind::Video, vp8());
+                driver.track(pair, next).await?;
+                driver.resumed().await;
+                driver.resync().await;
+                ensure!(!std::iter::from_fn(|| reports.try_recv().ok()).any(|event| {
+                    reported(Ok(event), key.0, FlowState::Failed)
+                }), "repeated resume replayed a replaced reader");
+            } else {
+                ensure!(failures.is_empty(), "stale failure after {case:?}: {states:?}");
+            }
+            return Ok(());
+        }
         video_packets.send(TrackEvent::End).await?;
         let ended = events.recv().await.context("reader terminal event")?;
-        ensure!(matches!(ended, Event::SourceEnded { pair: ended_pair, key: ended_key, reader: ended_reader }
+        ensure!(matches!(ended, Event::SourceEnded { pair: ended_pair, key: ended_key, reader: ended_reader, failure: None }
             if ended_pair == pair && ended_key == key && ended_reader == reader));
         ensure!(sources.len() == 1 && driver.sources.len() == 1, "Ready must remain queued when End is consumed");
         while !driver.pairs[&pair].tasks[&reader].task.is_finished() {
@@ -799,7 +1168,7 @@ async fn source_ended_before_ready_fails_only_its_current_flow() -> Result<()> {
         let ready = sources.recv().await.context("queued video Ready")?;
         let ended_source = ready.source.id;
         driver.source_ready(ready).await;
-        driver.event(Event::SourceEnded { pair, key, reader }).await?;
+        driver.event(Event::SourceEnded { pair, key, reader, failure: Some(crate::peer::VideoReadFailure::Invalid) }).await?;
 
         ensure!(!driver.sources.contains_key(&ended_source), "late Ready revived its ended reader");
         ensure!(driver.pairs[&pair].connected() && driver.pairs[&pair].pc.instance == pc.instance);
@@ -882,6 +1251,7 @@ async fn install_retirement_pair(
     let instance = Uuid::new_v4();
     let pc = Transport {
         initial_candidates: Weak::new(),
+        trickle: Weak::new(),
         turn_possible: false,
         shared_v4: None,
         pair: id,
@@ -937,7 +1307,9 @@ async fn install_retirement_pair(
             ignore_offer: false,
             candidates: vec![],
             remote: HashMap::new(),
+            floors: Default::default(),
             latest: HashMap::new(),
+            ended_inputs: HashMap::new(),
             outputs: HashMap::new(),
             picture: None,
             carriers: Default::default(),
@@ -957,6 +1329,7 @@ async fn install_retirement_pair(
             )]),
             dc: None,
             bulk: None,
+            bulk_reopen_pending: false,
             input: None,
             data,
             state,
@@ -981,6 +1354,45 @@ async fn install_retirement_pair(
         done
     };
     (id, removal, observer, dropped)
+}
+
+#[tokio::test]
+async fn cancelled_room_lane_retirement_keeps_the_bulk_reader_for_shutdown() -> Result<()> {
+    let (mut driver, _events, _commands, _stop) = crate::peer::tests::driver();
+    let (id, removal, _, _) = install_retirement_pair(&mut driver).await;
+    let next = driver.pairs[&id].plan.clone();
+    driver.pairs.get_mut(&id).unwrap().plan.rooms.push("room".into());
+    let mut producers = Vec::new();
+    for label in ["piik-room", "piik-file"] {
+        let (tx, rx) = mpsc::unbounded_channel();
+        producers.push(tx);
+        let channel = Arc::new(Channel {
+            transport: driver.pairs[&id].pc.clone(),
+            token: Uuid::new_v4(),
+            label: label.into(),
+            rx: Arc::new(tokio::sync::Mutex::new(rx)),
+            low: Arc::new(Notify::new()),
+            closed: Arc::new(AtomicBool::new(false)),
+        });
+        driver.install_dc(id, channel).await?;
+    }
+    let pair = &driver.pairs[&id];
+    let closing = pair.dc.as_ref().unwrap().1.closed.clone();
+    let bulk = pair.bulk.as_ref().unwrap().2.abort_handle();
+    // The mock transport holds the first Channel::close call at its command reply.
+    let mut update = Box::pin(driver.apply_pair(next));
+    tokio::time::timeout(Duration::from_secs(2), async {
+        tokio::select! {
+            _ = &mut update => panic!("unexpected channel close acknowledgement"),
+            _ = async { while !closing.load(Ordering::Acquire) { tokio::task::yield_now().await; } } => {}
+        }
+    }).await?;
+    drop(update);
+    drop(removal);
+    driver.close().await?;
+    assert!(bulk.is_finished(), "shutdown detached the second lane reader");
+    drop(producers);
+    Ok(())
 }
 
 #[tokio::test]
@@ -1051,13 +1463,18 @@ async fn failed_pair_retirement_reports_child_panic_after_sibling_closes() -> Re
     let child = tokio::spawn(async { panic!("synthetic retirement failure") });
     let child_id = child.id();
     driver.retiring_pair = Some(child);
+    let mut retired = driver.bytes.retired.subscribe();
     let mut peers = NativePeers {
+        readers_retired: driver.bytes.retired.clone(),
         #[cfg(feature = "capture")]
         capture_owner: None,
         bytes: driver.bytes.receiver(),
         cancel,
         input: mpsc::channel(1).0,
-        task: tokio::spawn(async move { Ok(driver.close().await?) }),
+        task: tokio::spawn(async move {
+            driver.cancel.changed().await?;
+            Ok(driver.close().await?)
+        }),
     };
     let close = peers.close();
     tokio::pin!(close);
@@ -1065,12 +1482,14 @@ async fn failed_pair_retirement_reports_child_panic_after_sibling_closes() -> Re
         result = &mut close => panic!("closed before sibling transport: {result:?}"),
         done = removal => done,
     };
+    assert!(*retired.borrow_and_update());
     dropped.await?;
     done.send(()).unwrap();
     let error = close
         .await
         .unwrap_err()
         .downcast::<tokio::task::JoinError>()?;
+    assert!(!retired.has_changed()?);
     assert_eq!(error.id(), child_id);
     assert_eq!(
         error.into_panic().downcast_ref::<&str>(),
@@ -1107,6 +1526,70 @@ async fn aborted_runtime_closes_in_progress_turn_tls_setup() -> Result<()> {
     ensure!((&mut runtime.task).await.is_err_and(|error| error.is_cancelled()));
     tokio::time::timeout(Duration::from_secs(1), tokio::io::copy(&mut handshake, &mut tokio::io::sink()))
         .await.context("pump retirement left the TURN TLS handshake open")??;
+    Ok(())
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn a_stopped_unused_preparation_reader_keeps_the_consented_ipv6_path() -> Result<()> {
+    use crate::peer::{preparation::loopback_winners, tests::support::{endpoint, exchange, open}};
+    let (mut left, mut right) = (Runtime::new(None), Runtime::new(None));
+    left.test_binds = Some(&["[::1]:0"]);
+    right.test_binds = Some(&["[::1]:0"]);
+    let id = Uuid::new_v4();
+    let (a, _events) = endpoint(&left, id).await?;
+    let (b, mut remote) = endpoint(&right, id).await?;
+    let [(prepared, unused), _held] = loopback_winners(id).await?;
+    ensure!(a.adopt(prepared).await?);
+    a.call(|engine| {
+        let owner = Some((engine.handle.pair, engine.handle.instance));
+        ensure!(!engine.retire_unused_preparation(engine.base_socket_count, owner),
+            "without consent there is no proven alternative path");
+        Ok(())
+    }).await?;
+    let [(next, newer), _next_peer] = loopback_winners(id).await?;
+    ensure!(a.adopt(next).await?);
+    let (send, receive) = open(&a, &b, &mut remote).await?;
+    exchange(&send, &receive, "before reader loss").await?;
+    let (socket, successor, path) = a.call(move |engine| {
+        let path = engine.rtc.consented_send_path().context("missing consent")?;
+        ensure!(path.source.is_ipv6());
+        let successor = engine.sockets.iter().find(|s| s.local_addr().ok() == Some(newer))
+            .context("missing newer candidate")?;
+        let socket = engine.sockets.iter().find(|s| s.local_addr().ok() == Some(unused))
+            .context("missing prepared reader")?;
+        socket.read_fault.store(1, Ordering::Relaxed);
+        Ok((socket.clone(), Arc::downgrade(successor), (path.source, path.destination)))
+    }).await?;
+    UdpSocket::bind("127.0.0.1:0").await?.send_to(b"wake unused reader", unused).await?;
+    tokio::time::timeout(Duration::from_secs(2), async {
+        loop {
+            if a.call(move |engine| Ok(!engine.rtc.is_alive() ||
+                !engine.sockets.iter().any(|s| s.local_addr().ok() == Some(unused)))).await? { break; }
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        Ok::<_, anyhow::Error>(())
+    }).await??;
+    ensure!(socket.read_fault.load(Ordering::Relaxed) == 0);
+    let retired = Arc::downgrade(&socket);
+    drop(socket);
+    a.call(move |engine| {
+        ensure!(retired.upgrade().is_none(), "failed reader still holds the older candidate");
+        ensure!(engine.sockets.iter().any(|s| Arc::as_ptr(s) == successor.as_ptr()),
+            "older reader failure retired the newer candidate");
+        let current = engine.rtc.consented_send_path().context("lost consent")?;
+        ensure!((current.source, current.destination) == path, "consented path changed");
+        Ok(())
+    }).await?;
+    ensure!(a.selected_direct().await?, "unused preparation reader retired the working IPv6 path");
+    exchange(&send, &receive, "after reader loss").await?;
+    exchange(&receive, &send, "return after reader loss").await?;
+    for endpoint in [&a, &b] {
+        let sockets = endpoint.call(|e| Ok(e.sockets.iter().map(Arc::downgrade).collect::<Vec<_>>())).await?;
+        endpoint.close().await?;
+        ensure!(sockets.iter().all(|s| s.upgrade().is_none()), "closed endpoint retained a socket");
+    }
+    left.close().await;
+    right.close().await;
     Ok(())
 }
 
@@ -1207,18 +1690,29 @@ async fn only_a_current_direct_path_retires_a_pending_preparation_on_tick() -> R
     let pc=driver.pairs[&id].pc.clone();
     let standby = driver.local_diagnostics().await?;
     ensure!(standby["connections"][0]["selectedPath"].is_null());
+    ensure!(standby["connections"][0].get("relayed").is_none());
+    let mut measured = pc.connection_metrics().await?;
+    measured.relayed = Some(true);
+    let row = serde_json::to_value(driver.pairs[&id].project_metrics(measured, |_| true))?;
+    ensure!(row["relayed"] == true && row.get("selectedPath").is_none());
     ensure!(standby["connections"][0]["selectedPathUnavailableReason"] == "no_consented_nomination");
     let remote=Runtime::ipv4_loopback();
     let (peer,mut events)=endpoint(&remote,id).await?;
     let (left,right)=open(&pc,&peer,&mut events).await?;
+    ensure!(driver.transport.direct_paths(vec![(id, Uuid::new_v4())]).await?.is_empty());
+    ensure!(driver.transport.direct_paths(vec![(id, pc.instance)]).await? == [id]);
     let held = UdpSocket::bind("127.0.0.1:0").await?;
     let server = piik_core::udp::StunServer { host:"127.0.0.1".into(), port:held.local_addr()?.port() };
     let pending=Pending::start(driver.session,&plan,plan.udp_preparation.unwrap(),&pc,vec![server],driver.commands.clone(),driver.in_turn.clone());
     driver.preparings.insert(id,pending);
-    driver.retire_direct_preparations().await;
+    driver.retire_obsolete_preparations().await;
     ensure!(!driver.preparings.contains_key(&id), "direct preparation survived tick");
+    driver.pairs.get_mut(&id).unwrap().preparation_result = Some(crate::peer::PreparationState::Unsuccessful);
+    driver.retire_obsolete_preparations().await;
+    ensure!(driver.preparation_state(&driver.pairs[&id]).is_none());
     let (local,original)=pc.call(|e| e.rtc.consented_send_path().map(|p|(p.source,p.destination)).context("no direct path")).await?;
     let report = driver.local_diagnostics().await?;
+    ensure!(report["connections"][0]["relayed"] == false);
     let path = &report["connections"][0]["selectedPath"];
     ensure!(path["local"]["port"] == local.port() && path["remote"]["port"] == original.port());
     let ordinary = crate::diagnostics::project_report(report.clone(), Default::default());
@@ -1272,12 +1766,19 @@ async fn only_a_current_direct_path_retires_a_pending_preparation_on_tick() -> R
         }).await??;
         exchange(&left,&right,"relayed traffic").await?;
         ensure!(!pc.selected_direct().await?);
+        driver.pairs.get_mut(&id).unwrap().preparation_result = Some(crate::peer::PreparationState::Unsuccessful);
+        driver.retire_obsolete_preparations().await;
+        ensure!(driver.preparation_state(&driver.pairs[&id]) == Some(crate::peer::PreparationState::Unsuccessful));
+        let rows = driver.collect_connection_metrics(None, None).await?;
+        ensure!(matches!(rows.as_slice(), [row] if row.pair_id == id
+            && row.connection_id == pc.instance && row.relayed == Some(true)));
         let relay_report = driver.local_diagnostics().await?;
+        ensure!(relay_report["connections"][0]["relayed"] == true);
         let selected = &relay_report["connections"][0]["selectedPath"]["remote"];
         ensure!(selected["candidateType"] == "relay" && selected["port"] == relay.port());
         let pending=Pending::start(driver.session,&plan,plan.udp_preparation.unwrap(),&pc,vec![server],driver.commands.clone(),driver.in_turn.clone());
         driver.preparings.insert(id,pending);
-        driver.retire_direct_preparations().await;
+        driver.retire_obsolete_preparations().await;
         ensure!(driver.preparings.get(&id).is_some_and(|p|!p.task.is_finished()));
         let [(prepared,_),_]=crate::peer::preparation::loopback_winners(id).await?;
         ensure!(pc.adopt(prepared).await?);
@@ -1309,6 +1810,62 @@ async fn selected_direct_pair_supersedes_preparation_with_turn_configured() -> R
     assert!(!local.adopt(winner).await?);
     local.close().await?;
     peer.close().await?;
+    Ok(())
+}
+
+#[tokio::test]
+async fn missing_media_send_socket_fails_only_the_affected_pair() -> Result<()> {
+    use crate::peer::tests::support::{endpoint, exchange, open};
+    let (server, _) = Runtime::fixed_loopback()?;
+    let remote = Runtime::ipv4_loopback();
+    let id = Uuid::new_v4();
+    let (tx, mut events) = endpoint(&server, id).await?;
+    let (rx, mut incoming) = endpoint(&remote, Uuid::new_v4()).await?;
+    let (other, _events) = endpoint(&server, Uuid::new_v4()).await?;
+    let (peer, mut peer_events) = endpoint(&remote, Uuid::new_v4()).await?;
+    let audio = Uuid::new_v4();
+    let _output = tx.add_output(audio, crate::peer::codec(), MediaKind::Audio, "share".into(), vec![]).await?;
+    let (left, right) = open(&tx, &rx, &mut incoming).await?;
+    let (send, receive) = open(&other, &peer, &mut peer_events).await?;
+    exchange(&left, &right, "before source loss").await?;
+    exchange(&send, &receive, "before sibling loss").await?;
+
+    // Leave the shared reader and ICE consent intact. Only this sender has lost
+    // the socket for its nominated source when the SDK emits the next Opus packet.
+    tx.call(move |engine| {
+        let path = engine.rtc.consented_send_path().context("missing nomination")?;
+        ensure!(engine.can_send_media() && engine.sockets.len() == 1 && engine.sockets[0].serves(path.source));
+        let mid = engine.outputs[&audio].mid.context("missing audio MID")?;
+        let pt = engine.rtc.media(mid).context("missing audio")?.send_payload_params()
+            .find(|p| p.spec().codec == str0m::format::Codec::Opus).context("missing Opus")?.pt();
+        engine.sockets.clear();
+        engine.rtc.direct_api().stream_tx_by_mid(mid, None).context("missing audio sender")?
+            // Its RTP timestamp coincides with the STUN cookie.
+            .write_rtp(RtpWrite::new(pt, 1u64.into(), 0x2112_A442, Instant::now(), vec![0xf8, 0xff, 0xfe]).marker(true));
+        Ok(())
+    }).await?;
+    tokio::time::timeout(Duration::from_secs(2), async {
+        while let Some(event) = events.recv().await {
+            if matches!(event, Event::State(pair, PeerState::Failed) if pair == id) { return Ok(()); }
+        }
+        anyhow::bail!("sender retired without reporting failure")
+    }).await.context("missing source silently dropped media")??;
+
+    let mut bytes = Vec::new();
+    crate::diagnostics::snapshot().write_archive(&mut bytes, "test", "revision", "fixture", Default::default())?;
+    let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
+    let rows: serde_json::Value = serde_json::from_reader(archive.by_name("connections.json")?)?;
+    let row = rows.as_array().unwrap().iter().find(|r| r["pairId"] == id.to_string()).context("missing pair")?;
+    ensure!(row["facts"].as_array().unwrap().iter().any(|f|
+        f["stage"] == "transport_failed" && f["reason"] == "send_source_unavailable"));
+    tx.close().await?;
+    exchange(&send, &receive, "sibling still sends").await?;
+    exchange(&receive, &send, "sibling still receives").await?;
+    rx.close().await?;
+    other.close().await?;
+    peer.close().await?;
+    server.close().await;
+    remote.close().await;
     Ok(())
 }
 
@@ -1352,19 +1909,17 @@ async fn source_checks_preserve_current_paths_and_shared_socket_siblings() -> Re
     first
         .call(move |engine| {
             let original = engine.peer_stats.clone().unwrap();
-            let mut next = original.clone();
-            next.selected_candidate_pair.as_mut().unwrap().remote.addr = source;
-            engine.send_failed(
-                source,
-                destination,
-                &std::io::Error::from_raw_os_error(10051),
-            );
-            engine.event(RtcEvent::PeerStats(next));
-            ensure!(
-                engine.source_error.is_none(),
-                "reselected remote inherited the old path error"
-            );
+            let mut stale = original.clone();
+            stale.selected_candidate_pair.as_mut().unwrap().remote.addr = source;
+            engine.event(RtcEvent::PeerStats(stale));
+            engine.send_failed(source, source, &std::io::Error::from_raw_os_error(10051));
+            ensure!(engine.source_error.is_none(), "stale path probe blamed the current nomination");
+            engine.send_failed(source, destination, &std::io::Error::from_raw_os_error(10049));
             engine.event(RtcEvent::PeerStats(original));
+            ensure!(engine.source_error == Some((source, destination)), "first current-path error lost");
+            engine.source_error = Some((source, source));
+            engine.check_source();
+            ensure!(engine.source_error.is_none(), "reselected remote inherited the old path error");
             Ok(())
         })
         .await?;
@@ -1383,7 +1938,7 @@ async fn source_checks_preserve_current_paths_and_shared_socket_siblings() -> Re
             engine.send_failed(source, destination, &error);
             engine.check_source();
             ensure!(
-                engine.source_error == Some(source) && engine.rtc.is_alive(),
+                engine.source_error == Some((source, destination)) && engine.rtc.is_alive(),
                 "assigned source was failed or its present result cached"
             );
             Ok(())
@@ -1399,15 +1954,7 @@ async fn source_checks_preserve_current_paths_and_shared_socket_siblings() -> Re
             // Model removal with an address the OS cannot bind on this loopback fixture.
             let mut removed = source;
             removed.set_ip("192.0.2.253".parse()?);
-            let mut stats = engine.peer_stats.clone().unwrap();
-            stats.selected_candidate_pair.as_mut().unwrap().local.addr = removed;
-            engine.event(RtcEvent::PeerStats(stats));
-            engine.send_failed(
-                removed,
-                destination,
-                &std::io::Error::from_raw_os_error(10051),
-            );
-            engine.check_source();
+            engine.check_source_address(removed);
             ensure!(
                 !engine.rtc.is_alive()
                     && engine.state.load(Ordering::Acquire) == PeerState::Failed as u8,
@@ -2096,13 +2643,15 @@ async fn nat64_lookup_waits_for_both_families_and_retires_at_nomination() -> Res
     use crate::peer::tests::support::endpoint;
     use netwatch::interfaces::{IpNet, Ipv6AddrFlags};
     let runtime = Runtime::new(Some(ServerUdp::bind(&[("127.0.0.1:0".parse()?, None)])?));
-    for has_ipv6 in [false, true] {
+    for (has_ipv6, resumed) in [(false, false), (true, false), (false, true)] {
         let (peer, _) = endpoint(&runtime, Uuid::new_v4()).await?;
         let cancelled = peer
             .call(move |e| {
                 e.nat64 = Some(nat64::Bootstrap::new(has_ipv6));
                 e.host_refresh = Some(HostRefresh::spawn(std::future::pending()));
-                let remote = Candidate::host("127.0.0.1:42100".parse()?, "udp")?;
+                let remote = Candidate::server_reflexive(
+                    "192.0.2.10:42100".parse()?, "10.0.0.2:42100".parse()?, "udp",
+                )?;
                 e.nat64_candidate(remote.clone());
                 let lookup = |e: &Engine| e.nat64.as_ref().unwrap().task.as_ref().map(|t| t.id());
                 let initial = lookup(e);
@@ -2117,6 +2666,11 @@ async fn nat64_lookup_waits_for_both_families_and_retires_at_nomination() -> Res
                 };
                 for tentative in [true, false] {
                     let hosts = host_candidates("[::]:42000".parse()?, [[address(tentative)]])?;
+                    if resumed && !tentative {
+                        // The snapshot can reach the SDK before the interface watcher.
+                        e.admit_resumed_candidate(hosts[0].clone());
+                        assert!(lookup(e).is_some(), "resume missed the first usable IPv6 host");
+                    }
                     e.add_refreshed_host_candidates(hosts);
                     if tentative {
                         assert_eq!(lookup(e), initial);
@@ -2403,7 +2957,7 @@ async fn metrics_batch_driver_preserves_scoped_siblings() -> Result<()> {
 
 #[tokio::test]
 async fn metrics_batch_keeps_current_instances() -> Result<()> {
-    let runtime = Runtime::new(None);
+    let runtime = Runtime::ipv4_loopback();
     let pair = Uuid::new_v4();
     let sibling = Uuid::new_v4();
     let (retired, _) = crate::peer::tests::support::endpoint(&runtime, pair).await?;
@@ -2413,12 +2967,188 @@ async fn metrics_batch_keeps_current_instances() -> Result<()> {
     let (replacement, _) = crate::peer::tests::support::endpoint(&runtime, pair).await?;
     let batch = runtime.connection_metrics(requested.clone()).await?;
     ensure!(batch.len() == 1 && batch[0].1.connection_id == healthy.instance);
+    let diagnostics = runtime.diagnostic_metrics(requested.clone()).await?;
+    ensure!(diagnostics.len() == 1 && diagnostics[0].1.connection_id == healthy.instance);
+    let rates = runtime.sender_rates(requested.clone()).await?;
+    ensure!(rates.len() == 1 && rates[0].0 == sibling);
     let batch = runtime.connection_metrics(vec![(pair, replacement.instance)]).await?;
     ensure!(batch.len() == 1 && batch[0].1.connection_id == replacement.instance);
     runtime.task.abort();
     runtime.stopped().await;
+    ensure!(runtime.direct_paths(Vec::new()).await?.is_empty());
+    ensure!(runtime.direct_paths(requested.clone()).await.is_err());
     ensure!(runtime.connection_metrics(requested).await.is_err());
     Ok(())
+}
+
+#[test]
+fn sender_clock_preserves_the_stream_timeline_across_remote_clock_changes() {
+    let local = Instant::now();
+    let remote = UNIX_EPOCH + Duration::from_secs(1_750_000_000);
+    let report = |epoch: SystemTime, ms: u64| ReportAnchor {
+        remote: epoch + Duration::from_millis(ms),
+        local: local + Duration::from_millis(ms),
+    };
+    let expected = |ms: u64| {
+        let source = report(remote, ms);
+        Some((source.remote, source.local))
+    };
+    let hour = Duration::from_secs(3600);
+    for epoch in [remote + hour, remote - hour, UNIX_EPOCH] {
+        let mut clock = SenderClock::new(report(remote, 0));
+        let spike = report(epoch, 1000);
+        assert_eq!(clock.observe(spike, true), None);
+        assert_eq!(clock.observe(spike, true), None);
+        assert_eq!(clock.observe(report(remote, 2000), true), expected(2000));
+
+        assert_eq!(clock.observe(report(epoch, 3000), true), None);
+        let mut earlier = report(epoch, 2980);
+        earlier.local += Duration::from_millis(20);
+        assert_eq!(clock.observe(earlier, true), None);
+        let mut batched = report(epoch, 3030);
+        batched.local -= Duration::from_millis(30);
+        assert_eq!(clock.observe(batched, true), None);
+        assert_eq!(clock.observe(report(epoch, 4000), true), expected(4000));
+        // A slightly earlier audio report arrives after the video report.
+        let mut audio = report(epoch, 3980);
+        audio.local += Duration::from_millis(50);
+        assert_eq!(clock.observe(audio, true), expected(3980));
+        assert_eq!(clock.observe(report(epoch, 3_604_000), true), expected(3_604_000));
+    }
+}
+
+#[tokio::test]
+async fn relay_first_report_delay_and_transient_clock_lead() -> Result<()> {
+    use crate::media::{clock::SourceTime, SourceReport};
+    use str0m::{media::{MediaTime, SenderFeedback}, rtp::rtcp::SenderInfo};
+
+    let (runtime, _) = Runtime::fixed_loopback()?;
+    let (pc, _events) = crate::peer::tests::support::endpoint(&runtime, Uuid::new_v4()).await?;
+    let result = pc.call(|engine| {
+        let epoch = Instant::now();
+        let remote = UNIX_EPOCH + Duration::from_secs(1_750_000_000);
+        let ms = Duration::from_millis;
+        let video = Mid::from("v");
+        let audio = Mid::from("a");
+        for (mid, id) in [(video, "video"), (audio, "audio")] {
+            engine.remote_media.insert(mid, RemoteMedia {
+                stream: "relay".into(), id: id.into(), flow_id: Some(Uuid::new_v4()),
+                family: None, receive_requested: true,
+            });
+        }
+        let feedback = |mid: Mid, ssrc: u32, ticks, source_ms, arrival_ms| {
+            let rate = if mid == audio { Frequency::FORTY_EIGHT_KHZ } else { Frequency::NINETY_KHZ };
+            RtcEvent::SenderFeedback(SenderFeedback {
+                mid, rid: None, received_at: epoch + ms(arrival_ms),
+                sender_info: SenderInfo {
+                    ssrc: ssrc.into(), ntp_time: remote + ms(source_ms),
+                    rtp_time: MediaTime::new(ticks, rate), sender_packet_count: 1, sender_octet_count: 1000,
+                },
+            })
+        };
+        // Same packets and capture times. Vary first arrival, later arrival, or a single inconsistent NTP field.
+        for (first, later, lead) in [(0, 500, 0), (300, 500, 0), (0, 800, 0), (0, 500, 300)] {
+            engine.clocks.clear();
+            engine.event(feedback(video, 17, 0, 0, first));
+            let report: SourceReport = Default::default();
+            let source = SourceTime::incoming(epoch, 0, report.clone());
+            let frame = source.presentation(90_000).unwrap();
+            engine.event(feedback(video, 17, 45_000, 500 + lead, later));
+            engine.event(feedback(audio, 18, 48_000, 1000, 1000));
+            let (_, sr, at) = &engine.sender_reports[&17];
+            *report.lock().unwrap() = Some((sr.clone(), *at));
+            let (due, ntp_at_frame) = source.projected(frame).unwrap();
+            let (_, sound, sound_due) = &engine.sender_reports[&18];
+            assert_eq!(frame, epoch + ms(1000));
+            assert_eq!(*sound_due, epoch + ms(1000 + first));
+            assert_eq!(sound.ntp_time, ntp(remote + ms(1000)));
+            assert_eq!(due, *sound_due + ms(lead));
+            assert_eq!(ntp_at_frame, ntp(remote + ms(1000 + lead)));
+            assert_eq!(due.saturating_duration_since(epoch + ms(1020)), ms((first + lead).saturating_sub(20)));
+
+            // Re-project the same queued frame when a consistent report arrives.
+            engine.event(feedback(video, 17, 90_000, 1000, 1040));
+            let (_, sr, at) = &engine.sender_reports[&17];
+            *report.lock().unwrap() = Some((sr.clone(), *at));
+            assert_eq!(source.projected(frame), Some((*at, ntp(remote + ms(1000)))));
+            assert_eq!(*at, epoch + ms(1000 + first));
+            engine.end_receive_track(video);
+            engine.end_receive_track(audio);
+            assert!(!engine.sender_reports.contains_key(&17) && !engine.sender_reports.contains_key(&18));
+        }
+        Ok(())
+    }).await;
+    runtime.close().await;
+    result
+}
+
+#[tokio::test]
+async fn outliers_and_delayed_reports_cannot_move_the_relay_clock() -> Result<()> {
+    use str0m::{media::{MediaTime, SenderFeedback}, rtp::rtcp::SenderInfo};
+
+    let (runtime, _) = Runtime::fixed_loopback()?;
+    let (pc, _events) = crate::peer::tests::support::endpoint(&runtime, Uuid::new_v4()).await?;
+    let result = pc.call(|engine| {
+        let mid = Mid::from("v");
+        let ssrc = 17u32;
+        engine.remote_media.insert(mid, RemoteMedia {
+            stream: "relay".into(), id: "video".into(), flow_id: Some(Uuid::new_v4()),
+            family: None, receive_requested: true,
+        });
+        let local = Instant::now();
+        let remote = UNIX_EPOCH + Duration::from_secs(1_750_000_000);
+        let report = |ms: u32, jump: u64, delay: u64| RtcEvent::SenderFeedback(SenderFeedback {
+            mid, rid: None, received_at: local + Duration::from_millis(u64::from(ms) + delay),
+            sender_info: SenderInfo {
+                ssrc: ssrc.into(),
+                ntp_time: remote + Duration::from_millis(u64::from(ms) + jump),
+                rtp_time: MediaTime::from_90khz(u64::from(ms) * 90),
+                sender_packet_count: ms + 1,
+                sender_octet_count: (ms + 1) * 1000,
+            },
+        });
+        let accepted = |engine: &Engine| {
+            let (_, sr, at) = &engine.sender_reports[&ssrc];
+            (sr.rtp_time, sr.ntp_time, *at)
+        };
+        engine.event(report(0, 0, 0));
+        let first = accepted(engine);
+        assert_eq!(first, (0, ntp(remote), local));
+        engine.event(report(1000, 3_600_000, 0));
+        let during = accepted(engine);
+        engine.event(report(2000, 0, 0));
+        let two = Duration::from_secs(2);
+        assert_eq!(accepted(engine), (180_000, ntp(remote + two), local + two));
+        assert_eq!(during, first, "the outlier replaced the last accepted sender report");
+
+        // The RTCP path stalls but the media clock is still advancing normally.
+        engine.event(report(10_000, 0, 2200));
+        engine.event(report(10_200, 0, 2200));
+        let (rtp, _, at) = accepted(engine);
+        let due = crate::media::clock::advance(at, 12_500 * 90 - i64::from(rtp), 90_000).unwrap();
+        assert_eq!(due, local + Duration::from_millis(12_500));
+        engine.event(report(12_500, 0, 0));
+        assert_eq!(accepted(engine).0, 12_500 * 90);
+
+        // Before any packet on a new SSRC, the SDK has no negotiated
+        // frequency for its sender reports. It cannot confirm a stream reset.
+        for ms in [10_500, 10_700] {
+            let RtcEvent::SenderFeedback(mut feedback) = report(ms, 0, 2200) else { unreachable!() };
+            feedback.sender_info.ssrc = (ssrc + 1).into();
+            feedback.sender_info.rtp_time = MediaTime::from_secs(u64::from(ms) * 90);
+            engine.event(RtcEvent::SenderFeedback(feedback));
+        }
+        assert!(!engine.sender_reports.contains_key(&(ssrc + 1)));
+
+        // A real wall-clock step with continuous RTP is admitted on confirmation.
+        engine.event(report(13_000, 3_600_000, 0));
+        engine.event(report(14_000, 3_600_000, 0));
+        let end = Duration::from_secs(14);
+        assert_eq!(accepted(engine), (14 * 90_000, ntp(remote + end), local + end));
+        Ok(())
+    }).await;
+    runtime.close().await;
+    result
 }
 
 #[tokio::test]
@@ -2591,6 +3321,65 @@ async fn room_transport_offer_distinguishes_no_change_pending_and_retired() -> R
 }
 
 #[tokio::test]
+async fn unchanged_opus_section_rebinds_to_the_new_flow_on_the_next_payload() -> Result<()> {
+    use crate::peer::tests::support::{endpoint, open, send};
+
+    let runtime = Runtime::ipv4_loopback();
+    let (tx, _events) = endpoint(&runtime, Uuid::new_v4()).await?;
+    let (rx, mut events) = endpoint(&runtime, Uuid::new_v4()).await?;
+    let result = tokio::time::timeout(Duration::from_secs(12), async {
+        let _channels = open(&tx, &rx, &mut events).await?;
+        let output = Uuid::new_v4();
+        let (_feedback, writable, stream) = tx.add_output(
+            output, crate::peer::codec(), MediaKind::Audio, "voice".into(), vec![String::new()],
+        ).await?;
+        let sdp = tx.offer().await?.and_then(|offer| offer.sdp).context("audio offer")?;
+        let mut previous: Option<Track> = None;
+        for seq in [1u16, 2] {
+            let flow = Uuid::new_v4();
+            // A new exchange can carry a new WireTrack without changing the media description.
+            let answer = rx.accept_flows("offer".into(), sdp.clone(),
+                [(stream.clone(), (flow, DeclaredFamily::Floor))].into_iter().collect(),
+            ).await?.answer.context("audio answer")?;
+            if let Some(old) = &previous {
+                while let Some(event) = old.poll().await {
+                    if matches!(event, TrackEvent::End) { break; }
+                }
+            } else {
+                tx.accept(answer.kind, answer.sdp.context("answer SDP")?).await?;
+                ensure!(tx.confirm(output).await?.flatten().is_some());
+            }
+            let timestamp = u32::from(seq) * 960;
+            let packet = rtp::Packet {
+                header: rtp::header::Header { version: 2, marker: true, sequence_number: seq, timestamp, ..Default::default() },
+                payload: vec![0xf8, 0xff, 0xfe].into(),
+            };
+            send(&tx, output, vec![packet], Instant::now(), &writable).await?;
+            let track = loop {
+                if let Event::Track(_, track) = events.recv().await.context("transport ended")? { break track; }
+            };
+            ensure!(track.flow_id == Some(flow) && track.kind == MediaKind::Audio && track.stream == stream);
+            if let Some(old) = &previous {
+                ensure!(old.mid == track.mid && old.id == track.id && old.first_ssrc == track.first_ssrc);
+            }
+            loop {
+                match track.poll().await.context("voice ended")? {
+                    TrackEvent::Rtp(packet, ..) => { ensure!(packet.header.timestamp == timestamp); break; }
+                    TrackEvent::Report(_) => {}
+                    TrackEvent::End => anyhow::bail!("voice ended before its first packet"),
+                }
+            }
+            previous = Some(track);
+        }
+        Ok::<_, anyhow::Error>(())
+    }).await;
+    tx.close().await?;
+    rx.close().await?;
+    runtime.close().await;
+    result?
+}
+
+#[tokio::test]
 async fn native_opus_offer_and_answer_advertise_receive_preferences() -> Result<()> {
     let runtime = Runtime::new(None);
     let (left, _) = crate::peer::tests::support::endpoint(&runtime, Uuid::new_v4()).await?;
@@ -2672,7 +3461,7 @@ async fn rebinding_writer_preserves_messages_queued_for_current_channel() -> Res
     }
     let remote = tokio::time::timeout(Duration::from_secs(5), async {
         while let Some(event) = events.recv().await {
-            if let Event::Channel(_, channel) = event {
+            if let Event::Channel(_, channel, _) = event {
                 return Ok::<_, anyhow::Error>(channel);
             }
         }
@@ -2893,6 +3682,58 @@ async fn saturated_connection_transition_retires_only_its_pair() -> Result<()> {
     result
 }
 
+#[tokio::test]
+async fn retained_transport_reports_each_new_prepared_path_without_an_intermediate_stats_tick() -> Result<()> {
+    use crate::peer::{preparation::loopback_winners, tests::driver, PreparationState};
+    use str0m::stats::{CandidatePairStats, CandidateStats};
+
+    let id = Uuid::new_v4();
+    let first = loopback_winners(id).await?;
+    let second = loopback_winners(id).await?;
+    let (mut driver, mut events, _commands, _stop) = driver();
+    driver.transport = Runtime::ipv4_loopback();
+    let plan = piik_core::wire::PairInfo {
+        id, peer_id: Uuid::new_v4(), udp_preparation: Some(piik_core::wire::UdpPreparation(Uuid::new_v4())),
+        can_receive_large_h264: false, can_receive_video_layers: false,
+        rooms: vec![], incoming: vec![], outgoing: vec![],
+    };
+    driver.create_pair(&plan).await?;
+    let pc = driver.pairs[&id].pc.clone();
+    let mut notifications = Vec::new();
+    for [(winner, local), (_peer, remote)] in [first, second] {
+        ensure!(pc.adopt(winner).await?);
+        // PeerStats can skip the interval without direct consent between two grants.
+        pc.call(move |engine| {
+            ensure!(engine.prepared_path.as_ref().map(|p| p.endpoints) == Some((local, remote)));
+            let sample = PeerStats {
+                timestamp: Instant::now(), peer_bytes_rx: 0, peer_bytes_tx: 0, bytes_rx: 0, bytes_tx: 0,
+                bwe_tx: None, egress_loss_fraction: None, ingress_loss_fraction: None, rtt: None,
+                selected_candidate_pair: Some(CandidatePairStats {
+                    protocol: Protocol::Udp, local: CandidateStats { addr: local }, remote: CandidateStats { addr: remote },
+                    current_round_trip_time: None, total_round_trip_time: Duration::ZERO, responses_received: 1,
+                }),
+            };
+            engine.event(RtcEvent::PeerStats(sample.clone()));
+            engine.event(RtcEvent::PeerStats(sample));
+            Ok(())
+        }).await?;
+        let mut paths = std::iter::from_fn(|| events.try_recv().ok()).filter(|event|
+            matches!(event, Event::PreparedPath(pair, instance, _, true) if *pair == id && *instance == pc.instance));
+        notifications.push(paths.next().context("missing new path notification")?);
+        ensure!(paths.next().is_none());
+    }
+    // The second adoption has completed, but both notifications were still queued.
+    driver.pairs.get_mut(&id).unwrap().preparation_result = Some(PreparationState::Prepared);
+    for (event, expected) in notifications.into_iter().zip([PreparationState::Prepared, PreparationState::Selected]) {
+        driver.event(event).await?;
+        assert_eq!(driver.pairs[&id].preparation_result, Some(expected));
+    }
+    driver.update(vec![], vec![], vec![], vec![]).await;
+    driver.bytes.close().await;
+    driver.transport.close().await;
+    Ok(())
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn live_ice_adopts_prepared_path_on_original_pair() -> Result<()> {
     use crate::peer::{preparation::loopback_winners, tests::{driver, support::exchange}, ChannelEvent};
@@ -2973,7 +3814,7 @@ async fn live_ice_adopts_prepared_path_on_original_pair() -> Result<()> {
         ensure!(std::net::UdpSocket::bind(la).is_err() && std::net::UdpSocket::bind(lb).is_err());
         let remote = tokio::time::timeout(Duration::from_secs(5), async {
             while let Some(event) = events.recv().await {
-                if let Event::Channel(_, channel) = event {return Ok(channel)}
+                if let Event::Channel(_, channel, _) = event {return Ok(channel)}
             }
             Err(anyhow!("channel closed"))
         }).await??;
@@ -2988,7 +3829,7 @@ async fn live_ice_adopts_prepared_path_on_original_pair() -> Result<()> {
             selected(&a,la,lb).await?;
             tokio::time::timeout(Duration::from_secs(2), async {
                 while let Some(event) = local_events.recv().await {
-                    if let Event::PreparedPath(pair, instance, true) = event {
+                    if let Event::PreparedPath(pair, instance, _, true) = event {
                         ensure!(pair == id && instance == a.instance);
                         return Ok::<_, anyhow::Error>(());
                     }
@@ -3012,7 +3853,7 @@ async fn live_ice_adopts_prepared_path_on_original_pair() -> Result<()> {
                 Ok(())
             }).await?;
             ensure!(std::iter::from_fn(|| local_events.try_recv().ok()).any(|event|
-                matches!(event, Event::PreparedPath(pair, instance, false) if pair == id && instance == a.instance)));
+                matches!(event, Event::PreparedPath(pair, instance, _, false) if pair == id && instance == a.instance)));
         }
         ensure!(identities == (identity(&a).await?, identity(&b).await?));
         for (handle, expected) in [(&a,identities.1.5.clone()),(&b,identities.0.5.clone())] {
@@ -3021,6 +3862,23 @@ async fn live_ice_adopts_prepared_path_on_original_pair() -> Result<()> {
         }
         exchange(&local,&remote,"left").await?;
         exchange(&remote,&local,"right").await?;
+        if !ordinary_first {
+            // A stopped reader on the nominated preparation socket is still fatal.
+            a.call(move |engine| {
+                ensure!(engine.rtc.consented_send_path().is_some_and(|p| p.source == la));
+                let active = engine.sockets.iter().find(|s| s.local_addr().ok() == Some(la))
+                    .context("missing selected preparation socket")?;
+                active.read_fault.store(1, Ordering::Relaxed);
+                Ok(())
+            }).await?;
+            UdpSocket::bind("127.0.0.1:0").await?.send_to(b"wake selected reader", la).await?;
+            tokio::time::timeout(Duration::from_secs(2), async {
+                while let Some(event) = local_events.recv().await {
+                    if matches!(event, Event::State(pair, PeerState::Failed) if pair == id) { return Ok(()); }
+                }
+                anyhow::bail!("missing selected reader failure")
+            }).await??;
+        }
         let [(stale, addr), (peer_unused,_)] = loopback_winners(id).await?;
         drop(peer_unused);
         a.close().await?;
@@ -3228,6 +4086,31 @@ async fn late_preparation_winner_releases_its_socket_after_pair_replacement() ->
     driver.bytes.close().await;
     driver.transport.close().await;
     Ok(())
+}
+
+#[test]
+fn prepared_mapping_requires_the_same_consented_udp_path() {
+    use str0m::CandidateKind::{Host, PeerReflexive, Relayed, ServerReflexive};
+    let path = str0m::ConsentedSendPath {
+        protocol: Protocol::Udp,
+        source: "192.0.2.1:42000".parse().unwrap(),
+        destination: "192.0.2.2:42001".parse().unwrap(),
+        local_kind: PeerReflexive,
+        remote_kind: Host,
+    };
+    assert_eq!(relayed(path), None);
+    assert_eq!(relayed(str0m::ConsentedSendPath { local_kind: Relayed, ..path }), Some(true));
+    assert_eq!(relayed(str0m::ConsentedSendPath { remote_kind: Relayed, ..path }), Some(true));
+    assert_eq!(relayed(str0m::ConsentedSendPath { local_kind: ServerReflexive, ..path }), Some(false));
+    let prepared = Some((path.source, path.destination));
+    assert!(direct_path(path, prepared));
+    assert!(!direct_path(path, None));
+    let other = "192.0.2.3:42003".parse().unwrap();
+    assert!(!direct_path(path, Some((other, path.destination))));
+    assert!(!direct_path(path, Some((path.source, other))));
+    assert!(!direct_path(str0m::ConsentedSendPath { remote_kind: Relayed, ..path }, prepared));
+    assert!(!direct_path(str0m::ConsentedSendPath { remote_kind: PeerReflexive, ..path }, None));
+    assert!(direct_path(str0m::ConsentedSendPath { local_kind: ServerReflexive, ..path }, None));
 }
 
 #[test]
@@ -3490,7 +4373,7 @@ async fn stopped_receive_sections_retire_their_sdk_streams_and_late_packets() ->
         let offer_sdp = offer.sdp.unwrap();
         let answer = receiver
             .accept_flows(offer.kind, offer_sdp.clone(), bindings.clone())
-            .await?
+            .await?.answer
             .context("missing initial answer")?;
         sender.accept(answer.kind, answer.sdp.unwrap()).await?;
 
@@ -3727,7 +4610,7 @@ async fn stopped_receive_sections_retire_their_sdk_streams_and_late_packets() ->
         let next_offer_sdp = stop_sdp_sections(next_offer.sdp.as_deref().unwrap(), &stop_mids);
         let next_answer = receiver
             .accept_flows(next_offer.kind, next_offer_sdp, bindings)
-            .await?
+            .await?.answer
             .context("missing next video answer")?;
         sender.accept(next_answer.kind, next_answer.sdp.unwrap()).await?;
 

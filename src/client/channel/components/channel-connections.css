@@ -1,10 +1,36 @@
-/* The routes fill and scroll in the space their panel is given and, like People's list, never size the room's rows. */
-.c3-connections-content { flex: 1; display: flex; flex-direction: column; gap: 12px; contain: size layout; overflow: auto; padding: 0 var(--room-inset) var(--room-inset); }
+/* Connections render in a shared FloatingPanel; the panel owns scrolling and outer padding. */
+.c3-connections-content { display: flex; flex-direction: column; gap: 12px; }
+.c3-connections-floating-body { padding-block: 12px 6px; }
+/* On a phone both views and their opened details share one height, so the tabs stay under the finger. */
+.c3-connections-floating.lr-phone-sheet .c3-connections-floating-body { block-size: 60dvh; overflow-y: auto; overscroll-behavior: contain; }
+.c3-connection-status { display: inline-flex; flex: none; align-items: center; }
+.c3-connection-status-btn.lr-btn { width: var(--button-size); padding-inline: 0; }
 .c3-connections-content > * { flex: none; }
 .c3-connection-scope { display: flex; align-items: center; gap: 10px; font-size: var(--type-label-size); line-height: var(--type-label-line); }
 .c3-connection-scope > span { flex: none; }
 .c3-connection-scope > select { flex: 1; min-width: 0; }
 .c3-connection-report { display: flex; min-width: 0; flex-direction: column; gap: 12px; }
+.c3-connection-tabs.lr-toggle.is-wrapping {
+  display: inline-flex;
+  flex-wrap: wrap;
+  align-self: flex-start;
+  max-width: 100%;
+}
+.c3-connection-tabs.lr-toggle > button { white-space: nowrap; }
+.c3-my-connection-summary {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 12px 14px;
+  border: 1px solid var(--line);
+  border-radius: var(--c3-inset-radius);
+  background: var(--wall);
+}
+.c3-my-connection-summary strong { font-size: var(--type-label-size); line-height: var(--type-label-line); font-weight: var(--type-weight-strong); }
+.c3-my-connection-summary small { color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); text-wrap: pretty; }
+.c3-connection-report > .c3-settings-error { margin: 0; font-size: var(--type-caption-size); line-height: var(--type-caption-line); overflow-wrap: anywhere; }
+.lr-meter-text .lr-meter-ref { margin-top: 2px; font-weight: var(--type-weight-regular); }
+.c3-connection-details-extra { display: flex; flex-direction: column; gap: 12px; }
 .c3-connection-note { margin: 0; color: var(--muted); font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 .c3-route-person {
   display: flex;
@@ -30,8 +56,7 @@
 .c3-route-node { transition: opacity var(--motion-feedback) ease; }
 .c3-route-node[data-you] .c3-route-card {
   stroke: var(--you);
-  stroke-width: 1.65;
-  stroke-dasharray: 5 3;
+  stroke-width: 1.75;
   fill: color-mix(in srgb, var(--you) 6%, var(--paper));
 }
 .c3-route-node[data-service] .c3-route-card {

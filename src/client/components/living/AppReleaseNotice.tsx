@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from "react";
 import majorVersion from "semver/functions/major";
-import type { ReleaseUpdateNotice } from "../../lib/release-update";
+import { MIRROR_RELEASE_PAGE, type ReleaseUpdateNotice } from "../../lib/release-update";
 import { isDeferredModuleFailure } from "../../lib/deferred-module-failure";
 import { chineseOrEnglish } from "../../locales/meta";
 import { ChannelSettingsDialog } from "../../channel/components/ChannelSettingsDialog";
@@ -16,6 +16,10 @@ const labels: Record<ReleaseUpdateNotice["kind"], CopyKey> = {
   "official-release": "client.update.official",
 };
 
+function releasePageKey(url: string) {
+  return url === MIRROR_RELEASE_PAGE ? "client.update.mirrorPage" : "client.update.releasePage";
+}
+
 export function AppReleaseNotice({ update }: { update: ReleaseUpdateNotice }) {
   const { lang, t } = useCopy();
   const warningId = useId();
@@ -23,7 +27,11 @@ export function AppReleaseNotice({ update }: { update: ReleaseUpdateNotice }) {
   const major = update.kind === "major-update";
   const headline = update.headline?.[chineseOrEnglish(lang) === "zh" ? "zh-CN" : "en"];
   const label = `${t(labels[update.kind])} ${update.version}`;
-  const caption = t("client.update.download", { version: update.version });
+  const direct = update.url !== update.releaseURL;
+  const mirror = update.releaseURL === MIRROR_RELEASE_PAGE;
+  const caption = direct
+    ? t("client.update.download", { version: update.version, source: mirror ? "AtomGit" : "GitHub" })
+    : t(releasePageKey(update.releaseURL), { version: update.version });
   const title = headline && (major || update.kind === "update-available") ? headline.title : label;
   return <><div className="lr-client-release">
     <div className="lr-client-release-headline">
@@ -39,13 +47,13 @@ export function AppReleaseNotice({ update }: { update: ReleaseUpdateNotice }) {
       <div className="lr-client-release-downloads">
         <a className="lr-btn is-compact lr-client-update" href={update.url} target="_blank" rel="noopener noreferrer"
           aria-describedby={major ? warningId : undefined}>
-          <Glyph name={major ? "alert" : "arrowDown"} size={18} />
+          <Glyph name={major ? "alert" : direct ? "arrowDown" : "arrowRight"} size={18} />
           <span>{caption}</span>
         </a>
-        <a className="lr-client-release-mirror" href="https://atomgit.com/TNTcraftHIM/Piik/releases"
+        {!mirror && <a className="lr-client-release-mirror" href={MIRROR_RELEASE_PAGE}
           target="_blank" rel="noopener noreferrer">
           {t("client.update.downloads")}<span aria-hidden="true"> ↗</span>
-        </a>
+        </a>}
       </div>
     </div>
   </div>
@@ -74,7 +82,7 @@ function AppReleaseNotes({ update, onClose }: { update: ReleaseUpdateNotice; onC
       {html ? <article className="lr-release-notes" dangerouslySetInnerHTML={{ __html: html }} />
         : html === "" ? <p>{t("client.update.notesEmpty")}</p> : null}
       <p className="lr-release-original"><a href={update.releaseURL} target="_blank" rel="noopener noreferrer">
-        {t("client.update.releasePage")}<span aria-hidden="true"> ↗</span>
+        {t(releasePageKey(update.releaseURL), { version: update.version })}<span aria-hidden="true"> ↗</span>
       </a></p>
     </div>
   </ChannelSettingsDialog>;

@@ -85,7 +85,7 @@ impl Console {
         eprintln!(
             "\n {}\n {}",
             self.text("App launcher", "App 启动页"),
-            self.paint(34, &format!("http://127.0.0.1:{port}/app"))
+            self.paint(34, &super::launcher_address(port))
         );
     }
 
@@ -98,21 +98,27 @@ impl Console {
         eprintln!("\n {}", self.paint(34, &label));
     }
 
-    pub fn ready(&self, local: &str, invitation: Option<&str>, configured_public: bool) {
+    pub fn ready(&self, local: &str, invitation: Option<&str>, fixed: bool) {
         eprintln!(
             "\n {}",
-            self.paint(32, &self.text("Channel ready", "频道已就绪"))
+            self.paint(32, &if fixed {
+                self.text("Local channel ready", "本机频道已就绪")
+            } else {
+                self.text("Channel ready", "频道已就绪")
+            })
         );
-        for address in site_addresses(
-            self.language,
-            Some(local),
-            invitation,
-            configured_public,
-        )
+        for address in site_addresses(self.language, Some(local), invitation)
         .into_iter()
         .flatten()
         {
             eprintln!("{address}");
+        }
+    }
+
+    pub fn tunnel(&self, view: &serde_json::Value, invitation: Option<&str>) {
+        eprintln!(" {}", tunnel_text(self.language, view));
+        if let Some(origin) = tunnel_origin(view, invitation) {
+            eprintln!(" {}\n  {origin}", self.text("Channel address", "频道地址"));
         }
     }
 
@@ -121,7 +127,7 @@ impl Console {
         use super::cloudflared::Address;
         match address {
             Address::Published { origin, .. } => {
-                eprintln!("\n {}", self.paint(32, &self.text("Public address", "公网地址")));
+                eprintln!("\n {}", self.paint(32, &self.text("Channel address", "频道地址")));
                 eprintln!("  {origin}");
             }
             Address::Acquiring { attempt } => eprintln!(
@@ -142,6 +148,9 @@ impl Console {
                         &format!("第 {attempt} 次公网地址申请失败。{reason}{seconds} 秒后重试。"),
                     ))
                 );
+            }
+            Address::Unavailable(ended) if ended.reason == "tunnel-stopped" => {
+                eprintln!("\n {}", address_stopped(self.language));
             }
             Address::Unavailable(_) => eprintln!(
                 "\n {}\n {}",
@@ -186,6 +195,53 @@ fn text(language: Option<&str>, english: &str, chinese: &str) -> String {
     }
 }
 
+// A reconnect may keep the invitation. A saved registration alone never publishes one.
+pub(super) fn tunnel_origin<'a>(view: &serde_json::Value, invitation: Option<&'a str>) -> Option<&'a str> {
+    let origin = invitation?;
+    let published = matches!(view["state"].as_str(), Some("active" | "connecting"))
+        || (view["state"] == "unavailable" && view["retryAfterMs"].is_u64());
+    (published && view["url"] == origin && view["check"] != "different_channel"
+        && view["retiring"] != true).then_some(origin)
+}
+
+pub(super) fn tunnel_text(language: Option<&str>, view: &serde_json::Value) -> String {
+    let (en, zh) = match view["state"].as_str() {
+        Some("connecting") => ("Connecting to Piik Tunnel…", "正在连接 Piik 隧道…"),
+        Some("retiring") => ("Revoking the public address…", "正在作废公网地址…"),
+        Some("active") => match view["check"].as_str() {
+            Some("different_channel") => ("Public address points to another channel", "公网地址指向其他频道"),
+            Some("unverified") => ("Public address published, local check failed", "公网地址已发布，本机检查未通过"),
+            Some("verified") => ("Public address verified from this device", "本机已验证公网地址"),
+            _ => ("Public address published", "公网地址已发布"),
+        },
+        _ => match view["reason"].as_str() {
+            Some("join_key") => ("Check the tunnel join key in the launcher", "请在启动页检查隧道准入码"),
+            Some("credential") => ("Tunnel authorization invalid", "隧道授权已失效"),
+            Some("superseded") => ("This address is in use on another device", "此地址正在另一台设备上使用"),
+            Some("retired") => ("Public address revoked", "公网地址已作废"),
+            Some("version_retired") => ("Update Piik to use this tunnel", "请更新 Piik 后再使用隧道"),
+            Some("rate_limited") => ("Tunnel requests limited", "隧道请求已限流"),
+            Some("capacity") => ("Tunnel server temporarily unavailable", "隧道服务暂时不可用"),
+            Some("invalid_origin") => ("Invalid tunnel address", "隧道地址无效"),
+            Some("rejected") => ("Tunnel request rejected", "隧道请求被拒绝"),
+            Some("storage") => ("Could not save the tunnel settings", "无法保存隧道设置"),
+            Some("transport") => ("Tunnel disconnected", "隧道连接失败"),
+            Some("different_channel") => ("Saved address belongs to another channel", "保存的地址属于其他频道"),
+            _ => ("Public address offline. Check the launcher.", "公网地址离线，请检查启动页。"),
+        },
+    };
+    let mut message = text(language, en, zh);
+    if let Some(ms) = view["retryAfterMs"].as_u64() {
+        let seconds = ms.div_ceil(1000);
+        message.push_str(&text(language, &format!(". Retrying in {seconds}s"), &format!("。{seconds} 秒后自动重试")));
+    }
+    if let Some(ms) = view["manualRetryAfterMs"].as_u64().filter(|ms| *ms > 0) {
+        let seconds = ms.div_ceil(1000);
+        message.push_str(&text(language, &format!(". Manual retry in {seconds}s"), &format!("。{seconds} 秒后可手动重试")));
+    }
+    message
+}
+
 pub(super) fn address_failure(language: Option<&str>, provider: &serde_json::Value) -> String {
     match provider["stage"].as_str() {
         Some("allocation-http-status") => match provider["httpStatus"].as_u64() {
@@ -202,22 +258,41 @@ pub(super) fn address_failure(language: Option<&str>, provider: &serde_json::Val
     }
 }
 
+pub(super) fn address_stopped(language: Option<&str>) -> String {
+    text(language, "Address requests stopped. Your channel is still running.", "已停止申请临时地址，频道仍在运行。")
+}
+
 fn site_addresses(
     language: Option<&str>,
     local: Option<&str>,
     invitation: Option<&str>,
-    configured_public: bool,
 ) -> [Option<String>; 2] {
-    let (invitation_english, invitation_chinese) = if configured_public {
-        ("Configured public address", "已配置的公开地址")
-    } else {
-        ("Channel address", "频道地址")
-    };
     [
         ("Local entry", "本机入口", local),
-        (invitation_english, invitation_chinese, invitation),
+        ("Channel address", "频道地址", invitation),
     ]
     .map(|(english, chinese, value)| {
         Some(format!("{}\n  {}", text(language, english, chinese), value?))
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::site_addresses;
+
+    #[test]
+    fn channel_address_keeps_its_label_and_the_local_entry_stays_distinct() {
+        let local = "http://127.0.0.1:8787";
+        let url = "https://channel.invalid";
+        for (lang, entry, channel) in [
+            (Some("en"), "Local entry", "Channel address"),
+            (Some("zh"), "本机入口", "频道地址"),
+            (None, "Local entry / 本机入口", "Channel address / 频道地址"),
+        ] {
+            let expected = Some(format!("{entry}\n  {local}"));
+            assert_eq!(site_addresses(lang, Some(local), Some(url)),
+                [expected.clone(), Some(format!("{channel}\n  {url}"))]);
+            assert_eq!(site_addresses(lang, Some(local), None), [expected, None]);
+        }
+    }
 }

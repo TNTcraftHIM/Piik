@@ -35,16 +35,14 @@ test("a temporary address is shown as on its way, there with what asking it foun
   expect(retrying).toContain(t("en", "client.launch.address.rateLimited"));
   expect(retrying).toContain(t("en", "client.launch.address.cancel"));
 
-  const unchecked = show({ state: "published", origin, reachable: null });
-  expect(unchecked).toContain(`href="${origin}"`);
-  expect(unchecked).toContain(t("en", "common.copy"));
-  expect(unchecked).toContain(t("en", "client.launch.address.replace"));
-  expect(unchecked).not.toContain("data-reachable");
-
-  const answering = show({ state: "published", origin, reachable: true });
-  expect(answering).toContain(`href="${origin}"`);
-  const silent = show({ state: "published", origin, reachable: false });
-  expect(silent).toContain(`href="${origin}"`);
+  for (const reachable of [undefined, null, true, false]) {
+    const html = show(temporaryAddressSchema.parse({ state: "published", origin, reachable })!);
+    expect(html).toContain(`href="${origin}"`);
+    expect(html).toContain(t("en", "common.copy"));
+    expect(html).toContain(t("en", "client.launch.address.replace"));
+    expect(html).not.toContain("data-reachable");
+    expect(html.includes("#public-address-will-not-open-or-shows-1033")).toBe(reachable === false);
+  }
 
   // Allocation, registration, and post-registration disconnects stay distinct in plain language.
   const allocFailed = show({ state: "acquiring", attempt: 2, retryAt: performance.now() + 1900,
@@ -72,31 +70,44 @@ const server = "https://tunnel.example";
 const tunnelURL = "https://k7qmvxrw3nfpld5s.tunnel.example";
 const node = { node: "tunnel.example" };
 
+test.each(["zh", "en", "zh-Hant", "ja", "ko"] as const)("published links share the channel address heading in %s", lang => {
+  setCopy({ lang });
+  const label = t(lang, "client.connect.siteAddress");
+  const temporary = show({ state: "published", origin, reachable: true });
+  const fixed = renderToStaticMarkup(createElement(LauncherTunnelAddress, {
+    tunnel: { server, state: "active", url: tunnelURL },
+  }));
+  for (const html of [temporary, fixed]) expect(html).toContain(`<span>${label}</span> <a `);
+});
+
 test("a tunnel node's address is said in each of its states, and the node is asked again only while the channel runs through it", () => {
   setCopy({ lang: "en" });
   const show = (tunnel: TunnelAddress, running = true) => renderToStaticMarkup(createElement(LauncherTunnelAddress, {
-    tunnel, onRetry: running ? async () => {} : undefined, onRenew: running ? async () => {} : undefined, onRetire: async () => {},
+    tunnel, ...running ? { onRetry: async () => {}, onRenew: async () => {}, onReplace: async () => {} } : {}, onRetire: async () => {},
   })).replaceAll("&#x27;", "'");
   const actions = (html: string) => Array.from(html.matchAll(/<button[^>]*?aria-label="([^"]*)"/g), match => match[1]);
-  const [retry, copy, revoke, renew, useHere] = (["common.retry", "common.copy", "client.launch.tunnel.retire", "client.launch.tunnel.renew",
-    "client.launch.tunnel.useHere"] as const).map(key => t("en", key));
-  // While the node gives the first address there is nothing to copy or revoke.
+  const [retry, copy, replace, revoke, renew, useHere] = (["common.retry", "common.copy", "client.launch.address.replace", "client.launch.tunnel.retire",
+    "client.launch.tunnel.renew", "client.launch.tunnel.useHere"] as const).map(key => t("en", key));
+  // While the node gives the first address there is nothing to copy or replace.
   const first = show({ server, state: "connecting" });
   expect(first).toContain(t("en", "client.launch.tunnel.connecting", node));
   expect(actions(first)).toEqual([]);
-  // A kept address can be copied and revoked whatever the node is doing with it; only one the node serves opens.
-  for (const state of ["connecting", "active", "offline"] as const) {
+  // A kept address can be copied whatever the node is doing with it; only one the node serves opens. The running channel
+  // changes its address in one step. One it does not use can only be revoked: the channel is stopped, runs in another
+  // mode, or the address belongs to another channel.
+  for (const [state, end] of [["connecting", replace], ["active", replace], ["offline", revoke]] as const) {
     const shown = show({ server, state, url: tunnelURL });
     expect(shown.includes(`href="${tunnelURL}"`)).toBe(state === "active");
     expect(shown).toContain(tunnelURL);
-    expect(actions(shown)).toEqual([copy, revoke]);
+    expect(actions(shown)).toEqual([copy, end]);
   }
+  expect(actions(show({ server, state: "offline", url: tunnelURL }, false))).toEqual([copy, revoke]);
   expect(show({ server, state: "offline", url: tunnelURL })).toContain(t("en", "client.launch.tunnel.offline"));
   // A node out of reach says why, and is asked again only while the channel runs through it.
   const failed = show({ server, state: "unavailable", url: tunnelURL, reason: "transport" });
   expect(failed).toContain(t("en", "client.launch.tunnel.unavailable", node));
   expect(failed).toContain(t("en", "client.launch.tunnel.reason.transport"));
-  expect(actions(failed)).toEqual([copy, revoke, retry]);
+  expect(actions(failed)).toEqual([copy, replace, retry]);
   expect(failed).not.toContain('type="password"');
   // Like a temporary address that failed, it leads to the public address guide; a working node to none.
   const guide = t("en", diagnosisGuideLabel("publicAddress"));
@@ -112,15 +123,24 @@ test("a tunnel node's address is said in each of its states, and the node is ask
   expect(actions(form)).toEqual([retry]);
   expect(actions(key)).toEqual([retry]);
   expect(show({ server, state: "unavailable", reason: "join_key" }, false)).not.toContain("<form");
-  // A revoke the node has not confirmed shows the address, which can then only be revoked again, running or not.
-  const retiring = show({ server, state: "retiring", url: tunnelURL, retiring: true });
-  expect(retiring).toContain(`href="${tunnelURL}"`);
-  expect(retiring).toContain(t("en", "client.launch.tunnel.retiring", node));
-  expect(actions(retiring)).toEqual([]);
-  for (const running of [true, false]) {
-    const unconfirmed = show({ server, state: "unavailable", url: tunnelURL, retiring: true }, running);
-    expect(unconfirmed).toContain(t("en", "client.launch.tunnel.retireFailed"));
-    expect(actions(unconfirmed)).toEqual([retry]);
+  // A replacement or revoke the node has not confirmed shows the address and says which one it is. It can then only be
+  // asked again, running or not.
+  for (const [replacing, underWay, unfinished] of [
+    [undefined, "client.launch.tunnel.retiring", "client.launch.tunnel.retireFailed"],
+    [true, "client.launch.tunnel.replacing", "client.launch.tunnel.replaceFailed"],
+  ] as const) {
+    const retiring = show({ server, state: "retiring", url: tunnelURL, retiring: true, replacing });
+    expect(retiring).toContain(`href="${tunnelURL}"`);
+    expect(retiring).toContain(t("en", underWay));
+    expect(actions(retiring)).toEqual([]);
+    for (const running of [true, false]) {
+      const unconfirmed = show({ server, state: "unavailable", url: tunnelURL, retiring: true, replacing }, running);
+      expect(unconfirmed).toContain(t("en", unfinished));
+      expect(unconfirmed).toContain(tunnelURL);
+      expect(unconfirmed).not.toContain('href="' + tunnelURL + '"');
+      expect(show({ server, state: "unavailable", url: tunnelURL, retiring: true, replacing, reason: "join_key" }, running)).not.toContain('type="password"');
+      expect(actions(unconfirmed)).toEqual([retry]);
+    }
   }
   // A revoked address is followed by a new one only when the person asks, while the channel runs through the node.
   const revoked = show({ server, state: "offline" });
@@ -139,19 +159,33 @@ test("a tunnel node's address is said in each of its states, and the node is ask
   expect(elsewhere).toContain(t("en", "client.launch.tunnel.superseded"));
   expect(elsewhere).not.toContain(t("en", "client.launch.tunnel.unavailable", node));
   expect(elsewhere).toContain(`href="${tunnelURL}"`);
-  expect(actions(elsewhere)).toEqual([copy, revoke, useHere]);
+  expect(actions(elsewhere)).toEqual([copy, replace, useHere]);
   // A node that no longer serves this App is not asked again: the way on is updating the App.
   const outdated = show({ server, state: "unavailable", url: tunnelURL, reason: "version_retired" });
   expect(outdated).toContain(t("en", "client.launch.tunnel.reason.versionRetired"));
   expect(outdated).toContain('class="c3-guide-link"');
   expect(outdated).not.toContain(guide);
-  expect(actions(outdated)).toEqual([copy, revoke]);
+  expect(actions(outdated)).toEqual([copy, replace]);
   // It does not take a revoke either: the revoke stays unconfirmed and is not asked again before the update.
   const outdatedRevoke = show({ server, state: "unavailable", url: tunnelURL, retiring: true, reason: "version_retired" });
   expect(outdatedRevoke).toContain(t("en", "client.launch.tunnel.retireFailed"));
   expect(outdatedRevoke).toContain(t("en", "client.launch.tunnel.reason.versionRetired"));
   expect(outdatedRevoke).toContain('class="c3-guide-link"');
   expect(actions(outdatedRevoke)).toEqual([]);
+});
+
+test.each(["en", "zh", "zh-Hant", "ja", "ko"] as const)("distinguishes tunnel rejection from local save failure in %s", lang => {
+  setCopy({ lang });
+  for (const [reason, key] of [["rejected", "client.launch.tunnel.reason.rejected"], ["storage", "client.connect.saveFailed"]] as const) {
+    for (const flags of [{}, { retiring: true }, { retiring: true, replacing: true }]) {
+      const html = renderToStaticMarkup(createElement(LauncherTunnelAddress, {
+        tunnel: { server, state: "unavailable", url: tunnelURL, reason, ...flags },
+      }));
+      expect(html).toContain(t(lang, key));
+      expect(html).not.toContain(t(lang, "client.launch.tunnel.reason.other"));
+      expect(html).not.toContain(t(lang, "client.launch.tunnel.reason.transport"));
+    }
+  }
 });
 
 test("only a site's root is taken as a tunnel node's address", () => {
@@ -162,7 +196,7 @@ test("only a site's root is taken as a tunnel node's address", () => {
   }
 });
 
-test("the launcher asks a tunnel node again with a join key, follows it until it connects, and revokes the address until confirmed", async () => {
+test("the launcher asks a tunnel node again with a join key, follows it until it connects, and replaces the address until confirmed", async () => {
   vi.useFakeTimers();
   setCopy({ lang: "en" });
   const dom = mountReactDOM();
@@ -175,17 +209,20 @@ test("the launcher asks a tunnel node again with a join key, follows it until it
     addEventListener: events.addEventListener.bind(events), removeEventListener: events.removeEventListener.bind(events) });
   vi.stubGlobal("location", page);
   const running = { sites: [], startupSite: "", localSite, siteAddress: localSite, sitePort: 8787, revision: "test",
-    target: `${localSite}/#piik-app=1`, publication: { mode: "tunnel", tunnelServer: server } };
+    launchId: "running", publication: { mode: "tunnel", tunnelServer: server } };
   // The App takes each request, and its reads after it say what came of it: the last one stays.
   let reads: TunnelAddress[] = [{ server, state: "unavailable", reason: "join_key" }];
+  const newURL = "https://p3wzt9.tunnel.example";
   const after: TunnelAddress[][] = [
     [{ server, state: "connecting", url: tunnelURL }, { server, state: "active", url: tunnelURL }],
-    [{ server, state: "unavailable", url: tunnelURL, retiring: true }],
-    [{ server, state: "offline" }],
+    [{ server, state: "active", url: tunnelURL }],
+    [{ server, state: "unavailable", url: tunnelURL, retiring: true, replacing: true }],
+    [{ server, state: "connecting" }, { server, state: "active", url: newURL }, { server, state: "unavailable", url: newURL, reason: "retired" }],
     [{ server: "https://tunnel2.example", state: "connecting" }],
   ];
-  // The last request is refused: another window has meanwhile started the channel through another node.
-  const answers = [200, 200, 200, 409];
+  // The first replacement fails. The last request is refused: another window has meanwhile started the channel through
+  // another node.
+  const answers = [200, 503, 200, 200, 409];
   const asked: unknown[] = [];
   vi.stubGlobal("fetch", async (url: string, init?: RequestInit) => {
     if (url === "/api/app-launcher/bookmarks") return Response.json({ bookmarks: [] });
@@ -220,25 +257,36 @@ test("the launcher asks a tunnel node again with a join key, follows it until it
     expect(text()).not.toContain(t("en", "client.launch.tunnel.connecting", node));
     expect(text()).toContain(tunnelURL);
 
-    // Revoking asks first. Until the node confirms it, the address is no longer offered for copying, and asking again
-    // does not ask the person again.
+    // Replacing asks first. A failed request is said beside the address, and nothing else is asked in its place.
+    const replaceRequest = { action: "replace", tunnelServer: server, url: tunnelURL };
     const copies = named(t("en", "common.copy")).length;
-    await press(t("en", "client.launch.tunnel.retire"));
+    await press(t("en", "client.launch.address.replace"));
     expect(asked).toHaveLength(1);
-    await press(t("en", "client.launch.tunnel.retire"));
-    expect(asked.at(-1)).toEqual({ action: "retire", tunnelServer: server, url: tunnelURL });
-    expect(text()).toContain(t("en", "client.launch.tunnel.retireFailed"));
+    await press(t("en", "client.launch.address.replace"));
+    expect(asked.slice(1)).toEqual([replaceRequest]);
+    expect(text()).toContain(t("en", "client.launch.address.unconfirmed"));
+    expect(text()).toContain(tunnelURL);
+
+    // Until the node confirms it, the old address is no longer offered for copying. Asking again goes on with the same
+    // replacement and does not ask the person again.
+    await press(t("en", "client.launch.address.replace"));
+    await press(t("en", "client.launch.address.replace"));
+    expect(asked.slice(2)).toEqual([replaceRequest]);
+    expect(text()).not.toContain(t("en", "client.launch.address.unconfirmed"));
+    expect(text()).toContain(t("en", "client.launch.tunnel.replaceFailed"));
     expect(named(t("en", "common.copy"))).toHaveLength(copies - 1);
     await press(t("en", "common.retry"));
-    expect(asked.at(-1)).toEqual({ action: "retire", tunnelServer: server, url: tunnelURL });
+    expect(asked.slice(3)).toEqual([{ action: "retire", tunnelServer: server, url: tunnelURL }]);
     expect(text()).not.toContain(tunnelURL);
+    await act(async () => { await vi.advanceTimersByTimeAsync(750); });
+    expect(text()).toContain(newURL);
 
-    // A new address comes only when asked for. A request for an address that has changed meanwhile is refused: the
-    // launcher says so and shows what the App holds now.
+    // An address revoked elsewhere is followed by a new one only when asked for. A request for an address that has
+    // changed meanwhile is refused: the launcher says so and shows what the App holds now.
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
     expect(text()).toContain(t("en", "client.launch.tunnel.revoked", node));
     await press(t("en", "client.launch.tunnel.renew"));
-    expect(asked.at(-1)).toEqual({ action: "renew", tunnelServer: server });
-    expect(asked).toHaveLength(4);
+    expect(asked.slice(4)).toEqual([{ action: "renew", tunnelServer: server, url: newURL }]);
     expect(text()).toContain(t("en", "client.launch.address.unconfirmed"));
     expect(text()).toContain(t("en", "client.launch.tunnel.connecting", { node: "tunnel2.example" }));
   } finally {
@@ -293,7 +341,7 @@ test("the manual retry opens after the provider wait and closes when the next at
     expect(buttons()).toHaveLength(0); // An older App offers automatic retries only.
     await render({ ...waiting, manualRetryAfterMs: 21_000 });
     expect(buttons()[0]!.hasAttribute("disabled")).toBe(true);
-    expect(dom.container.textContent).toContain(t("en", "client.launch.address.retryWait", { seconds: "21" }));
+    expect(dom.container.textContent).toContain(t("en", "common.retryWait", { seconds: "21" }));
     await act(async () => { await vi.advanceTimersByTimeAsync(21_000); });
     expect(buttons()[0]!.hasAttribute("disabled")).toBe(false);
     expect(dom.container.textContent).toContain(t("en", "client.launch.address.retryIn", { seconds: "75" }));
@@ -301,6 +349,54 @@ test("the manual retry opens after the provider wait and closes when the next at
     expect(onRetry).toHaveBeenCalledOnce();
     await render({ state: "acquiring", attempt: 2 });
     expect(buttons()).toHaveLength(0);
+  } finally {
+    await act(() => dom.root.unmount());
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+test("a kept address the App brings back by itself says so, and a node that limits requests is not asked before its time", async () => {
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  setCopy({ lang: "en" });
+  const dom = mountReactDOM();
+  const onRetry = vi.fn(async () => {});
+  const render = (times: object, reason = "transport") => act(async () => dom.root.render(createElement(LauncherTunnelAddress, {
+    tunnel: tunnelAddressSchema.parse({ server, state: "unavailable", url: tunnelURL, reason, ...times }), onRetry, onReplace: async () => {},
+  })));
+  const retry = () => Array.from(dom.container.getElementsByTagName("button")).find(button => button.textContent === t("en", "common.retry"))!;
+  const said = () => dom.container.textContent!;
+  const recovering = t("en", "client.launch.tunnel.reconnecting", node), failed = t("en", "client.launch.tunnel.unavailable", node);
+  try {
+    // The App asks again by itself: the address stays, with why and when, and the person may ask sooner.
+    await render({ retryAfterMs: 12_000, manualRetryAfterMs: 0 });
+    for (const text of [tunnelURL, recovering, t("en", "client.launch.tunnel.reason.transport"), t("en", "client.launch.address.retryIn", { seconds: "12" })]) {
+      expect(said()).toContain(text);
+    }
+    expect(said()).not.toContain(failed);
+    expect(retry().hasAttribute("disabled")).toBe(false);
+    // The node asked for a wait first: neither asks before it is over.
+    await render({ retryAfterMs: 30_000, manualRetryAfterMs: 30_000 }, "rate_limited");
+    expect(said()).toContain(recovering);
+    expect(said()).toContain(t("en", "client.launch.address.retryIn", { seconds: "30" }));
+    expect(retry().hasAttribute("disabled")).toBe(true);
+    // The App stopped asking: only the person can, once the node's wait is over.
+    await render({ manualRetryAfterMs: 5_000 }, "rate_limited");
+    expect(said()).toContain(failed);
+    expect(said()).toContain(t("en", "common.retryWait", { seconds: "5" }));
+    expect(retry().hasAttribute("disabled")).toBe(true);
+    await act(async () => { await vi.advanceTimersByTimeAsync(4_999); });
+    expect(retry().hasAttribute("disabled")).toBe(true);
+    expect(onRetry).not.toHaveBeenCalled();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(retry().hasAttribute("disabled")).toBe(false);
+    expect(Array.from(dom.container.getElementsByTagName("span")).some(span => span.getAttribute("role") === "timer")).toBe(false);
+    await act(async () => dom.dispatch("click", retry()));
+    expect(onRetry).toHaveBeenCalledOnce();
+    // An App that gives no times leaves the request to the person at once.
+    await render({});
+    expect(said()).toContain(failed);
+    expect(retry().hasAttribute("disabled")).toBe(false);
   } finally {
     await act(() => dom.root.unmount());
     vi.useRealTimers();
@@ -339,6 +435,30 @@ test("the public address guide appears during retry failures and after a long in
     await act(() => dom.root.unmount());
     vi.useRealTimers();
   }
+});
+
+test("the address keeps room for a failed copy and announces the result", async () => {
+  setCopy({ lang: "en" });
+  const dom = mountReactDOM();
+  const writeText = vi.fn().mockRejectedValueOnce(new Error("denied")).mockResolvedValueOnce(undefined);
+  Object.assign(document, { defaultView: Object.assign(window, { navigator: { clipboard: { writeText } } }) });
+  try {
+    await act(async () => dom.root.render(createElement(LauncherTemporaryAddress, {
+      address: { state: "published", origin, reachable: true },
+    })));
+    const button = dom.container.getElementsByTagName("button")[0]!;
+    const reserved = Array.from(button.getElementsByTagName("span")).find(span => span.hasAttribute("data-captions"))!
+      .getAttribute("data-captions")!.split("\n");
+    const status = Array.from(dom.container.getElementsByTagName("span")).find(span => span.getAttribute("role") === "status")!;
+    expect(reserved).toContain(button.textContent);
+    for (const key of ["common.copyFailed", "common.copied"] as const) {
+      await act(async () => dom.dispatch("click", button));
+      expect(writeText).toHaveBeenLastCalledWith(origin);
+      expect(button.textContent).toBe(t("en", key));
+      expect(status.textContent).toBe(button.textContent);
+      expect(reserved).toContain(button.textContent);
+    }
+  } finally { await act(() => dom.root.unmount()); vi.unstubAllGlobals(); }
 });
 
 test("replacing a working address asks only after it is confirmed", async () => {
@@ -427,8 +547,8 @@ test("a lost address command reply still reloads the current address", async () 
   Object.assign(window, { location: page, addEventListener: vi.fn(), removeEventListener: vi.fn() });
   vi.stubGlobal("location", page);
   const replacement = "https://replacement.example";
-  const state = { sites: [], startupSite: "", localSite, siteAddress: localSite, sitePort: 8787, revision: "test" };
-  const fetch = vi.fn(async (url: string) => {
+  const state = { sites: [], startupSite: "", launchId: crypto.randomUUID(), localSite, siteAddress: localSite, sitePort: 8787, revision: "test" };
+  const fetch = vi.fn(async (url: string, _init?: RequestInit) => {
     if (url === "/api/app-launcher/bookmarks") return Response.json({ bookmarks: [] });
     if (url === "/api/app-launcher/address/replace") throw new Error("Response lost");
     return Response.json({ ...state, invitation: {
@@ -449,6 +569,7 @@ test("a lost address command reply still reloads the current address", async () 
     expect(fetch.mock.calls.map(([url]) => url)).toEqual([
       "/api/app-launcher", "/api/app-launcher/bookmarks", "/api/app-launcher/address/replace", "/api/app-launcher",
     ]);
+    expect(JSON.parse(String(fetch.mock.calls[2]![1]?.body))).toEqual({ launchId: state.launchId });
     expect(dom.container.textContent).toContain(replacement);
     expect(dom.container.textContent).toContain(t("en", "client.launch.address.unconfirmed"));
   } finally {
@@ -476,7 +597,7 @@ test.each([true, false])("the address window matches the requested site to the r
     const { AppLauncherPage } = await import("../src/client/pages/AppLauncherPage");
     await act(async () => dom.root.render(createElement(AppLauncherPage)));
     const content = dom.container.textContent;
-    expect(content).toContain(t("en", "client.launch.publicAddress"));
+    expect(content).toContain(t("en", "client.launch.link"));
     if (matches) {
       expect(content).toContain(localSite);
       expect(content).toContain(origin);
@@ -491,7 +612,7 @@ test.each([true, false])("the address window matches the requested site to the r
       events.dispatchEvent(new Event("hashchange"));
     });
     expect(dom.container.textContent).toContain(t("en", "client.sites.current"));
-    expect(dom.container.textContent).not.toContain(t("en", "client.launch.publicAddress"));
+    expect(dom.container.textContent).not.toContain(t("en", "client.launch.link"));
     expect(fetch.mock.calls.map(([url]) => url)).toEqual(["/api/app-launcher", "/api/app-launcher/bookmarks"]);
   } finally {
     await act(() => dom.root.unmount());
@@ -538,6 +659,63 @@ test.each(["acquiring", "published"] as const)("a failed %s poll reports loss th
     vi.useRealTimers();
     vi.unstubAllGlobals();
   }
+});
+
+test("the phone shares only the displayed invitation and keeps a failed share with that link", async () => {
+  setCopy({ lang: "en" });
+  const { container, root, dispatch } = mountReactDOM();
+  const { InvitationValue } = await import("../src/client/channel/components/InvitationValue");
+  const { SurfaceDocument } = await import("../src/client/ui/panel-window");
+  const share = vi.fn().mockRejectedValueOnce(new DOMException("Cancelled", "AbortError"))
+    .mockRejectedValueOnce(new DOMException("Denied", "NotAllowedError"));
+  const writeText = vi.fn(async () => {});
+  const surface = { defaultView: { navigator: { share, clipboard: { writeText } }, screen: { width: 390, height: 844 },
+    matchMedia: (query: string) => ({ matches: query === "(pointer: coarse)" }) } } as unknown as Document;
+  const render = (value: string, primary: boolean) => act(() => root.render(createElement(SurfaceDocument.Provider, { value: surface },
+    createElement(InvitationValue, { primary, value, glyph: primary ? "link" : "door", label: "Invitation", copyLabel: "Copy" }))));
+  const send = () => Array.from(container.getElementsByTagName("button")).find(button => button.getAttribute("aria-label") === t("en", "invite.room.send"));
+  const link = "https://channel.test/#room=friday&invite=first";
+  try {
+    await render("001234", false);
+    expect(send()).toBeUndefined();
+    await render(link, true);
+    expect(send()).toBeDefined();
+    const before = container.textContent;
+    await act(async () => dispatch("click", send()!));
+    expect(share).toHaveBeenCalledExactlyOnceWith({ url: container.getElementsByTagName("input")[0].value });
+    expect(container.textContent).toBe(before);
+    await act(async () => dispatch("click", send()!));
+    expect(share).toHaveBeenCalledTimes(2);
+    expect(share).toHaveBeenLastCalledWith({ url: link });
+    expect(container.textContent).toContain(t("en", "invite.room.sendFailed"));
+    expect(writeText).not.toHaveBeenCalled();
+    await render("https://channel.test/#room=friday&invite=second", true);
+    expect(container.textContent).not.toContain(t("en", "invite.room.sendFailed"));
+    let finish!: () => void;
+    share.mockImplementationOnce(() => new Promise<void>(resolve => { finish = resolve; }));
+    await act(async () => dispatch("click", send()!));
+    expect(send()!.getAttribute("aria-busy")).toBe("true");
+    await act(async () => dispatch("click", send()!));
+    expect(share).toHaveBeenCalledTimes(3);
+    await act(async () => finish());
+    expect(send()!.hasAttribute("aria-busy")).toBe(false);
+    expect(container.textContent).not.toContain(t("en", "invite.room.sendFailed"));
+    let fail!: (error: DOMException) => void;
+    share.mockImplementationOnce(() => new Promise<void>((_, reject) => { fail = reject; }));
+    const copy = () => Array.from(container.getElementsByTagName("button")).find(button => button.getAttribute("aria-label") === "Copy");
+    await act(async () => dispatch("click", send()!));
+    await act(async () => dispatch("click", copy()!));
+    await act(async () => fail(new DOMException("Denied", "NotAllowedError")));
+    expect(writeText).toHaveBeenCalledExactlyOnceWith("https://channel.test/#room=friday&invite=second");
+    expect(container.textContent).toContain(t("en", "common.copied"));
+    expect(container.textContent).not.toContain(t("en", "invite.room.sendFailed"));
+    await act(async () => dispatch("click", send()!));
+    writeText.mockRejectedValueOnce(new DOMException("Denied", "NotAllowedError"));
+    await act(async () => dispatch("click", copy()!));
+    expect(container.textContent).toContain(t("en", "screen.copyManually"));
+    await act(async () => dispatch("click", send()!));
+    expect(container.textContent).not.toContain(t("en", "screen.copyManually"));
+  } finally { await act(() => root.unmount()); vi.unstubAllGlobals(); }
 });
 
 test.each(["address", "address warning", "private invitation", "code without address", "tunnel address", "channel heading", "room heading"])("ChannelRoomInvitation handles %s changes while open", async kind => {
@@ -587,8 +765,9 @@ test.each(["address", "address warning", "private invitation", "code without add
         channel: { ...baseChannel, siteURL, state: { ...baseChannel.state!, channel: { rooms } } } as typeof baseChannel,
         room: overview ? undefined : room, unlisted: false,
         incomingURL, form: { phone: false, minimal: true, bar: true },
-        list: { open: false, coversRoom: false, scrim: false, expanded: false, compact: false, hidden: true,
-          glimpse: { onPointerEnter() {}, onPointerLeave() {}, onFocus() {}, onBlur() {} }, sidebar: { current: null } },
+        list: { open: false, coversRoom: false, scrim: false, expanded: false, compact: false, brief: true, hidden: true,
+          triggerGlimpse: { onPointerMove() {}, onPointerLeave() {}, onFocus() {}, onBlur() {} },
+          glimpse: { onPointerEnter() {}, onPointerLeave() {}, onBlur() {} }, sidebar: { current: null } },
         listToggle: null, toolHome: null, invitationRequested: false, onInvitationOpened() {}, onManageAccess() {},
       })));
       const writeText = vi.fn().mockResolvedValue(undefined);
@@ -645,8 +824,16 @@ test.each(["address", "address warning", "private invitation", "code without add
       const update = (values: Partial<typeof baseChannel>) => act(async () => dom.root.render(
         createElement(ChannelRoomInvitation, { room, channel: { ...baseChannel, ...values } })));
       expect(warning()).toBeUndefined();
+      const reconnect = t("en", "invite.room.connectAppForAddress");
+      // A lost Native endpoint leaves address management on the authenticated control connection.
+      await update({ appConnected: false, appControlConnected: true, cancelTemporaryAddress: undefined });
+      expect(dialog.textContent).toContain(t("en", "invite.room.addressRetrying"));
+      expect(dialog.textContent).not.toContain(reconnect);
+      await update({ appConnected: false, appControlConnected: false, canManageSiteAddress: false, cancelTemporaryAddress: undefined });
+      expect(dialog.textContent).toContain(reconnect);
       baseChannel.state!.invitationStatus = "unavailable";
-      await update({});
+      await update({ appConnected: false, appControlConnected: true });
+      expect(dialog.textContent).not.toContain(reconnect);
       expect(warning()).toBe(t("en", "client.launch.address.unavailable"));
       for (const [reason, key] of [
         ["superseded", "client.launch.tunnel.superseded"],
@@ -674,7 +861,7 @@ test.each(["address", "address warning", "private invitation", "code without add
     if (kind === "tunnel address") {
       const retryTunnelAddress = vi.fn(async (_joinKey?: string) => {});
       baseChannel.state!.invitationStatus = "unavailable";
-      const channel = { ...baseChannel, retryTunnelAddress, retireTunnelAddress: async () => {} };
+      const channel = { ...baseChannel, retryTunnelAddress };
       const prompt: TunnelAddress = { server, state: "unavailable", reason: "join_key" };
       const update = (tunnelAddress: TunnelAddress) => act(async () => dom.root.render(
         createElement(ChannelRoomInvitation, { room, channel: { ...channel, tunnelAddress } })));
@@ -733,7 +920,7 @@ test.each(["address", "address warning", "private invitation", "code without add
       // The code stays folded behind the link friends are sent, and is asked for only when shown.
       expect(values()).toEqual([link, ""]);
       expect(dialog.getElementsByTagName("details")[0]?.hasAttribute("open")).toBe(false);
-      expect(dialog.textContent).toContain(t("en", "invite.room.codeScopeNote"));
+      expect(dialog.textContent).toContain(t("en", "invite.room.codeScopeNote", { join: t("en", "channel.previewPage.joinRoom") }));
       expect(issueRoomCode).not.toHaveBeenCalled();
       const generate = Array.from(dialog.getElementsByTagName("button"))
         .find(button => button.getAttribute("aria-label") === t("en", "invite.room.showCode"));
@@ -773,12 +960,22 @@ test.each(["address", "address warning", "private invitation", "code without add
       };
       const input = () => dialog.getElementsByTagName("input")[0];
       const values = () => Array.from(dialog.getElementsByTagName("input"), input => input.value);
-      // Until the invitation exists, only the password room's code row shows, waiting to be shown.
+      const writeText = vi.fn(async () => {});
+      // The link and the password room's code keep their rows, and nothing is made until it is asked for.
       expect(createRoomInvite).not.toHaveBeenCalled();
       expect(issueRoomCode).not.toHaveBeenCalled();
-      expect(values()).toEqual([""]);
-      await click("invite.room.generate");
+      expect(values()).toEqual(["", ""]);
+      // The first copy makes the invitation and copies it with the same button.
+      const copy = dialog.getElementsByTagName("button")[1];
+      expect(copy.textContent).toBe(t("en", "common.copy"));
+      const defaultView = document.defaultView;
+      Object.assign(window, { navigator: { clipboard: { writeText } } });
+      Object.assign(document, { defaultView: window });
+      await click("common.copy");
+      Object.assign(document, { defaultView });
       expect(values()).toEqual([link, ""]);
+      expect(writeText).toHaveBeenCalledExactlyOnceWith(link);
+      expect(copy.textContent).toBe(t("en", "common.copied"));
       await click("invite.room.reset");
       await click("common.cancel");
       expect(createRoomInvite).toHaveBeenCalledOnce();
@@ -794,12 +991,14 @@ test.each(["address", "address warning", "private invitation", "code without add
       await act(async () => dom.root.render(createElement(ChannelRoomInvitation, {
         channel: { ...channel, pending: new Set(["invite:friday"]) }, room,
       })));
-      expect(input()).toBeUndefined();
+      // The row keeps its place while the old link ends, and shows neither link.
+      expect(values()).toEqual(["", ""]);
       await act(async () => {
         dom.root.render(createElement(ChannelRoomInvitation, { channel, room }));
         confirm(link + "-replacement");
       });
       expect(input().value).toBe(link + "-replacement");
+      expect(dialog.textContent).toContain(t("en", "invite.room.resetDone"));
       expect(getRoomInvite).toHaveBeenCalledOnce();
       createRoomInvite.mockRejectedValueOnce(new Error("request_timeout"));
       getRoomInvite.mockRejectedValueOnce(new Error("disconnected"));

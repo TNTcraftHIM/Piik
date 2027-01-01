@@ -1,5 +1,5 @@
 import { existsSync, readFileSync } from "node:fs";
-import { describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import {
   BUG_REPORT_FIELD_IDS,
   BUG_REPORT_TEMPLATE,
@@ -12,17 +12,15 @@ import {
   type FeedbackClient,
 } from "../src/client/lib/feedback-issue";
 import type { ChannelHelpTopic } from "../src/client/ui/diagnosis";
-import {
-  classifyIceServers,
-  readPassiveSelfCheck,
-  runSelfCheck,
-} from "../src/client/lib/self-check";
+import { runSelfCheck } from "../src/client/lib/self-check";
 import { exportBrowserDebug } from "../src/client/lib/debug";
+import { en } from "../src/client/locales/en";
 
 class FakePeerConnection {
   static instances: FakePeerConnection[] = [];
   static behavior: ((pc: FakePeerConnection) => void) | null = null;
   static constructError: Error | null = null;
+  static offerError: Error | null = null;
 
   readonly config: RTCConfiguration | undefined;
   iceGatheringState: RTCIceGatheringState = "new";
@@ -45,6 +43,7 @@ class FakePeerConnection {
   }
 
   async createOffer(): Promise<RTCSessionDescriptionInit> {
+    if (FakePeerConnection.offerError) throw FakePeerConnection.offerError;
     return { type: "offer", sdp: "v=0\r\n" };
   }
 
@@ -90,184 +89,150 @@ describe("GitHub Issue Form templates", () => {
   });
 });
 
-describe("readPassiveSelfCheck and classifyIceServers", () => {
-  it("performs zero network calls and classifies channel ICE servers without exposing addresses", () => {
-    FakePeerConnection.instances = [];
-    FakePeerConnection.constructError = null;
-    const checkSite = vi.fn(async () => true);
-    const checkApp = vi.fn(async () => "reachable" as const);
-
-    const passive = readPassiveSelfCheck({
-      channelConnection: "connected",
-      channelError: "app_disconnected",
-      appConnected: true,
-      iceServers: [
-        { urls: "stun:stun.example.invalid:3478" },
-        { urls: ["turns:turn.example.invalid:5349?transport=tcp"], username: "secret-user", credential: "secret-pass" },
-      ],
-      checkSite,
-      checkApp,
-      PeerConnection: FakePeerConnection as unknown as typeof RTCPeerConnection,
-    });
-
-    expect(checkSite).not.toHaveBeenCalled();
-    expect(checkApp).not.toHaveBeenCalled();
-    expect(FakePeerConnection.instances).toHaveLength(0);
-    expect(passive.channel).toEqual({ connection: "connected", guideTopic: "appConnection" });
-    expect(passive.app).toEqual({ state: "connected" });
-    expect(passive.iceConfig).toEqual({ source: "channel", mode: "stun-and-turn" });
-    expect(JSON.stringify(passive)).not.toMatch(/example\.invalid|secret-user|secret-pass|3478|5349/);
-
-    expect(classifyIceServers(undefined)).toEqual({ source: "unavailable", mode: "none" });
-    expect(classifyIceServers([])).toEqual({ source: "channel", mode: "local-only" });
-    expect(classifyIceServers([{ urls: "stun:lan-stun.local:3478" }])).toEqual({ source: "channel", mode: "stun" });
-    expect(classifyIceServers([{ urls: "turn:lan-turn.local:3478" }])).toEqual({ source: "channel", mode: "turn" });
-  });
+beforeEach(() => {
+  FakePeerConnection.instances = [];
+  FakePeerConnection.behavior = pc => { pc.completeGathering(); };
+  FakePeerConnection.constructError = FakePeerConnection.offerError = null;
+  vi.stubGlobal("RTCPeerConnection", FakePeerConnection);
 });
+afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
+const open = new AbortController().signal;
 
 describe("runSelfCheck", () => {
+  it("classifies the channel's ICE servers without exposing them", async () => {
+    const mode = async (iceServers?: RTCIceServer[]) =>
+      (await runSelfCheck({ channelConnection: "connected", iceServers }, open)).iceGathering.configMode;
+    expect(await mode()).toBe("none");
+    expect(await mode([])).toBe("local-only");
+    expect(await mode([{ urls: "stun:lan-stun.local:3478" }])).toBe("stun");
+    expect(await mode([{ urls: "turn:lan-turn.local:3478" }])).toBe("turn");
+
+    const both = await runSelfCheck({ channelConnection: "connected", iceServers: [
+      { urls: "stun:stun.example.invalid:3478" },
+      { urls: ["turns:turn.example.invalid:5349?transport=tcp"], username: "secret-user", credential: "secret-pass" },
+    ] }, open);
+    expect(both.iceGathering.configMode).toBe("stun-and-turn");
+    expect(JSON.stringify(both)).not.toMatch(/example\.invalid|secret-user|secret-pass|3478|5349/);
+  });
+
   it("keeps the last App port for export without reporting a pending connection after exit", async () => {
-    const scope = { channelConnection: "connected" as const, appPort: 39001, appConnected: false,
-      appControlConnected: false, PeerConnection: null };
-    expect(readPassiveSelfCheck(scope).app.state).toBe("not_connected");
-    expect((await runSelfCheck(scope)).app).toEqual({ status: "not-connected", guideTopic: null });
-    expect((await runSelfCheck({ ...scope, appControlConnected: true })).app.status).toBe("reused-pending");
+    const scope = { channelConnection: "connected" as const, appPort: 39001, appConnected: false, appControlConnected: false };
+    expect((await runSelfCheck(scope, open)).app.status).toBe("not-connected");
+    const pending = await runSelfCheck({ ...scope, appControlConnected: true }, open);
+    expect(pending.app.status).toBe("reused-pending");
+    expect(pending.suggestedTopics).toContain("app");
+    // A lost App is the channel's own error and brings its own guide.
+    expect((await runSelfCheck({ ...scope, channelError: "app_disconnected" }, open)).suggestedTopics).toContain("appConnection");
   });
 
   it("does not start queued requests or an offer after the caller has already closed the check", async () => {
     const controller = new AbortController();
-    const checkSite = vi.fn(async () => true);
-    const checkApp = vi.fn(async () => "reachable" as const);
-    FakePeerConnection.instances = [];
-    FakePeerConnection.constructError = null;
-    const pending = runSelfCheck({
-      channelConnection: "closed", checkSite, checkApp,
-      PeerConnection: FakePeerConnection as unknown as typeof RTCPeerConnection,
-    }, controller.signal);
+    const request = vi.fn();
+    vi.stubGlobal("location", new URL("https://site.invalid"));
+    vi.stubGlobal("fetch", request);
+    const pending = runSelfCheck({ channelConnection: "closed" }, controller.signal);
     controller.abort();
     await expect(pending).rejects.toMatchObject({ name: "AbortError" });
-    expect(checkSite).not.toHaveBeenCalled();
-    expect(checkApp).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalled();
     expect(FakePeerConnection.instances.every(pc => pc.closed && !pc.createdChannels.length)).toBe(true);
   });
 
   it("reuses live channel connection, live App state, and channel ICE servers without adding public servers", async () => {
-    FakePeerConnection.instances = [];
-    FakePeerConnection.constructError = null;
     FakePeerConnection.behavior = (pc) => {
       pc.emitCandidate({ candidate: "candidate:1 1 udp 2122260223 192.168.1.42 54321 typ host", type: "host", protocol: "udp" });
       pc.emitCandidate({ candidate: "candidate:2 1 udp 1686052607 203.0.113.9 62000 typ srflx raddr 192.168.1.42 rport 54321", type: "srflx", protocol: "udp" });
       pc.completeGathering();
     };
-    const checkSite = vi.fn(async () => true);
-    const checkApp = vi.fn(async () => "reachable" as const);
+    const request = vi.fn();
+    vi.stubGlobal("location", new URL("https://site.invalid"));
+    vi.stubGlobal("fetch", request);
     const channelIce: RTCIceServer[] = [{ urls: "stun:selfhosted.invalid:3478" }];
 
     const result = await runSelfCheck({
       channelConnection: "connected",
       appConnected: true,
       iceServers: channelIce,
-      checkSite,
-      checkApp,
-      PeerConnection: FakePeerConnection as unknown as typeof RTCPeerConnection,
-    });
+    }, open);
 
-    expect(checkSite).not.toHaveBeenCalled();
-    expect(checkApp).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalled();
     expect(FakePeerConnection.instances).toHaveLength(1);
     expect(FakePeerConnection.instances[0]!.config?.iceServers).toEqual(channelIce);
     expect(FakePeerConnection.instances[0]!.closed).toBe(true);
     expect(result.channel.siteStatus).toBe("reused-connected");
     expect(result.app.status).toBe("reused-connected");
     expect(result.iceGathering).toEqual({
-      stage: "browser-ice-gathering",
-      configSource: "channel",
       configMode: "stun",
       outcome: "external-candidates",
       observed: { host: true, srflx: true, prflx: false, relay: false, udp: true, tcp: false },
       gatheringComplete: true,
-      guideTopic: null,
     });
+    expect(result.suggestedTopics).toEqual([]);
     expect(JSON.stringify(result)).not.toMatch(/192\.168\.1\.42|203\.0\.113\.9|54321|62000|selfhosted\.invalid/);
 
-    const exported = await exportBrowserDebug();
+    // The clock's own digits can happen to spell a port.
+    const exported = (await exportBrowserDebug()).replace(/"elapsedMs": [\d.e-]+/g, "");
     expect(exported).toContain('"event": "self-check-completed"');
     expect(exported).not.toMatch(/192\.168\.1\.42|203\.0\.113\.9|54321|62000|selfhosted\.invalid/);
   });
 
   it("respects local-only empty iceServers and never injects external STUN servers", async () => {
-    FakePeerConnection.instances = [];
-    FakePeerConnection.constructError = null;
     FakePeerConnection.behavior = (pc) => {
-      // Older engines may omit candidate.type/protocol fields and expose only SDP candidate text.
+      // Older engines expose only the SDP candidate text.
       pc.emitCandidate({ candidate: "candidate:1 1 tcp 1518280447 10.0.0.5 9 typ host tcptype active" });
       pc.completeGathering();
     };
 
-    const result = await runSelfCheck({
-      channelConnection: "connected",
-      iceServers: [],
-      PeerConnection: FakePeerConnection as unknown as typeof RTCPeerConnection,
-    });
+    const result = await runSelfCheck({ channelConnection: "connected", iceServers: [] }, open);
 
     expect(FakePeerConnection.instances[0]!.config?.iceServers).toEqual([]);
-    expect(result.iceGathering.configSource).toBe("channel");
     expect(result.iceGathering.configMode).toBe("local-only");
     expect(result.iceGathering.outcome).toBe("local-candidates-only");
     expect(result.iceGathering.observed).toMatchObject({ host: true, srflx: false, relay: false, tcp: true });
-    expect(result.iceGathering.guideTopic).toBeNull();
+    expect(result.suggestedTopics).toEqual([]);
   });
 
   it("checks same-origin /healthz only when channel is disconnected and gives neutral gathering-incomplete on timeout", async () => {
-    FakePeerConnection.instances = [];
-    FakePeerConnection.constructError = null;
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
+    let external = false;
     FakePeerConnection.behavior = (pc) => {
-      pc.emitCandidate({ candidate: "candidate:1 1 udp 2122260223 192.168.0.2 50000 typ host", type: "host", protocol: "udp" });
-      // Do not complete gathering; let bounded timeout settle cleanly.
+      pc.emitCandidate({ candidate: "candidate:1 1 udp 2122260223 192.168.0.2 50000 typ host" });
+      if (external) pc.emitCandidate({ candidate: "candidate:2 1 udp 1686052607 203.0.113.9 62000 typ srflx raddr 192.168.0.2 rport 50000" });
+      // Do not complete gathering; let the limit answer.
     };
-    const checkSite = vi.fn(async () => true);
+    vi.stubGlobal("location", new URL("https://site.invalid"));
+    const request = vi.fn().mockResolvedValueOnce(new Response("piik-channel")).mockRejectedValueOnce(new Error("offline"));
+    vi.stubGlobal("fetch", request);
+    const answered = vi.fn();
+    const check = () => runSelfCheck({ channelConnection: "closed", iceServers: [{ urls: "stun:configured.invalid:3478" }] }, open);
 
-    const result = await runSelfCheck({
-      channelConnection: "closed",
-      iceServers: [{ urls: "stun:configured.invalid:3478" }],
-      checkSite,
-      iceTimeoutMs: 100,
-      PeerConnection: FakePeerConnection as unknown as typeof RTCPeerConnection,
-    });
-
-    expect(checkSite).toHaveBeenCalledTimes(1);
+    const pending = check();
+    void pending.then(answered);
+    await vi.advanceTimersByTimeAsync(4_999);
+    expect(answered).not.toHaveBeenCalled();
+    await vi.advanceTimersByTimeAsync(1);
+    const result = await pending;
+    expect(request).toHaveBeenCalledTimes(1);
+    expect(request).toHaveBeenCalledWith(new URL("https://site.invalid/healthz"), expect.objectContaining({ credentials: "omit" }));
     expect(FakePeerConnection.instances[0]!.closed).toBe(true);
     expect(result.channel.siteStatus).toBe("responded");
-    expect(result.channel.guideTopic).toBe("site");
     expect(result.iceGathering.outcome).toBe("gathering-incomplete");
     expect(result.iceGathering.gatheringComplete).toBe(false);
-    expect(result.iceGathering.guideTopic).toBeNull();
-    expect(result.suggestedTopics).toContain("site");
-    expect(result.suggestedTopics).not.toContain("strictNat");
-    expect(result.suggestedTopics).not.toContain("webrtcBlocked");
+    expect(result.suggestedTopics).toEqual(["site"]);
 
-    FakePeerConnection.behavior = (pc) => { pc.completeGathering(); };
-    const unreachable = await runSelfCheck({
-      channelConnection: "closed",
-      iceServers: [],
-      checkSite: async () => false,
-      PeerConnection: FakePeerConnection as unknown as typeof RTCPeerConnection,
-    });
-    expect(unreachable.channel.siteStatus).toBe("unreachable");
-    expect(unreachable.channel.guideTopic).toBe("site");
+    // An address found in time counts although gathering never ended.
+    external = true;
+    const found = check();
+    await vi.advanceTimersByTimeAsync(5_000);
+    expect((await found).channel.siteStatus).toBe("unreachable");
+    expect((await found).suggestedTopics).toEqual(["site"]);
+    expect((await found).iceGathering).toMatchObject({ outcome: "external-candidates", gatheringComplete: false });
   });
 
   it("closes RTCPeerConnection immediately and rejects when aborted", async () => {
-    FakePeerConnection.instances = [];
-    FakePeerConnection.constructError = null;
     FakePeerConnection.behavior = () => {};
     const controller = new AbortController();
 
-    const pending = runSelfCheck({
-      launcher: true,
-      iceTimeoutMs: 5_000,
-      PeerConnection: FakePeerConnection as unknown as typeof RTCPeerConnection,
-    }, controller.signal);
+    const pending = runSelfCheck({ channelConnection: "connected" }, controller.signal);
 
     await Promise.resolve();
     controller.abort(new DOMException("Cancelled", "AbortError"));
@@ -276,66 +241,49 @@ describe("runSelfCheck", () => {
     expect(FakePeerConnection.instances[0]!.closed).toBe(true);
   });
 
-  it("cancels immediately when an injected checkApp hangs after ICE completes, and bounds it with timeout preserving other results", async () => {
-    FakePeerConnection.instances = [];
-    FakePeerConnection.constructError = null;
-    FakePeerConnection.behavior = (pc) => {
-      pc.emitCandidate({ candidate: "candidate:1 1 udp 2122260223 192.168.0.5 50000 typ host", type: "host", protocol: "udp" });
-      pc.completeGathering();
-    };
-    const neverSettlingProbe = () => new Promise<"reachable">(() => {});
-
-    // 1) Outer abort must reject immediately even when checkApp ignores AbortSignal and hangs.
-    const abortController = new AbortController();
-    const abortedRun = runSelfCheck({
-      channelConnection: "connected",
-      iceServers: [],
-      checkApp: neverSettlingProbe,
-      probeTimeoutMs: 5_000,
-      PeerConnection: FakePeerConnection as unknown as typeof RTCPeerConnection,
-    }, abortController.signal);
-    await new Promise(resolve => setTimeout(resolve, 10));
-    abortController.abort(new DOMException("Caller aborted", "AbortError"));
-    await expect(abortedRun).rejects.toThrow("Caller aborted");
-
-    // 2) Without abort, bounded probe timeout resolves app as unavailable while preserving channel and ICE results.
-    const timedOutRun = await runSelfCheck({
-      channelConnection: "connected",
-      iceServers: [],
-      checkApp: neverSettlingProbe,
-      probeTimeoutMs: 50,
-      PeerConnection: FakePeerConnection as unknown as typeof RTCPeerConnection,
-    });
-    expect(timedOutRun.channel.siteStatus).toBe("reused-connected");
-    expect(timedOutRun.iceGathering.outcome).toBe("local-candidates-only");
-    expect(timedOutRun.app).toEqual({ status: "unavailable", guideTopic: "appConnection" });
+  it.each(["close", "timeout"])("keeps the site check's cancellation and deadline after ICE completes (%s)", async action => {
+    vi.stubGlobal("location", new URL("https://site.invalid"));
+    const caller = new AbortController();
+    const deadline = new AbortController();
+    const timeout = vi.spyOn(AbortSignal, "timeout").mockReturnValue(deadline.signal);
+    const request = vi.fn((_url: URL, { signal }: { signal: AbortSignal }) => new Promise<Response>((_, reject) => {
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    }));
+    vi.stubGlobal("fetch", request);
+    try {
+      FakePeerConnection.behavior = pc => {
+        pc.emitCandidate({ candidate: "candidate:1 1 udp 2122260223 192.168.0.2 50000 typ host" });
+        pc.completeGathering();
+      };
+      const pending = runSelfCheck({ channelConnection: "closed", iceServers: [] }, caller.signal);
+      await vi.waitFor(() => expect(FakePeerConnection.instances[0]?.closed).toBe(true));
+      expect(request).toHaveBeenCalledTimes(1);
+      expect(timeout).toHaveBeenCalledExactlyOnceWith(5000);
+      if (action === "close") {
+        caller.abort();
+        await expect(pending).rejects.toMatchObject({ name: "AbortError" });
+      } else {
+        deadline.abort();
+        const result = await pending;
+        expect(result.channel.siteStatus).toBe("unreachable");
+        expect(result.app.status).toBe("not-connected");
+        expect(result.iceGathering.outcome).toBe("local-candidates-only");
+      }
+    } finally { timeout.mockRestore(); }
   });
 
-  it("distinguishes ICE setup failure (SyntaxError) from missing RTCPeerConnection", async () => {
-    FakePeerConnection.instances = [];
-    FakePeerConnection.constructError = new SyntaxError("Invalid ICE server URL");
-    const setupFailed = await runSelfCheck({
-      launcher: true,
-      iceServers: [{ urls: "invalid:url" }],
-      PeerConnection: FakePeerConnection as unknown as typeof RTCPeerConnection,
-    });
+  it.each(["constructError", "offerError"] as const)("distinguishes ICE setup failure (%s) from missing RTCPeerConnection", async failure => {
+    FakePeerConnection[failure] = new SyntaxError("Invalid ICE server URL");
+    const setupFailed = await runSelfCheck({ channelConnection: "connected", iceServers: [{ urls: "invalid:url" }] }, open);
     expect(setupFailed.page.webrtc).toBe(true);
-    expect(setupFailed.channel.siteStatus).toBe("not-applicable");
-    expect(setupFailed.app.status).toBe("reused-launcher");
     expect(setupFailed.iceGathering.outcome).toBe("gathering-start-failed");
-    expect(setupFailed.iceGathering.guideTopic).toBeNull();
-    expect(setupFailed.suggestedTopics).not.toContain("webrtcBlocked");
-    expect(setupFailed.suggestedTopics).not.toContain("strictNat");
+    expect(setupFailed.suggestedTopics).toEqual([]);
 
-    FakePeerConnection.constructError = null;
-    const missingWebrtc = await runSelfCheck({
-      launcher: true,
-      PeerConnection: null,
-    });
+    vi.stubGlobal("RTCPeerConnection", undefined);
+    const missingWebrtc = await runSelfCheck({ channelConnection: "connected" }, open);
     expect(missingWebrtc.page.webrtc).toBe(false);
     expect(missingWebrtc.iceGathering.outcome).toBe("webrtc-unavailable");
-    expect(missingWebrtc.iceGathering.guideTopic).toBe("webrtcBlocked");
-    expect(missingWebrtc.suggestedTopics).toContain("webrtcBlocked");
+    expect(missingWebrtc.suggestedTopics).toEqual(["webrtcBlocked"]);
   });
 });
 
@@ -394,8 +342,6 @@ describe("feedback issue URL and copyable summary", () => {
   });
 
   it("formats self-check summary and copyable feedback text cleanly without conflating ICE gathering with playback", async () => {
-    FakePeerConnection.instances = [];
-    FakePeerConnection.constructError = null;
     FakePeerConnection.behavior = (pc) => {
       pc.emitCandidate({ candidate: "candidate:1 1 udp 2122260223 192.168.1.9 50000 typ host", type: "host", protocol: "udp" });
       pc.completeGathering();
@@ -403,33 +349,26 @@ describe("feedback issue URL and copyable summary", () => {
     const selfCheck = await runSelfCheck({
       channelConnection: "connected",
       iceServers: [{ urls: "stun:stun.example.invalid:3478" }],
-      PeerConnection: FakePeerConnection as unknown as typeof RTCPeerConnection,
-    });
+    }, open);
 
     const summary = formatSelfCheckSummary(selfCheck);
     expect(summary).toContain("browser candidates only, not peer connectivity or media playback");
     expect(summary).toContain("outcome=host-only-with-ice");
     expect(summary).not.toMatch(/proxy|vpn|firewall|192\.168\.1\.9|stun\.example\.invalid/i);
 
-    const copyText = formatFeedbackSummary({
+    const issue = {
       version: "v3.2.0",
       client: "browser",
       topic: "picture",
       selfCheck,
       navigator: { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Version/18.2 Safari/605.1.15" },
-    });
-    expect(copyText).toContain("Piik version: v3.2.0");
-    expect(copyText).toContain("OS and browser: macOS / Safari 18");
-    expect(copyText).toContain("Local check summary:");
-    expect(copyText).toContain("outcome=host-only-with-ice");
+    } as const;
+    const copyText = formatFeedbackSummary(issue, key => en[key]!);
+    expect(copyText).toContain("v3.2.0");
+    expect(copyText).toContain("macOS / Safari 18");
+    expect(copyText).toContain(en["report.check.addressesLocalOnly"]);
 
-    const url = new URL(buildBugReportIssueUrl({
-      version: "v3.2.0",
-      client: "browser",
-      topic: "picture",
-      selfCheck,
-      navigator: { userAgent: "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Version/18.2 Safari/605.1.15" },
-    }));
+    const url = new URL(buildBugReportIssueUrl(issue));
     expect(url.searchParams.get("check-summary")).toBe(summary);
     expect(url.href.length).toBeLessThan(1200);
   });

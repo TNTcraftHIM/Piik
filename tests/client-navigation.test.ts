@@ -48,12 +48,11 @@ function mount(navigation: NonNullable<AppDiscovery["navigation"]> = vi.fn(async
   vi.stubGlobal("window", { open });
   const discovery = { navigation, health: vi.fn(), connect: vi.fn(), compatibilityIssue: () => null };
   const onIssue = vi.fn();
-  const onOpen = vi.fn();
-  const render = () => { hooks.index = 0; return OpenInClient({ discovery, targetURL: invitation, active: true, disabled: false, onIssue, onOpen }); };
+  const render = () => { hooks.index = 0; return OpenInClient({ discovery, targetURL: invitation, active: true, onIssue }); };
   const button = buttons(render())[0]!;
   expect(button.props.disabled).toBe(false);
   button.props.onClick!();
-  return { popup, open, discovery, render, onIssue, onOpen };
+  return { popup, open, discovery, render, onIssue };
 }
 
 test("one click hands the original invitation to local confirmation without approving or connecting", async () => {
@@ -70,15 +69,29 @@ test("one click hands the original invitation to local confirmation without appr
   expect(page.discovery.connect).not.toHaveBeenCalled();
   hooks.cleanups.splice(0).forEach(cleanup => cleanup());
   expect(page.popup.close).not.toHaveBeenCalled();
-  // Subsequent opens have a real href, with the same visible action.
-  const link = page.render();
-  expect(link.type).toBe("a");
-  expect(link.props.href).toBe(destination.href);
-  expect(link.props.target).toBe("_blank");
-  expect(page.onOpen).toHaveBeenCalledOnce();
-  link.props.onClick();
-  expect(page.onOpen).toHaveBeenCalledTimes(2);
-  expect(page.discovery.navigation).toHaveBeenCalledOnce();
+});
+
+test("each handoff discovers the current App port and window capability", async () => {
+  const moved = new URL(local);
+  moved.port = String(NATIVE_CLIENT_PORT_START + 2);
+  const navigation = vi.fn()
+    .mockResolvedValueOnce({ url: local, windowNavigation: true })
+    .mockResolvedValueOnce({ url: moved.href, windowNavigation: true })
+    .mockResolvedValueOnce({ url: moved.href, windowNavigation: false });
+  const page = mount(navigation);
+  await settle();
+  const again = () => page.render().props.onClick();
+  again();
+  await settle();
+  const destinations = page.popup.location.replace.mock.calls.map(([url]) => new URL(url));
+  expect(destinations.map(url => url.port)).toEqual([new URL(local).port, moved.port]);
+  expect(new URLSearchParams(destinations[1].hash.slice(1)).get("open")).toBe(invitation);
+  again();
+  await settle();
+  expect(page.onIssue).toHaveBeenLastCalledWith("unsupported");
+  expect(page.popup.location.replace).toHaveBeenCalledTimes(2);
+  expect(page.discovery.connect).not.toHaveBeenCalled();
+  expect(page.discovery.health).not.toHaveBeenCalled();
 });
 
 test("missing native window closes the reserved tab and reports browser availability to the App panel", async () => {
@@ -159,6 +172,18 @@ test.each([true, false])("navigation discovers verified capability without healt
   vi.stubGlobal("fetch", fetcher);
   await expect(channelAppDiscovery.navigation!()).resolves.toEqual({ url: local, windowNavigation });
   expect(fetcher.mock.calls.every(([url]) => url.endsWith("/connect-discovery"))).toBe(true);
+});
+
+test("a handoff from an active connection only probes that App", async () => {
+  vi.stubGlobal("window", { setTimeout, clearTimeout, location: new URL(site) });
+  const selected = NATIVE_CLIENT_PORT_START + 2;
+  const url = `http://127.0.0.1:${selected}/app`;
+  const fetcher = vi.fn(async () => Response.json({
+    service: "piik-app", ...PRODUCT_VERSION, port: selected, connectURL: url, windowNavigation: true,
+  }));
+  vi.stubGlobal("fetch", fetcher);
+  await expect(channelAppDiscovery.navigation!(undefined, selected)).resolves.toEqual({ url, windowNavigation: true });
+  expect(fetcher).toHaveBeenCalledExactlyOnceWith(`http://127.0.0.1:${selected}/connect-discovery`, expect.anything());
 });
 
 test("retiring a captured invitation leaves a newer link in the same room", () => {

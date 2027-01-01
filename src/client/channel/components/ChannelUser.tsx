@@ -1,13 +1,9 @@
-import { memo, useEffect, useState, useSyncExternalStore, type ReactNode } from "react";
-import { RoomQuickReactions } from "../../components/living/RoomQuickReactions";
-import type { RoomInteractionSession } from "../../lib/room-interactions";
-import { memberName } from "../member-name";
+import { memo, useEffect, useState, type ReactNode } from "react";
 import { AudioVolumeMenu } from "../../components/living/AudioVolumeMenu";
-import { AudioVolumeControl } from "../../components/living/AudioVolumeControl";
 import { PawnSvg, type PawnVoice } from "../../components/living/Pawn";
 import { participantColor } from "../../components/living/participant-color";
-import { Btn } from "../../components/living/primitives";
-import { joinSentences, useCopy, type Copy } from "../../ui/copy";
+import { PersonListeningButton } from "../../room-voice/VoiceAudioButtons";
+import { joinItems, joinSentences, useCopy, type Copy } from "../../ui/copy";
 import { ChannelImageDialog } from "./ChannelImageDialog";
 import { Tooltip } from "../../components/living/Tooltip";
 import { Glyph, type GlyphName } from "../../ui/icons";
@@ -16,7 +12,8 @@ import type { ChannelController } from "../types";
 import "./channel-activity-indicators.css";
 import "./channel-user.css";
 
-type PersonActivity = Partial<ParticipantActivity> & { voice?: PawnVoice };
+/** `unheard`: this viewer has paused listening to the person. */
+type PersonActivity = Partial<ParticipantActivity> & { voice?: PawnVoice; unheard?: boolean };
 export type VoicePlaybackControls = Pick<ChannelController, "voicePlaybackByUser" | "setVoiceVolume" | "setVoiceMuted">;
 
 const fileBadges = {
@@ -25,9 +22,10 @@ const fileBadges = {
   both: { icon: "fileTransfer", label: "channel.roomParticipants.sendingAndReceivingFiles" },
 } as const;
 
-export function personVoiceLabel(voice: PawnVoice, { t, lang }: Copy) {
+export function personVoiceLabel(voice: PawnVoice, { t, lang }: Copy, unheard = false) {
   const parts = [t("voice.details.joined"), t(voice.microphone ? "voice.microphoneActive" : "voice.microphoneInactive")];
   if (voice.deafened) parts.push(t("voice.listeningPaused"));
+  if (unheard) parts.push(t("voice.personPaused"));
   return joinSentences(lang, parts);
 }
 
@@ -42,7 +40,7 @@ interface ActivityBadge {
 }
 
 /** Room activity in display order. The couch wears the first badge after the headset. */
-export function personActivityBadges({ voice, controlling, sharing, viewing, failedPictures, sendingFiles, receivingFiles }: PersonActivity, copy: Copy) {
+export function personActivityBadges({ voice, unheard, controlling, sharing, viewing, failedPictures, sendingFiles, receivingFiles }: PersonActivity, copy: Copy) {
   const { t } = copy;
   const badges: ActivityBadge[] = [];
   if (voice) {
@@ -50,9 +48,10 @@ export function personActivityBadges({ voice, controlling, sharing, viewing, fai
       { text: t(voice.microphone ? "voice.microphoneActive" : "voice.microphoneInactive"), tone: voice.microphone ? undefined : "warn" },
     ];
     if (voice.deafened) subs.push({ text: t("voice.listeningPaused"), tone: "warn" });
+    if (unheard) subs.push({ text: t("voice.personPaused"), tone: "warn" });
     badges.push({
       icon: voice.deafened ? "headphonesOff" : voice.microphone ? "microphone" : "microphoneOff",
-      label: personVoiceLabel(voice, copy),
+      label: personVoiceLabel(voice, copy, unheard),
       title: t("voice.details.joined"),
       subs,
       tone: voice.microphone && !voice.deafened ? "live" : undefined,
@@ -75,7 +74,8 @@ export function personActivityBadges({ voice, controlling, sharing, viewing, fai
   }
   if (viewing === "failed" || failedPictures?.length) {
     const alert = viewingAppearance.failed.icon;
-    const label = failedPictures?.length ? joinSentences(copy.lang, failedPictures.map(picture => t("screen.namedPictureFailed", picture)))
+    const label = failedPictures?.length ? joinSentences(copy.lang, failedPictures.map(({ name, title }) => name === undefined
+      ? t("screen.titleFailed", { title }) : t("screen.namedPictureFailed", { name, title })))
       : participantViewingLabel("failed", t);
     badges.push({ icon: viewing === "failed" ? "eye" : alert, status: viewing === "failed" ? alert : undefined, viewing: "failed", label, tone: "bad" });
   }
@@ -118,31 +118,6 @@ export function ChannelActivityIndicators(activity: PersonActivity) {
   </Tooltip>;
 }
 
-type CardPerson = PersonActivity & { userId: string; name: string; avatar?: string; owner?: boolean; channelOwner?: boolean };
-
-export function RoomMemberCard({ id, trigger, person, selfUserId, session, voicePlayback, onPreviewAvatar, onClose }: {
-  id: string; trigger: HTMLButtonElement; person: CardPerson; selfUserId: string | null;
-  session: RoomInteractionSession; voicePlayback?: VoicePlaybackControls; onPreviewAvatar(): void; onClose(): void;
-}) {
-  const state = useSyncExternalStore(session.subscribe, session.getReactionSnapshot, session.getReactionSnapshot);
-  const { volume, muted } = voicePlayback?.voicePlaybackByUser.get(person.userId) ?? { volume: 1, muted: false };
-  return <RoomQuickReactions id={id} trigger={trigger}
-    identity={<div className="lr-person-menu-target">
-      <ChannelUser id={person.userId} name={memberName(person.userId, person.name, true)} avatar={person.avatar}
-        self={person.userId === selfUserId} owner={!!person.owner} channelOwner={!!person.channelOwner} online roomActivity={person}
-        onPreviewAvatar={onPreviewAvatar} />
-    </div>}
-    detail={voicePlayback && person.userId !== selfUserId && <div className="lr-person-listening">
-      <Btn icon={muted ? "speakerOff" : "speaker"} size="dense" quiet title="voice.listenPerson" textTooltip
-        pressed={!muted} onClick={() => voicePlayback.setVoiceMuted(person.userId, !muted)} />
-      <AudioVolumeControl volume={volume} onVolume={value => voicePlayback.setVoiceVolume(person.userId, value)} label="voice.personVolume" compact />
-    </div>}
-    person={{ peerId: person.userId, displayName: memberName(person.userId, person.name) }} selfPeerId={selfUserId}
-    reactionIds={state.reactionIds} canSend={state.canSend}
-    onSend={(reaction, targetUserId) => session.send({ kind: "reaction", reaction, ...(targetUserId ? { targetPeerId: targetUserId } : {}) })}
-    onClose={onClose} />;
-}
-
 export const ChannelUser = memo(function ChannelUser({ id, name, avatar, self, owner, channelOwner = false, online, roomActivity, description, voicePlayback, actions, onPreviewAvatar, onOpenMember }: {
   /** `owner` is the room's creator, who wears the crown; the channel's owner is named beside it. */
   id: string; name: string; self: boolean; owner: boolean; channelOwner?: boolean; online: boolean;
@@ -150,14 +125,14 @@ export const ChannelUser = memo(function ChannelUser({ id, name, avatar, self, o
   avatar?: string; voicePlayback?: VoicePlaybackControls; actions?: ReactNode; onPreviewAvatar?: () => void;
   onOpenMember?(id: string, trigger: HTMLButtonElement): void;
 }) {
-  const { t } = useCopy();
+  const { t, lang } = useCopy();
   const [preview, setPreview] = useState(false);
   useEffect(() => { if (!avatar) setPreview(false); }, [avatar]);
   const previewLabel = t("channel.user.viewAvatar", { name });
   const listen = self ? undefined : voicePlayback;
   const { volume, muted } = listen?.voicePlaybackByUser.get(id) ?? { volume: 1, muted: false };
-  const pawn = <PawnSvg centered color={participantColor(id)} identity={id} avatar={avatar} host={owner} voice={roomActivity?.voice} collaboration={roomActivity?.controlling} />;
-  const roles = [channelOwner && t("channel.user.channelOwner"), owner && t("channel.user.roomOwner")].filter(Boolean).join(" · ");
+  const pawn = <PawnSvg centered color={participantColor(id)} identity={id} avatar={avatar} host={owner} voice={roomActivity?.voice} activity={roomActivity?.controlling ? "mouse" : undefined} />;
+  const roles = joinItems(lang, [...channelOwner ? [t("channel.user.channelOwner")] : [], ...owner ? [t("channel.user.roomOwner")] : []]);
   return <div className={`c3-user${online ? "" : " is-offline"}`} data-user-id={id}>
     <div className="c3-person">
       {onOpenMember ? <button className="c3-person-identity c3-member-trigger" type="button" aria-haspopup="dialog"
@@ -178,8 +153,7 @@ export const ChannelUser = memo(function ChannelUser({ id, name, avatar, self, o
       {(roomActivity || listen || actions) && <div className="c3-person-actions">
         {roomActivity && <ChannelActivityIndicators {...roomActivity} />}
         {listen && <AudioVolumeMenu volume={volume} onVolume={value => listen.setVoiceVolume(id, value)} label="voice.personVolume" heading={name}>
-          <Btn icon={muted ? "speakerOff" : "speaker"} size="dense" quiet title="voice.listenPerson"
-            pressed={!muted} onClick={() => listen.setVoiceMuted(id, !muted)} />
+          <PersonListeningButton muted={muted} size="dense" title="voice.listenPerson" onClick={() => listen.setVoiceMuted(id, !muted)} />
         </AudioVolumeMenu>}
         {actions}
       </div>}

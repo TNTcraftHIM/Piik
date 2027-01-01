@@ -2813,7 +2813,10 @@ async fn app_relay_capacity_confirms_the_native_endpoint_without_changing_the_br
         }
     }
     assert_ne!(native, browser_session);
-    assert_eq!(reply(&mut domain, &mut page).await, json!({"id":"hello","result":{"sessionId":native}}));
+    let admitted = reply(&mut domain, &mut page).await;
+    let instance = Uuid::parse_str(admitted["result"]["diagnosticInstance"].as_str().unwrap()).unwrap();
+    assert_eq!(instance.get_version_num(), 4);
+    assert_eq!(admitted, json!({"id":"hello","result":{"sessionId":native,"diagnosticInstance":instance}}));
     let initial_capacity = initial_control_state(&mut page).await;
     assert_eq!(initial_capacity["sessionId"], native.to_string());
     assert!(initial_capacity["relayOverride"].is_null());
@@ -2839,7 +2842,7 @@ async fn app_relay_capacity_confirms_the_native_endpoint_without_changing_the_br
     page.send(Message::Text(hello.to_string().into()))
         .await
         .unwrap();
-    assert_eq!(reply(&mut domain, &mut page).await, json!({"id":"hello","result":{"sessionId":native}}));
+    assert_eq!(reply(&mut domain, &mut page).await, json!({"id":"hello","result":{"sessionId":native,"diagnosticInstance":instance}}));
     let reconnected_capacity = initial_control_state(&mut page).await;
     assert_eq!(reconnected_capacity["sessionId"], native.to_string());
     assert_eq!(reconnected_capacity["relayOverride"], 3);

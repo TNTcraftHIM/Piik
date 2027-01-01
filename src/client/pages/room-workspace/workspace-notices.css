@@ -1,4 +1,49 @@
-/* The room's notices share one stack in the page flow, so they never cover the picture or each other. */
-.c3-room-notices { flex: none; display: grid; gap: 8px; margin: 12px var(--room-inset, 16px); }
+/* What the page says is a card as wide as its words, at the head of the room. A lasting state of the room takes a line of
+   its own there. What comes and goes floats over the room, so nothing under it moves. */
+.c3-room-notices { --notices-gap: 12px; flex: none; display: grid; justify-items: center; gap: 8px; margin: var(--notices-gap) var(--room-inset, 16px) 0; }
 .c3-room-notices:empty { display: none; }
-.c3-shell[data-sidebars="phone"] .c3-room-notices { margin: 8px var(--room-inset); }
+@container channel-living (height < 520px) {
+  .c3-shell .c3-room-notices { --notices-gap: 8px; gap: 6px; }
+}
+.c3-shell[data-sidebars="phone"] .c3-room-notices { --notices-gap: 8px; }
+.c3-shell[data-sidebars="phone"] .c3-room-notices:not(.is-passing) { margin-block-end: var(--notices-gap); }
+.c3-room-notices.is-passing { position: sticky; z-index: 1; inset-block-start: 0; height: 0; margin-block: 0 calc(-1 * var(--notices-gap)); padding-block-start: var(--notices-gap); pointer-events: none; }
+.c3-room-notices.is-passing > .lr-notice { max-width: min(100%, 560px); pointer-events: auto; box-shadow: var(--panel-shadow); }
+
+/* A request for control: the question and its answers read together. Allowing hands over the mouse and keyboard, so neither
+   answer leads. */
+.lr-notice.is-bar.c3-remote-banner {
+  display: grid;
+  gap: 0;
+  padding: 0;
+  border: 1px solid var(--control-edge);
+  background: var(--surface-floating);
+}
+.c3-remote-banner:focus-visible, .c3-remote-banner-row:focus-visible { outline: 2px solid var(--action); outline-offset: -2px; }
+.c3-remote-banner-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 12px;
+  min-width: 0;
+  padding: 8px 14px;
+}
+.c3-remote-banner-row + .c3-remote-banner-row { border-block-start: 1px solid var(--line); }
+.c3-remote-banner-row > .lr-glyph { flex: none; }
+.c3-remote-banner-row > .lr-notice-message { flex: 1 1 12em; min-width: 0; }
+.c3-remote-banner-row > .lr-notice-actions { flex: none; flex-wrap: wrap; justify-content: flex-end; max-width: 100%; margin-inline-start: auto; }
+
+/* Keep the room and source visible, even when the sentence wraps. Only names truncate. */
+.c3-remote-notice-title { display: block; overflow-wrap: anywhere; }
+.c3-remote-notice-part {
+  display: inline-block;
+  max-width: 12em;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  vertical-align: bottom;
+}
+.c3-remote-notice-quoted { white-space: nowrap; }
+.c3-remote-notice-consent { margin: 2px 0 0; color: var(--muted); }
+/* A failure takes the whole line under the answers, which stay where they were pressed. */
+.c3-remote-banner-row > .c3-settings-error { flex: 1 0 100%; margin: 0; }
