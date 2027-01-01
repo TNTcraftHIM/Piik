@@ -2296,9 +2296,9 @@ impl Channel {
             && projection.views.keys().chain(&projection.relay_session_ids)
                 .any(|s| !self.identity.sessions.contains_key(s))
         {
-            // A turn issued under an earlier presence policy may reveal a departed
-            // reader for the first time. A later input already covers this output.
-            let repair = binding.latest_input(output.revision);
+            // A turn issued under an earlier presence policy can first reveal a
+            // departed reader. Only a later Sync guarantees another projection.
+            let repair = binding.needs_departure_repair(output.revision);
             let mut accepted = self.finish_host_output(id, output.revision, output.reply, false);
             if repair {
                 accepted.repair_input = Some(self.host_input(id, HostAction::Sync, now)?);

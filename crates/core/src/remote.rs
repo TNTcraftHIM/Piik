@@ -25,6 +25,8 @@ pub(crate) struct Binding {
     // A failed link retires routes. A new binding or scope update also retires the previous participant set.
     projection_floor: u64,
     retired_through: u64,
+    // Ordinary inputs may be unsupported and return no projection.
+    latest_sync: u64,
     // Conversation needs a covering read policy after registration or possible revocation.
     read_floor: u64,
     // A private grant is per user, including every socket of that user.
@@ -265,8 +267,8 @@ impl Binding {
         revision <= self.retired_through
     }
 
-    pub(crate) fn latest_input(&self, revision: u64) -> bool {
-        revision == self.revision
+    pub(crate) fn needs_departure_repair(&self, revision: u64) -> bool {
+        self.applied_revision < revision && self.latest_sync <= revision
     }
 
     /// An output at this revision carries routes that no failed link has retired.
@@ -391,6 +393,7 @@ impl Binding {
             revision,
             projection_floor: applied_revision,
             retired_through: 0,
+            latest_sync: 0,
             read_floor: applied_revision,
             pending_revocations: BTreeSet::new(),
             held_conversation: Vec::new(),
@@ -961,6 +964,7 @@ impl RemoteRoom {
                 revision: 0,
                 projection_floor: 0,
                 retired_through: 0,
+                latest_sync: 0,
                 read_floor: 0,
                 pending_revocations: BTreeSet::new(),
                 held_conversation: Vec::new(),
@@ -1260,6 +1264,7 @@ impl RemoteRoom {
         };
         binding.revision += 1;
         match &action {
+            HostAction::Sync => binding.latest_sync = binding.revision,
             HostAction::Revoke { target, .. } => {
                 // A narrow revocation must never relax an earlier room-wide barrier.
                 if self.summary.access == RoomAccess::Private && target.user_id != self.summary.creator_id

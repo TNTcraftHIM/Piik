@@ -3960,6 +3960,11 @@ fn only_scoped_invite_only_writers_skip_outsider_presence() {
 
 #[test]
 fn a_late_full_scope_projection_repairs_only_the_writer_that_needs_it() {
+    check_late_full_scope_projection(false);
+    check_late_full_scope_projection(true);
+}
+
+fn check_late_full_scope_projection(unsupported: bool) {
     use piik_core::{host::RoomSummary, wire::{Command, Request}};
 
     let mut net = core();
@@ -3987,11 +3992,30 @@ fn a_late_full_scope_projection_repairs_only_the_writer_that_needs_it() {
     command(&mut net, owner, json!({"type":"set_room_creation_policy","policy":"invite_only"}));
     let left = net.authority.handle(reader, Request { request_id: None, command: Command::Leave }, 102);
     assert!(!left.events.iter().any(|(_, e)| matches!(e, Event::HostInput { .. })));
+    if unsupported {
+        // A newer command can be rejected by an older writer without projecting anything.
+        let next = json!({"type":"get_room_invite","roomId":id,"requestId":"newer"});
+        let pending = net.authority.handle(owner, Request::parse(&next.to_string()).unwrap(), 103);
+        let input = pending.events.into_iter().find_map(|(_, event)| match event {
+            Event::HostInput { input, .. } => Some(input),
+            _ => None,
+        }).unwrap();
+        let rejected = net.authority.handle(owner, Request { request_id: None,
+            command: Command::HostUnsupported {
+                room_id: id.clone(), binding_id: input.binding_id, revision: input.revision,
+            } }, 104);
+        assert!(matches!(rejected.events.as_slice(),
+            [(_, Event::Reply { request_id, result: ReplyResult::Error { code }, .. })]
+            if request_id == "newer" && code == "unsupported"));
+    }
     let stale = net.authority.handle(owner, Request { request_id: None,
-        command: Command::HostOutput { room_id: id.clone(), output } }, 103);
+        command: Command::HostOutput { room_id: id.clone(), output: output.clone() } }, 105);
     assert_eq!(stale.events.iter().filter(|(_, e)| matches!(e, Event::HostInput { .. })).count(), 1);
     assert!(stale.events.iter().any(|(to, e)| *to == owner && matches!(e,
         Event::HostInput { room_id, input } if room_id == &id && !input.endpoints.contains_key(&peer))));
+    let duplicate = net.authority.handle(owner, Request { request_id: None,
+        command: Command::HostOutput { room_id: id.clone(), output } }, 106);
+    assert!(!duplicate.events.iter().any(|(_, e)| matches!(e, Event::HostInput { .. })));
     net.deliver(stale);
     let current = net.state(owner);
     assert!(current.channel.rooms.iter().any(|r| r.id == id && r.available));

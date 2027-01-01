@@ -261,10 +261,12 @@ fn paused_rooms_release_the_projection_and_preserve_only_confirmed_directory_acc
     check(channel, pending, false);
     assert!(channel.snapshot(outsider).channel.rooms.is_empty());
     let mut retired = channel.remote["room"].clone();
-    retired.retire_session(reader, None, OfflineReason::Disconnected);
+    let mut replies = Vec::new();
+    retired.retire_session(reader, user, false, OfflineReason::Disconnected, &mut replies);
     assert!(!retired.creator_only());
-    retired.retire_session(pending, None, OfflineReason::Disconnected);
-    retired.retire_session(host, None, OfflineReason::Disconnected);
+    retired.retire_session(pending, other, false, OfflineReason::Disconnected, &mut replies);
+    retired.retire_session(host, creator, false, OfflineReason::Disconnected, &mut replies);
+    assert!(replies.is_empty());
     assert!(retired.creator_only());
     channel.remote.get_mut("room").unwrap().bind(host, writer, summary.clone(), None);
     check(channel, reader, false);
