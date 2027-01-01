@@ -538,9 +538,13 @@ struct VideoOutputState {
 }
 
 impl Outgoing {
-    fn sample_video(&self, pair: Uuid, output: Uuid, rid: Option<Rid>, retired: bool) {
+    fn sample_video(
+        &self, pair: Uuid, output: Uuid, rid: Option<Rid>, retired: bool,
+        send_window: Option<crate::diagnostics::VideoSendWindow>,
+    ) {
         let video = self.video_outputs.get(rid.as_deref().unwrap_or(""));
         crate::diagnostics::video_admission(crate::diagnostics::VideoAdmission {
+            send_window,
             pair,
             output,
             rid,
@@ -2489,7 +2493,7 @@ impl Transport {
                 if !out.retired && out.kind == MediaKind::Video {
                     for rid in &out.rids {
                         let count = out.video_outputs.get(rid).map_or(0, |video| video.frames);
-                        out.sample_video(e.handle.pair, id, (!rid.is_empty()).then(|| Rid::from(rid.as_str())), true);
+                        out.sample_video(e.handle.pair, id, (!rid.is_empty()).then(|| Rid::from(rid.as_str())), true, None);
                         crate::diagnostics::video_output_retired(e.handle.pair, id, rid, count, out.since.elapsed());
                     }
                 }
@@ -2680,7 +2684,7 @@ impl Transport {
                 let video = out.video_outputs.entry(rid).or_default();
                 let submitted = write(Instant::now());
                 video.submitted_h264_idrs.record(
-                    &actual_codec.mime_type, keyframe.unwrap_or(false), dimensions, submitted.au_payload_bytes,
+                    &actual_codec.mime_type, keyframe.unwrap_or(false), dimensions, submitted.au_payload_bytes, submitted.elapsed_ms,
                 );
                 video.codec = Some(actual_codec);
                 video.frames += 1;
@@ -3674,16 +3678,14 @@ impl Engine {
                         .unwrap_or(&out.codec)
                         .clone();
                     let video_output = (out.kind == MediaKind::Video).then(|| {
-                        let video = video
+                        video
                             .map(|video| VideoOutput {
                                 frames: video.frames,
                                 dimensions: video.last_submitted.and_then(|sample| sample.last_known_dimensions),
                                 encoder: video.feed.as_ref().and_then(|feed| feed.upgrade())
                                     .and_then(|feed| feed.implementation()),
                             })
-                            .unwrap_or_default();
-                        out.sample_video(self.handle.pair, *id, stats.rid, false);
-                        video
+                            .unwrap_or_default()
                     });
                     let key = (stats.mid, stats.rid);
                     let previous = self.egress_stats.get(&key)
@@ -3697,6 +3699,9 @@ impl Engine {
                                 (stats.timestamp, stats.bytes),
                             )
                         });
+                    if video_output.is_some() {
+                        out.sample_video(self.handle.pair, *id, stats.rid, false, self.video_send_window(out.since, rate));
+                    }
                     let sent = previous.is_some_and(|metric| metric.sent)
                         || rate.is_some_and(|rate| rate.bps > 0);
                     self.egress_stats.insert(key, EgressMetric {
@@ -3979,7 +3984,22 @@ impl Engine {
         }
     }
 
-    fn sender_rates(&self) -> TransportSendRates {
+    fn video_send_window(&self, since: Instant, rate: Option<SendRate>) -> Option<crate::diagnostics::VideoSendWindow> {
+        let rate = rate?;
+        let (window, available_bps) = self.sender_window();
+        if rate.from < since || !rate.within(window?) {
+            return None;
+        }
+        Some(crate::diagnostics::VideoSendWindow {
+            from_elapsed_ms: crate::diagnostics::output_elapsed_ms(since, rate.from),
+            through_elapsed_ms: crate::diagnostics::output_elapsed_ms(since, rate.through),
+            payload_bps: rate.bps,
+            connection_feedback_seen: self.reported,
+            connection_available_bps: available_bps,
+        })
+    }
+
+    fn sender_window(&self) -> (Option<SendRate>, Option<u64>) {
         let connected = self.state.load(Ordering::Acquire) == PeerState::Connected as u8;
         let window = self.send_window.filter(|_| connected);
         // PeerStats owns the current estimate even when TWCC emits no change event.
@@ -3989,6 +4009,11 @@ impl Engine {
             .map(|estimate| estimate.as_f64())
             .filter(|bps| bps.is_finite() && *bps > 0.0)
             .map(|bps| bps as u64);
+        (window, available_bps)
+    }
+
+    fn sender_rates(&self) -> TransportSendRates {
+        let (window, available_bps) = self.sender_window();
         let mut outputs = HashMap::new();
         let mut observed_video = HashSet::new();
         if let Some(window) = window {

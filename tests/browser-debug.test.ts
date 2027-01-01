@@ -1606,7 +1606,10 @@ async function screenSizeTrace() {
     mediaSourceId: "private-source", codecId: "private-codec", timestamp, framesEncoded,
     frameWidth, frameHeight: frameWidth * 9 / 16, targetBitrate: 450_000, qualityLimitationReason: "bandwidth",
   });
-  type Row = Partial<ReturnType<typeof row>> & { id: string; encoderImplementation?: string };
+  type Row = Partial<ReturnType<typeof row>> & {
+    id: string; encoderImplementation?: string; remoteId?: string; localId?: string;
+    roundTripTime?: number; roundTripTimeMeasurements?: number;
+  };
   const sample = (rows: Row[], producer?: string) => {
     const report = new Map<string, object>([["private-source", { type: "media-source", kind: "video", width: 1920, height: 1080 }]]);
     for (const item of rows) report.set(item.id, item);
@@ -1621,6 +1624,45 @@ async function screenSizeTrace() {
     return { events, samples: report.state.find((e: { event: string }) => e.event === "screen-progress").details.samples };
   } };
 }
+
+it("records only fresh RTCP measurements for the matching outgoing screen layer", async () => {
+  const { row, read, sample, history } = await screenSizeTrace();
+  const high = (time: number) => ({ ...row("h", time, 1280), remoteId: "private-report" });
+  const feedback = { id: "private-report", localId: "private-h", type: "remote-inbound-rtp", kind: "video",
+    ssrc: 8675309, timestamp: 90, roundTripTimeMeasurements: 3, roundTripTime: 0.125 };
+  read(high(100), row("q", 100, 320), feedback);
+  read(high(200), feedback); // Same receiver report, not another measurement.
+  read(high(150), { ...feedback, timestamp: 145 }); // Out-of-order send sample.
+  read(high(300), { ...feedback, timestamp: 290, localId: "private-q" });
+  read(high(400), { ...feedback, timestamp: 390, ssrc: 8675310 });
+  read(high(500), { ...feedback, timestamp: 490, kind: "audio" });
+  read(high(600));
+  sample([high(700), { ...feedback, timestamp: 690 }], "private-producer");
+  read(high(800), { ...feedback, timestamp: 810 }); // Future remote clock.
+  read(high(900), { ...feedback, timestamp: 890, roundTripTime: -1, roundTripTimeMeasurements: 1.5 });
+  read(high(1000), { ...feedback, timestamp: 990, roundTripTime: 0, roundTripTimeMeasurements: 4 });
+  const { samples } = await history();
+  expect(samples).toHaveLength(12);
+  expect(samples[0]).toMatchObject({ rtcpRttMeasurements: 3, rtcpRttMs: 125 });
+  for (const entry of samples.slice(1, -1)) expect(entry).toMatchObject({ rtcpRttMeasurements: null, rtcpRttMs: null });
+  expect(samples.at(-1)).toMatchObject({ rtcpRttMeasurements: 4, rtcpRttMs: 0 });
+  expect(JSON.stringify(samples)).not.toMatch(/private-|8675309|8675310/);
+});
+
+it("does not reuse receiver feedback after a source change or a gap in the layer", async () => {
+  const { row, read, interrupt, history } = await screenSizeTrace();
+  const high = (time: number) => ({ ...row("h", time, 1280), remoteId: "report" });
+  const feedback = { id: "report", localId: "private-h", type: "remote-inbound-rtp", kind: "video",
+    ssrc: 8675309, timestamp: 90, roundTripTime: 0.125 };
+  read(high(100), feedback);
+  interrupt();
+  read(high(200), feedback);
+  read(row("q", 300, 320));
+  read(high(400), feedback);
+  read(high(500), { ...feedback, timestamp: 490 });
+  const { samples } = await history();
+  expect(samples.map((entry: { rtcpRttMs: number | null }) => entry.rtcpRttMs)).toEqual([125, null, null, null, 125]);
+});
 
 it("retains screen size transitions per live layer after the ordinary sample window rolls over", async () => {
   const { row, read, history } = await screenSizeTrace();

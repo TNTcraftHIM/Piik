@@ -902,7 +902,8 @@ mod delivery_tests {
             let len = packets.iter().map(|packet| packet.payload.len()).sum::<usize>();
             assert!(len > 0);
             if bytes == idr { payload += len as u64; }
-            totals.record(&codec.mime_type, keyframe, sender.dimensions, len);
+            totals.record(&codec.mime_type, keyframe, sender.dimensions, len, ms);
+            assert_eq!(totals.first_elapsed_ms, Some(490));
             assert_eq!((totals.confirmed, totals.adjacent_pairs, totals.payload_bytes), (confirmed, pairs, payload));
         }
         Ok(())

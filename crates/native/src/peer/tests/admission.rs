@@ -613,6 +613,7 @@ pub async fn run() -> Result<serde_json::Value> {
                     if sample["output"] == retired_output && sample["rid"] == "q"
                         && sample["retired"] == true
                     {
+                        ensure!(sample.get("send_window").is_some_and(serde_json::Value::is_null));
                         let ready = &sample["reader"]["last_ready"];
                         let blocked = &sample["last_blocked"];
                         let submitted = &sample["last_submitted"];

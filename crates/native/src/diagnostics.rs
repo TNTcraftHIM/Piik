@@ -387,17 +387,20 @@ pub(crate) struct VideoSendQueueSample {
 pub(crate) struct SubmittedH264Idrs {
     pub confirmed: u64,
     pub adjacent_pairs: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_elapsed_ms: Option<u64>,
     pub payload_bytes: u64,
     #[serde(skip)]
     previous: bool,
 }
 
 impl SubmittedH264Idrs {
-    pub(crate) fn record(&mut self, mime: &str, keyframe: bool, dimensions: Option<(u32, u32)>, bytes: usize) {
+    pub(crate) fn record(&mut self, mime: &str, keyframe: bool, dimensions: Option<(u32, u32)>, bytes: usize, elapsed_ms: u64) {
         // On a flagged H264 keyframe the packetizer refreshes dimensions only from
         // an IDR with matching parameter sets. A delta can carry old dimensions.
         let confirmed = keyframe && dimensions.is_some() && mime.eq_ignore_ascii_case("video/H264");
         if confirmed {
+            self.first_elapsed_ms.get_or_insert(elapsed_ms);
             self.confirmed += 1;
             self.adjacent_pairs += u64::from(self.previous);
             self.payload_bytes += bytes as u64;
@@ -406,8 +409,19 @@ impl SubmittedH264Idrs {
     }
 }
 
+/// One RID's SDK egress interval. The estimate is shared by the connection.
+#[derive(Clone, Copy, serde::Serialize)]
+pub(crate) struct VideoSendWindow {
+    pub from_elapsed_ms: u64,
+    pub through_elapsed_ms: u64,
+    pub payload_bps: u64,
+    pub connection_feedback_seen: bool,
+    pub connection_available_bps: Option<u64>,
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct VideoAdmission {
+    pub send_window: Option<VideoSendWindow>,
     pub pair: Uuid,
     pub output: Uuid,
     pub rid: Option<str0m::media::Rid>,
@@ -1301,7 +1315,7 @@ impl Snapshot {
                 "pairId":sample.pair,"output":sample.output,
                 "rid":sample.rid.as_deref().unwrap_or(""),"at_ms":at_ms,
                 "output_elapsed_ms":sample.output_elapsed_ms,"admitted_video_aus":sample.admitted_video_aus,
-                "submitted_h264_idrs":sample.submitted_h264_idrs,
+                "submitted_h264_idrs":sample.submitted_h264_idrs,"send_window":sample.send_window,
                 "reader":sample.reader,"last_blocked":sample.last_blocked,
                 "last_submitted":sample.last_submitted,"retired":sample.retired
             })).collect::<Vec<_>>()));
@@ -2111,6 +2125,13 @@ mod tests {
         for tick in 0..720 {
             for output in 0..12 {
                 buffer.sample_video(VideoAdmission {
+                    send_window: (tick > 0).then(|| VideoSendWindow {
+                        from_elapsed_ms: (tick - 1) * 500,
+                        through_elapsed_ms: tick * 500,
+                        payload_bps: 1_600_000,
+                        connection_feedback_seen: true,
+                        connection_available_bps: Some(5_000_000),
+                    }),
                     pair: first,
                     output: Uuid::from_u128(output),
                     rid: None,
@@ -2134,6 +2155,13 @@ mod tests {
             .write_archive(&mut bytes, "test", "revision", "fixture", ExportOptions::default())
             .unwrap();
         let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let first_sample = serde_json::Deserializer::from_reader(archive.by_name("video-admission.ndjson").unwrap())
+            .into_iter::<serde_json::Value>().next().unwrap().unwrap();
+        assert_eq!(first_sample["pairId"], first.to_string());
+        assert_eq!(first_sample["send_window"], serde_json::json!({
+            "from_elapsed_ms": 18_000, "through_elapsed_ms": 18_500, "payload_bps": 1_600_000,
+            "connection_feedback_seen": true, "connection_available_bps": 5_000_000,
+        }));
         let mut text = String::new();
         std::io::Read::read_to_string(&mut archive.by_name("events.ndjson").unwrap(), &mut text)
             .unwrap();

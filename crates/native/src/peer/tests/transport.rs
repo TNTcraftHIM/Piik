@@ -4229,23 +4229,37 @@ async fn sender_rates_require_the_current_path_and_every_output_layer() -> Resul
             timestamp: now + Duration::from_millis(time),
             remote: None,
         });
+        let window = |engine: &Engine, rid: &'static str| {
+            let metric = &engine.egress_stats[&(mid, Some(Rid::from(rid)))];
+            engine.video_send_window(engine.outputs[&output_id].since, metric.rate)
+        };
         engine.event(sample(0, 100, 30001, None));
         assert_eq!(engine.connection_metrics().rtt_ms, Some(12.5));
         engine.event(layer("lo", 0, 100, 1));
         engine.event(layer("hi", 0, 100, 1));
+        assert!(window(engine, "hi").is_none());
         assert!(engine.sender_rates().path.available_bps.is_none());
         engine.event(sample(250, 600, 30001, None));
         assert_eq!(engine.sender_rates().path.sent_bps, Some(16_000));
         assert!(engine.sender_rates().path.available_bps.is_none());
         engine.event(layer("lo", 250, 150, 1));
         engine.event(layer("hi", 250, 150, 1));
+        let startup = window(engine, "hi").unwrap();
+        assert_eq!(startup.payload_bps, 1_600);
+        assert!(!startup.connection_feedback_seen && startup.connection_available_bps.is_none());
         engine.event(RtcEvent::EgressBitrateEstimate(BweKind::Twcc {
             estimate: Bitrate::bps(2_000_000), can_probe: true,
         }));
         engine.event(sample(500, 1_100, 30001, Some(Duration::from_millis(50))));
         engine.event(layer("lo", 500, 200, 2));
+        assert!(window(engine, "hi").is_none());
+        let low = window(engine, "lo").unwrap();
+        assert_eq!((low.from_elapsed_ms, low.through_elapsed_ms, low.payload_bps), (250, 500, 1_600));
+        assert!(low.connection_feedback_seen);
+        assert_eq!(low.connection_available_bps, Some(6_000_000));
         assert!(engine.sender_rates().outputs.is_empty());
         engine.event(layer("hi", 500, 300, 3));
+        assert_eq!(window(engine, "hi").unwrap().payload_bps, 4_800);
         assert_eq!(*bandwidth.borrow(), Estimate::Feedback(2_000_000.0));
         let measured = engine.sender_rates();
         assert_eq!(measured.path.available_bps, Some(6_000_000));
@@ -4266,7 +4280,9 @@ async fn sender_rates_require_the_current_path_and_every_output_layer() -> Resul
         assert_eq!(idle.path.sent_bps, Some(0));
         assert_eq!(idle.outputs.get(&output_id), Some(&0));
         assert!(idle.observed_video.contains(&output_id));
+        assert_eq!(window(engine, "hi").unwrap().payload_bps, 0);
         engine.outputs.get_mut(&output_id).unwrap().since = now + Duration::from_millis(875);
+        assert!(window(engine, "hi").is_none());
         assert!(engine.sender_rates().outputs.is_empty());
         assert!(engine.sender_rates().observed_video.is_empty());
         engine.event(RtcEvent::EgressBitrateEstimate(BweKind::Twcc {
@@ -4274,6 +4290,8 @@ async fn sender_rates_require_the_current_path_and_every_output_layer() -> Resul
         }));
         assert_eq!(engine.sender_rates().path.available_bps, Some(6_000_000));
         engine.event(sample(1000, 2_100, 30002, None));
+        engine.event(layer("hi", 1000, 400, 5));
+        assert!(window(engine, "hi").is_none());
         assert_eq!(engine.sender_rates().path_since, now + Duration::from_secs(1));
         assert!(engine.sender_rates().path.available_bps.is_none());
         assert!(engine.sender_rates().path.sent_bps.is_none());
