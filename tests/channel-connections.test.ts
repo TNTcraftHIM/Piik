@@ -15,7 +15,7 @@ import { say, setCopy, type CopyKey } from "../src/client/ui/copy";
 import type { ChannelRoom } from "../src/client/channel/protocol";
 import type { ChannelController } from "../src/client/channel/types";
 import { mountReactDOM } from "./fixtures/react-dom";
-import { screenAudience, screenDeliveryStatus } from "../src/client/channel/presentation";
+import { roomPeople, roomSessionViewing, screenAudience, screenDeliveryStatus } from "../src/client/channel/presentation";
 
 const t = (key: CopyKey) => key;
 type Mounted = Pick<ReturnType<typeof mountReactDOM>, "container" | "dispatch">;
@@ -458,6 +458,55 @@ describe("channel connection presentation", () => {
       expect(named("av1", ["VP8"], "timeout")).toBeUndefined();
     } finally { vi.unstubAllGlobals(); }
   });
+  it("uses the selected picture on this endpoint while the room still reports the previous delivery", () => {
+    const { state, sessionId, roomId } = channelConnectionPreview("app");
+    const screen = state.publications.find(value => value.kind === "screen")!;
+    state.subscriptions = [screen.id];
+    const old = { sessionId, state: "failed" };
+    const other = { sessionId: "friend", state: "failed" };
+    screen.audience = [old, other];
+    const stage = vi.fn<ChannelController["receiveStage"]>(() => ({ step: "connecting" }));
+    const error = vi.fn<ChannelController["screenPlaybackError"]>(() => undefined);
+    const local = { sessionId, watchPlayers: new Map(), receiveStage: stage, screenPlaybackError: error, ownedScreens: new Set<string>() };
+    const here = () => roomSessionViewing([screen], [], state.subscriptions, local);
+    const people = () => roomPeople(state, roomId, undefined, local);
+    const audience = () => screenAudience(state, screen, undefined, undefined, local);
+    const all = () => [here(), audience().find(person => person.userId === "self-user")?.state,
+      people().find(person => person.userId === "self-user")?.viewing];
+    expect(all()).toEqual(["preparing", "preparing", "preparing"]);
+    stage.mockReturnValue({ step: "ready", flowId: "current" });
+    expect(all()).toEqual(["active", "active", "active"]);
+    expect(people().find(person => person.userId === "self-user")?.failedPictures).toBeUndefined();
+    expect(people().find(person => person.userId === "friend-user")?.failedPictures).toHaveLength(1);
+    expect(audience().find(person => person.userId === "friend-user")?.state).toBe("failed");
+    expect(screen.audience).toEqual([{ sessionId, state: "failed" }, other]);
+    expect(screenDeliveryStatus(screen, sessionId).deliveryFailed).toBe(true);
+    for (const waitingReason of ["codec_unsupported_av1", "video_unavailable", "future_failure"]) {
+      screen.audience = [{ ...old, waitingReason }];
+      expect(all()).toEqual(["failed", "failed", "failed"]);
+    }
+    screen.audience = [old];
+    error.mockReturnValue(3);
+    expect(all()).toEqual(["failed", "failed", "failed"]);
+    error.mockReturnValue(undefined);
+    stage.mockReturnValue({ step: "ready", interrupted: true });
+    expect(all()).not.toContain("active");
+    stage.mockReturnValue({ step: "ready" });
+    local.ownedScreens.add(screen.id);
+    expect(here()).toBe("failed");
+    local.ownedScreens.clear();
+    screen.paused = true;
+    expect(here()).toBe("failed");
+    screen.paused = false;
+    expect(roomSessionViewing([{ ...screen, returning: true }], [], state.subscriptions, local)).toBe("failed");
+    screen.audience = [{ sessionId: "app", state: "failed" }];
+    expect(all()).toEqual([undefined, "failed", "failed"]);
+    screen.audience = [{ sessionId, state: "preparing" }];
+    expect(all()).toEqual(["active", "active", "active"]);
+    state.subscriptions = [];
+    expect(all()).toEqual([undefined, "preparing", "preparing"]);
+  });
+
   it("merges room audience by user without counting publishers, retired identities or relay paths", () => {
     const { state } = channelConnectionPreview("app");
     const publication = state.publications.find(value => value.kind === "screen")!;
@@ -905,12 +954,12 @@ describe("two-layer connection details", () => {
     const pair = state.pairs.find(pair => pair.incoming.some(flow => flow.publicationId === screen.id))!;
     const { root, container } = mountReactDOM();
     Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
-    const summary = async (step: string, pictureFailure?: string) => {
+    const summary = async (step: string, pictureFailure?: string, interrupted?: true) => {
       await act(() => root.render(createElement(ChannelConnections, {
         key: crypto.randomUUID(), roomId, initialSelection: screen.id, pictureFailure: () => pictureFailure,
         channel: {
           state, sessionId, connection: "connected", screenInputs: new Map(), ownedScreens: new Set(), watchPlayers: new Map(),
-          nativePreparation: [], receiveStage: () => ({ step, peerId: pair.peerId }),
+          nativePreparation: [], receiveStage: () => ({ step, peerId: pair.peerId, interrupted }),
           roomTopology: async () => topology, connectionMetrics: async () => ({ samples: [], unavailable: false }),
         } as unknown as ChannelController,
       })));
@@ -931,13 +980,14 @@ describe("two-layer connection details", () => {
       expect(screenAudience(state, screen)[0].unsupportedCodec).toBeUndefined();
       const unavailable = await summary("connected");
       expect(unavailable.textContent).toBe(say("screen.pictureFailed") + say("diagnosis.noPicture"));
-      const tile = (stream?: MediaStream) => renderToStaticMarkup(createElement(ChannelStage, {
+      expect((await summary("ready")).textContent).toBe(unavailable.textContent);
+      const tile = (stream?: MediaStream, step: "connected" | "ready" = "connected") => renderToStaticMarkup(createElement(ChannelStage, {
         companion: "none", theaterId: null, onTheater: vi.fn(), focusedId: null, canSubscribe: true,
         selectedRoomId: roomId, onOpenConnections: vi.fn(), onRetryPicture: vi.fn(),
         sources: [{
           kind: "screen", id: screen.id, userId: "host", name: "Momo", roomId, roomName: "Room",
           source: { kind: "screen", name: null }, title: null, owned: false, localSource: false, audience: [],
-          subscribed: true, paused: false, stage: { step: "connected" }, stream, ...screenDeliveryStatus(screen, sessionId),
+          subscribed: true, paused: false, stage: { step }, stream, ...screenDeliveryStatus(screen, sessionId),
         }],
         onFocus: vi.fn(), onWatch: vi.fn(), onUnwatch: vi.fn(), onPause: vi.fn(), onStop: vi.fn(),
         onPlaybackSettings: vi.fn(), onInputPolicy: vi.fn(), onInputSimultaneous: vi.fn(), onInputShortcut: vi.fn(),
@@ -952,7 +1002,14 @@ describe("two-layer connection details", () => {
       }
       screen.audience = [{ sessionId, state: "failed" }];
       expect(tile()).toContain('data-connection-state="recovering"');
+      expect(tile(undefined, "ready")).not.toContain(say("screen.deliveryRetry"));
+      expect(tile(retained, "ready")).not.toContain('data-connection-state="failed"');
+      expect((await summary("routing")).textContent).toContain(say("connection.status.failed"));
       expect((await summary("connecting")).textContent).toContain(say("connection.status.reconnecting"));
+      expect((await summary("connected")).textContent).toContain(say("connection.status.reconnecting"));
+      // The selected replacement has decoded before the writer learns of its proof.
+      expect((await summary("ready")).getElementsByTagName("strong")[0]!.textContent).toBe(say("connection.status.connected"));
+      expect((await summary("ready", undefined, true)).getElementsByTagName("strong")[0]!.textContent).toBe(say("connection.status.reconnecting"));
       screen.audience = [{ sessionId, state: "failed", waitingReason: "codec_unsupported_av1" }];
       expect(tile()).toContain('data-connection-state="failed"');
       expect(tile(retained)).not.toContain(say("screen.retryPicture"));

@@ -102,11 +102,12 @@ function ScreenWaitActions({ source, canSubscribe, waitingForInput, playbackFail
 }) {
   const stage = source.stage;
   const waiting = !!stage && stage.step !== "ready";
+  const routeFailed = failed && !playbackFailed;
   const slowWait = useScreenStageLongWait(waiting && !failed && canSubscribe ? stage : undefined);
   const retryDisabled = !canSubscribe || source.available === false || source.pending;
   const diagnose = (slow: boolean) => diagnoseChannelFact({
     area: "screen", paused: source.paused,
-    deliveryFailed: source.deliveryFailed, unsupportedCodec: source.unsupportedCodec, waitingForInput, slowWait: slow, playbackError: source.playbackError,
+    deliveryFailed: failed && source.deliveryFailed, unsupportedCodec: source.unsupportedCodec, waitingForInput, slowWait: slow, playbackError: source.playbackError,
   });
   const current = diagnose(slowWait);
   // A wait that goes well asks nothing of the person, so its actions come with the slow line. They keep their place from
@@ -121,9 +122,9 @@ function ScreenWaitActions({ source, canSubscribe, waitingForInput, playbackFail
       onClick={() => onRetryPicture(source.id)} />}
     {help && <PictureDeliveryHelp
       key={source.deliveryScope} diagnosis={diagnosis} admitted={source.pictureAdmitted} playbackFailed={playbackFailed}
-      routeFailed={!playbackFailed && !!source.deliveryFailed} needsAttention={failed || slowWait || later} stage={stage}
+      routeFailed={routeFailed} needsAttention={failed || slowWait || later} stage={stage}
       onRetry={onRetryPicture && retryable && !retryDisabled ? () => onRetryPicture(source.id) : undefined}
-      onOpenRoomRelay={!playbackFailed && source.deliveryFailed ? source.onOpenRoomRelaySettings : undefined}
+      onOpenRoomRelay={routeFailed ? source.onOpenRoomRelaySettings : undefined}
       onConnectApp={source.onConnectApp}
       onOpenConnections={source.roomId === selectedRoomId ? onOpenConnections : undefined} />}
   </div>;
@@ -687,7 +688,8 @@ export function ChannelStage({ companion, theaterId, onTheater, theaterControls,
           const sourceLabel = describePicture(source, t, source.roomName, !waiting && source.localSource && t("screen.localPreview"));
           const picture = waiting ? undefined : pictureState(source);
           const playbackFailed = picture === "playbackFailed", redelivering = picture === "redelivering";
-          const failed = playbackFailed || redelivering || picture === "noRoute";
+          const routeFailed = redelivering || picture === "noRoute";
+          const failed = playbackFailed || routeFailed;
           const waitingForInput = !waiting && !source.localSource && canSubscribe && screenWaitStep(source.stage) === "routing";
           const diagnosis = !waiting && diagnoseChannelFact({ area: "screen", paused: source.paused,
             deliveryFailed: source.deliveryFailed, unsupportedCodec: source.unsupportedCodec, waitingForInput, playbackError: source.playbackError });
@@ -696,7 +698,7 @@ export function ChannelStage({ companion, theaterId, onTheater, theaterControls,
           const retryable = !codecUnsupported && (failed || !waiting && !waitingForInput);
           const comic: ComicKind | undefined = thumbnail || source.hidden || preparing ? undefined : waiting ? (source.recovering ? "recovering" : offered ? undefined : "share-ended")
             : source.pictureFailure ? undefined : source.paused ? "host-paused" : playbackFailed && diagnosis ? "playback-failed"
-            : source.deliveryFailed ? (redelivering ? "recovering" : "route-failed") : !failed && source.stage ? screenStageComic(source.stage) : undefined;
+            : routeFailed ? (redelivering ? "recovering" : "route-failed") : !failed && source.stage ? screenStageComic(source.stage) : undefined;
           const pictured = !waiting && hasPicture(source);
           const canWaitForPicture = !waiting && (source.subscribed || source.stage?.step === "requesting") && !source.owned && !source.localSource && !source.hidden && !thumbnail
             && canSubscribe && source.available !== false && !source.paused && !failed && !source.pictureFailure
@@ -724,7 +726,7 @@ export function ChannelStage({ companion, theaterId, onTheater, theaterControls,
               {source.paused || failed && !redelivering || waitingForInput
                 ? <Glyph name={source.paused ? "pause" : failed ? "x" : "tv"} size={24} /> : <BrandLoader />}
               <span role="status">{source.paused ? t("host.pauseNotice") : playbackMessage ? playbackMessage
-                : source.deliveryFailed ? t(redelivering ? "connection.status.reconnecting" : "screen.deliveryRetry") : source.stage ? <ScreenStageCaption stage={source.stage} playful={!thumbnail} /> : t("screen.connectingPicture")}</span>
+                : routeFailed ? t(redelivering ? "connection.status.reconnecting" : "screen.deliveryRetry") : source.stage ? <ScreenStageCaption stage={source.stage} playful={!thumbnail} /> : t("screen.connectingPicture")}</span>
               {waitActions}
               {source.pictureFailure && <PictureFailure error={source.pictureFailure} onDismiss={source.clearPictureFailure} />}</div>;
           const screen = waiting ? undefined : source;
