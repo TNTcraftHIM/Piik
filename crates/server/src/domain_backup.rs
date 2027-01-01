@@ -238,7 +238,7 @@ pub(super) async fn create_copy(
                 .clients
                 .get(&connection)
                 .ok_or_else(|| creation_error("disconnected"))?;
-            Ok((connection, client.close.subscribe()))
+            Ok((connection, client.output.close.subscribe()))
         },
     )
     .await?;

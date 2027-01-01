@@ -16,12 +16,19 @@ Participants return through the channel URL or a saved bookmark.
 Conversation uses the existing domain WebSocket to reach its current room host.
 Each connection owns its ordered, encoded outgoing queue. The reader commits
 commands in order and can process the next command while its writer drains
-earlier output. While awaiting a hosted room creation or deletion (`CreateRoom`
-or `DeleteRoom`), the Server read loop may buffer bounded read-ahead frames (up
-to 256 frames and `CHANNEL_MESSAGE_BYTES`) and answer only request-ID-bearing
-empty-member liveness probes (`profiles` with `ids: []`, no `after` or `query`)
-out of order ahead of the queued wait; ordinary queries, edits, malformed
-requests, and `Leave` preserve strict connection order. Pending payload stays charged until flushed or discarded.
+earlier output. After admission the Server answers connection checks on the
+socket's existing output queue without waiting for a directory write. Only
+`profiles` with a request ID, an explicit empty `ids` list and no cursor or
+query qualifies. The result is always an empty page. This check says nothing
+about the completion of earlier work.
+
+The reader keeps ordinary commands and error replies in order. It stops
+reading ahead at `Leave`, 16 frames or 64 KiB of queued text. During room
+creation or deletion the limits are 256 frames and `CHANNEL_MESSAGE_BYTES`.
+One whole frame can cross the byte threshold. On end of input, ordinary
+commands already received settle in order. Room operations keep their
+existing handoff and cancellation rules.
+Pending output stays charged until flushed or discarded.
 The per-connection
 allowance follows [NATS max_pending](https://docs.nats.io/reference/config/max_pending);
 exceeding it retires that connection through its existing lifecycle. This is
