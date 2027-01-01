@@ -136,6 +136,11 @@ impl Shared {
     pub(super) fn stopped(&self) -> bool {
         self.stop.borrow().is_some()
     }
+    // The old pipe can still deliver observations while the child is retiring.
+    fn current_child(&self) -> Option<std::sync::MutexGuard<'_, State>> {
+        let state = self.state.lock().ok()?;
+        state.terminal_work(self.stopped()).is_none().then_some(state)
+    }
     fn output(
         &self,
         qpc: i64,
@@ -143,7 +148,7 @@ impl Shared {
         implementation: &mut Option<EncoderImplementation>,
     ) {
         let mut s = self.state.lock().unwrap();
-        if self.stopped() || s.restart.is_some() {
+        if s.terminal_work(self.stopped()).is_some() {
             return;
         }
         // A new child shares the logical feed's clock and consumers, so its
@@ -172,14 +177,7 @@ impl EncodingControl {
         &self,
     ) -> impl Fn() -> Option<EncoderImplementation> + Send + Sync {
         let worker = Arc::downgrade(&self.0);
-        move || {
-            let worker = worker.upgrade()?;
-            let state = worker.state.lock().ok()?;
-            if worker.stopped() || state.restart.is_some() {
-                return None;
-            }
-            state.implementation.clone()
-        }
+        move || worker.upgrade()?.current_child()?.implementation.clone()
     }
 
     /// Reads what has held this encoding's picture down and which child counted it, while the
@@ -188,8 +186,7 @@ impl EncodingControl {
         let worker = Arc::downgrade(&self.0);
         move || {
             let worker = worker.upgrade()?;
-            if worker.stopped() { return None; }
-            let state = worker.state.lock().ok()?;
+            let state = worker.current_child()?;
             Some(super::adaptation::LimitationReading { encoder: state.child, observation: state.limitation? })
         }
     }
@@ -866,6 +863,11 @@ mod tests {
         state().begin_child();
         state().limitation = Some(record);
         let first = read().unwrap();
+        encoding.shared.device_lost(windows::Win32::Graphics::Dxgi::DXGI_ERROR_DEVICE_REMOVED);
+        assert_eq!(read(), None);
+        // A final NeedFrame can still be drained from the retiring child.
+        state().limitation = Some(record);
+        assert_eq!(read(), None);
         // The next child has no record until its first reply. One that has caught up is still its own.
         state().begin_child();
         assert_eq!(read(), None);
