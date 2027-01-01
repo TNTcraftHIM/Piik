@@ -43,7 +43,8 @@ const backupFailure = (unreadable: "backup_file_unreadable" | "attachment_unavai
 
 async function runtime(): Promise<Runtime> {
   const module = await loadRoomHosting();
-  await module.initializeRuntime();
+  // Archive validation uses the writer, file verification uses the participant.
+  await Promise.all([module.initializeRuntime(), module.initializeWriter()]);
   return module;
 }
 

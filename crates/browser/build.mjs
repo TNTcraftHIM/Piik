@@ -1,13 +1,34 @@
-import { spawnSync } from "node:child_process";
+import { spawn, spawnSync } from "node:child_process";
+import { once } from "node:events";
 import { resolve } from "node:path";
+import { createInterface } from "node:readline";
+
 const root = import.meta.dirname;
+// Resolve a relative override from the caller before running Cargo in the crate.
 const target = resolve(process.env.CARGO_TARGET_DIR ?? resolve(root, "target"));
-function run(command, args) {
-  const result = spawnSync(command, args, { stdio: "inherit", windowsHide: true });
+
+async function build(name, directory, features) {
+  const cargo = spawn("cargo", ["+1.91.0", "build", "--locked", "--lib", "--target-dir", directory,
+    "--target", "wasm32-unknown-unknown", "--release", "--message-format=json-render-diagnostics", ...features],
+    { cwd: root, stdio: ["inherit", "pipe", "inherit"], windowsHide: true });
+  let artifact;
+  createInterface({ input: cargo.stdout }).on("line", line => {
+    let message;
+    try { message = JSON.parse(line); }
+    catch { console.log(line); return; }
+    if (message.reason === "compiler-artifact" && message.target.name === "piik_browser") artifact = message;
+  });
+  const [status] = await once(cargo, "close");
+  if (status !== 0) process.exit(status ?? 1);
+  const wasm = artifact?.filenames.find(file => file.endsWith(".wasm"));
+  if (!wasm) throw new Error(`Missing WASM artifact for ${name}`);
+  console.log(`${name} fresh=${artifact.fresh} ${wasm}`);
+  const result = spawnSync(process.env.WASM_BINDGEN ?? "wasm-bindgen", ["--target", "web", "--out-dir",
+    resolve(root, "pkg"), "--out-name", name, wasm], { stdio: "inherit", windowsHide: true });
   if (result.error) throw result.error;
   if (result.status !== 0) process.exit(result.status ?? 1);
 }
-run("cargo", ["+1.91.0", "build", "--locked", "--manifest-path", resolve(root, "Cargo.toml"),
-  "--target-dir", target, "--target", "wasm32-unknown-unknown", "--release"]);
-run(process.env.WASM_BINDGEN ?? "wasm-bindgen", ["--target", "web", "--out-dir", resolve(root, "pkg"),
-  resolve(target, "wasm32-unknown-unknown/release/piik_browser.wasm")]);
+
+// Cargo uses the same cdylib filename for both feature sets. Keep their outputs and fingerprints separate.
+await build("piik_browser", target, []);
+await build("piik_writer", resolve(target, "writer"), ["--features", "writer"]);

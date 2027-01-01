@@ -1759,14 +1759,14 @@ async function roomsAndFiles() {
 
   const historyWindow = created.state.channel.historyWindow;
   const pageSize = await evaluate(0, `(async () => {
-    const { history_page_size } = await import('/crates/browser/pkg/piik_browser.js');
+    const { history_page_size } = await import('/crates/browser/pkg/piik_writer.js');
     return history_page_size();
   })()`);
   // The bulk insert bypasses live delivery. Both readers must leave before it starts.
   await until("both readers have left the private room before history seeding", () => Promise.all([0, 1].map(view)), values =>
     values.every(value => value.state.channel.rooms.some(entry => entry.id === room.id && entry.reading === false)));
   await evaluate(0, `(async () => {
-    const { prepare_confirmation, message_retry_key } = await import('/crates/browser/pkg/piik_browser.js');
+    const { prepare_confirmation, message_retry_key } = await import('/crates/browser/pkg/piik_writer.js');
     const host = ${hook}.session.hosting.host(${JSON.stringify(room.id)});
     const tx = host.db.transaction('messages', 'readwrite');
     const messages = tx.objectStore('messages');

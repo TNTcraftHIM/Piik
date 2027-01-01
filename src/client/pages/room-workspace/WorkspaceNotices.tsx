@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import { Btn, Notice } from "../../components/living/primitives";
 import { ChannelSettingsError } from "../../channel/components/ChannelSettingsDialog";
+import { WriterWait } from "../../channel/components/WriterWait";
 import type { ChannelRoom } from "../../channel/protocol";
 import type { ChannelController } from "../../channel/types";
 import { shareTitles } from "../../channel/presentation";
@@ -42,6 +43,9 @@ export function WorkspaceNotices({ channel, room, overview, connected, connectio
   </div>
   <div className="c3-room-notices is-passing">
     {connection}
+    {connected && !management.newRoom && channel.state?.channel.hostingMode === "lightweight"
+      && (channel.pending.has("create-room") || channel.state.channel.rooms.some(value => value.creatorId === channel.self?.id && !value.available))
+      && <WriterWait />}
     <RemoteControlRequestBanner channel={channel} room={room} overview={overview} connected={connected}
       titles={titles} nameOfRoom={nameOfRoom} nameOfUser={nameOfUser} remoteDecisions={remoteDecisions} />
     {Array.from(stopped.errors, ([key, error]) => <Notice key={key} bar tone="bad" icon="alert" role="group" onDismiss={() => stopped.clearError(key)}

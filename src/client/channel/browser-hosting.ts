@@ -2,6 +2,7 @@ import type { HostedRoom } from "../../../crates/browser/src/hosting-contract";
 import { roomRequestTimeout } from "./channel-requests";
 import { listedRoom } from "./routing-snapshot";
 import { loadRoomHosting, roomDatabaseName } from "./hosting";
+import { abortable } from "../lib/abort-signal";
 import type { ChannelCommand, ChannelSnapshot, RoomSummary } from "./protocol";
 import { roomOpenFailure, type ChannelView, type RoomOpenFailure } from "./types";
 import { debugError, debugEvent, debugOperation, debugSample, registerDebugCollector } from "../lib/debug";
@@ -26,6 +27,25 @@ export interface HostingSession {
   restoreChanged(): void;
   /** Publishes the stored rooms this Browser could not open, and why. */
   failures(failures: ReadonlyMap<string, RoomOpenFailure>): void;
+}
+
+/** A draft waits for the shared writer only as long as this session can
+ *  still submit it. Losing one caller does not cancel another room's load. */
+export async function prepareBrowserWriter(session: Pick<HostingSession, "view"> & {
+  stale(check: () => void): { signal: AbortSignal; dispose(): void };
+}, current: () => void) {
+  const check = () => {
+    current();
+    if (session.view().state?.channel.hostingMode !== "lightweight") throw new Error("hosting_mode_unavailable");
+  };
+  const lifetime = session.stale(check);
+  try {
+    const runtime = await abortable(loadRoomHosting(), lifetime.signal);
+    check();
+    await abortable(runtime.initializeWriter(), lifetime.signal);
+    check();
+    return runtime;
+  } finally { lifetime.dispose(); }
 }
 
 export async function browserRoomStorage(channelId: string, userId: string) {
@@ -245,6 +265,8 @@ export class BrowserHosting {
       catch (error) {
         // A late host_bound can still reach this writer while its siblings recover.
         firstFailure ??= error instanceof Error ? error : new Error("storage_failed");
+        // The writer download is shared. Do not start it again for every saved room.
+        if (error instanceof Error && error.message === "room_writer_unavailable") break;
       }
     }
     if (!current()) return;
@@ -280,6 +302,13 @@ export class BrowserHosting {
     let room: RoomSummary;
     try {
       if (!hosted) {
+        // Welcome already checked the inventory. Direct entry can be on a
+        // different device with the same account and no local copy.
+        if (offline) {
+          const present = await storage.hasRoom(id);
+          if (!current() || !offline() || this.rooms.has(id)) return;
+          if (!present) { this.fail(id); return; }
+        }
         const host = await storage.openExisting(id);
         if (!current()) { await host.close(); return; }
         // A writer installed while the store opened registers its own instance.
@@ -293,6 +322,7 @@ export class BrowserHosting {
     } catch (error) {
       debugError("storage", "room-open-failed", error, { backend: "indexeddb", roomId: id });
       if (!current() || this.rooms.get(id) !== hosted) return;
+      if (error instanceof Error && error.message === "room_writer_unavailable") throw error;
       if (hosted) {
         this.rooms.delete(id);
         await hosted.host.close();

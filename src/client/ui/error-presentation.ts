@@ -96,6 +96,7 @@ const errorRules: readonly [codes: string[] | RegExp, copy: ErrorMessage | Chann
   [["peer_transport_unavailable"], { message: "channel.error.peerTransportUnavailable", topic: "webrtcBlocked" }],
   [["webassembly_unavailable"], "channel.error.webassemblyUnavailable"],
   [["room_runtime_unavailable"], "channel.error.roomRuntimeUnavailable"],
+  [["room_writer_unavailable"], "channel.error.roomWriterUnavailable"],
   [["browser_update_required"], "channel.error.browserUpdateRequired"],
   [["page_update_required"], "channel.error.pageUpdateRequired"],
   [["directory_storage_failed"], "channel.error.directoryStorageFailed"],

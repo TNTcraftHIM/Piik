@@ -22,7 +22,7 @@ import { channelConnectionGraph } from "../src/client/channel/components/channel
 import { sourceActionKey, WatchAddInterrupted, type ChannelController, type ChatSubmission, type SourceTarget } from "../src/client/channel/types";
 import { en } from "../src/client/locales/en";
 import { zh } from "../src/client/locales/zh";
-import { afterEach, beforeAll, beforeEach, expect, test, vi } from "vitest";
+import { afterEach, beforeEach, expect, test, vi } from "vitest";
 import { channelReplyTimeout } from "../src/client/channel/channel-requests";
 import { ChannelConversation } from "../src/client/channel/conversation";
 import { useChannel } from "../src/client/channel/use-channel";
@@ -349,12 +349,6 @@ class ChannelSocket {
     this.onmessage?.({ data: JSON.stringify(event) });
   }
 }
-
-beforeAll(async () => {
-  const core = await import("../crates/browser/pkg/piik_browser.js");
-  const { readFile } = await import("node:fs/promises");
-  await core.default({ module_or_path: await readFile("crates/browser/pkg/piik_browser_bg.wasm") });
-});
 
 const profileVersion = "0".repeat(64);
 beforeEach(() => {
@@ -11529,6 +11523,32 @@ test.each(["slow sibling", "late reply", "closed", "online", "missing reply", "p
     } finally { session.close(); releaseSecond(); vi.useRealTimers(); }
   });
 
+test("reconnecting releases an explicit reopen while a shared writer download is still pending", async () => {
+  const { session, socket } = await setup();
+  vi.stubGlobal("indexedDB", {});
+  let finish!: () => void;
+  const waiting = new Promise<void>(resolve => { finish = resolve; });
+  const close = vi.fn(async () => {});
+  const openExisting = vi.fn(async () => { await waiting; return { close }; });
+  vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ BrowserRoomHost: {
+    storedRoomIds: async () => ["first"], openExisting,
+  } } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
+  try {
+    const state = structuredClone(session.getSnapshot().state!);
+    state.channel.rooms[0].available = false;
+    state.channel.rooms[0].delivery = undefined;
+    socket.receive({ type: "state", state });
+    const opening = session.reopenRoom("first");
+    await vi.waitFor(() => expect(openExisting).toHaveBeenCalledOnce());
+    session.reconnect();
+    await expect(opening).rejects.toThrow("disconnected");
+    expect(session.getSnapshot().pending.has("reopen:first")).toBe(false);
+    finish();
+    await vi.waitFor(() => expect(close).toHaveBeenCalledOnce());
+    expect(ChannelSocket.current.sent.some(command => command.type === "host_register")).toBe(false);
+  } finally { finish(); session.close(); }
+});
+
 test.each(["online", "refused"])("a creator's offline room counts as opening after a Welcome until its restore ends (%s)", async outcome => {
   const room = { ...roomDefaults, id: "first", creatorId: "self", name: "First", icon: "couch", access: "public", hidden: false, hasPassword: false };
   const host = { roomId: room.id, installation: crypto.randomUUID(), summary: () => room, bind: vi.fn(async () => {}), close: vi.fn(async () => {}) };
@@ -11565,7 +11585,9 @@ test("explicit offline room entry reopens only that Browser copy without reconne
   const host = { roomId: room.id, installation: crypto.randomUUID(), summary: () => room, bind: vi.fn(async () => {}), close: vi.fn(async () => {}) };
   const openExisting = vi.fn(async () => host);
   vi.stubGlobal("indexedDB", {});
-  vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ BrowserRoomHost: { storedRoomIds: async () => [], openExisting } } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
+  vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ BrowserRoomHost: {
+    storedRoomIds: async (_db: string, id?: string) => id === room.id ? [room.id] : [], openExisting,
+  } } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
   const { session, socket } = await setup();
   try {
     const state = structuredClone(session.getSnapshot().state!);
@@ -11687,6 +11709,7 @@ test.each(["registered", "retry-registration"])("Browser hosting does not depend
   let storedPolicy: string | undefined;
   vi.stubGlobal("indexedDB", {});
   vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({
+    initializeWriter: async () => {},
     createRoomPolicy: async (input: unknown) => JSON.stringify(input),
     BrowserRoomHost: { storedRoomIds: async () => storedPolicy ? [host.roomId] : [], openExisting: async () => host,
       open: async (_database: string, policy: string) => { storedPolicy = policy; host.roomId = JSON.parse(policy).id; return host; } },
@@ -11792,8 +11815,39 @@ test("room creation uses the declared Browser writer while App control awaits Na
   } finally { session.close(); }
 });
 
+test.each(["download", "mode", "reconnect"] as const)("a browser waits for its writer before reserving a private room (%s)", async failure => {
+  const { session, socket } = await setup(1000, false, "");
+  let release!: () => void;
+  const ready = new Promise<void>(resolve => { release = resolve; });
+  const initializeWriter = vi.fn(async () => {
+    await ready;
+    if (failure === "download") throw new Error("room_writer_unavailable");
+  });
+  vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ initializeWriter } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
+  try {
+    const creating = session.createRoom({ name: "Local", icon: "couch", access: "private", hidden: true, password: "only-local" });
+    await vi.waitFor(() => expect(initializeWriter).toHaveBeenCalledOnce());
+    expect(socket.sent.some(command => command.type === "create_room")).toBe(false);
+    if (failure === "mode") {
+      const state = session.getSnapshot().state!;
+      socket.receive({ type: "state", state: { ...state, channel: { ...state.channel, hostingMode: "hosted" } } });
+    }
+    if (failure === "reconnect") session.reconnect();
+    if (failure === "download") release();
+    await expect(creating).rejects.toThrow({ download: "room_writer_unavailable", mode: "hosting_mode_unavailable", reconnect: "disconnected" }[failure]);
+    expect(session.getSnapshot().pending.has("create-room")).toBe(false);
+    release();
+    await ready;
+    for (const connection of new Set([socket, ChannelSocket.current])) {
+      expect(connection.sent.some(command => command.type === "create_room" || command.type === "cancel_room_creation")).toBe(false);
+    }
+  } finally { release(); session.close(); }
+});
+
 test.each(["lightweight", "hosted"] as const)("room allocation retires a late %s reservation without cancelling a committed room", async hostingMode => {
   const { session, socket } = await setup(1000, false, "");
+  const initializeWriter = vi.fn(async () => {});
+  vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ initializeWriter } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
   const state = session.getSnapshot().state!;
   socket.receive({ type: "state", state: { ...state, channel: { ...state.channel, hostingMode } } });
   vi.useFakeTimers();
@@ -11801,6 +11855,7 @@ test.each(["lightweight", "hosted"] as const)("room allocation retires a late %s
     const creating = session.createRoom({ name: "Late room", icon: "couch", access: "public", hidden: false }).catch(error => error);
     await vi.advanceTimersByTimeAsync(30_001);
     const failure = await creating;
+    expect(initializeWriter).toHaveBeenCalledTimes(hostingMode === "hosted" ? 0 : 1);
     expect(socket.sent.findLast(command => command.type === "create_room")).toMatchObject({ hostingMode });
     expect(failure).toBeInstanceOf(hostingMode === "hosted" ? RoomCreationInterrupted : Error);
     expect(failure.message).toBe(hostingMode === "hosted" ? "room_creation_unconfirmed" : "request_timeout");
@@ -11955,6 +12010,7 @@ test("host binding precedes its first input and a failed binding retires that ho
     close: vi.fn(async () => {}),
   };
   vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({
+    initializeWriter: async () => {},
     createRoomPolicy: async (input: unknown) => JSON.stringify(input),
     BrowserRoomHost: {
       open: async (_database: string, policy: string) => { host.roomId = (JSON.parse(policy) as { id: string }).id; return host; },
@@ -11964,6 +12020,7 @@ test("host binding precedes its first input and a failed binding retires that ho
   const { session, socket } = await setup();
   try {
     const creating = session.createRoom({ name: "Hosted", icon: "couch", access: "public", hidden: false });
+    await vi.waitFor(() => expect(socket.sent.some(command => command.type === "create_room")).toBe(true));
     acceptCreatedRoom(socket);
     void creating.catch(() => {});
     await vi.waitFor(() => expect(socket.sent.some(command => command.type === "host_register")).toBe(true));
@@ -21360,7 +21417,7 @@ async function setupRoomBackup(portable = false, channelOwner: string | null = "
   const open = vi.fn().mockResolvedValueOnce(host).mockResolvedValue(nextHost);
   vi.stubGlobal("indexedDB", {});
   vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({
-    initializeRuntime: async () => {},
+    initializeRuntime: async () => {}, initializeWriter: async () => {},
     attachment_limits: () => JSON.stringify({ maxFileBytes: 1024, maxInlineImageBytes: 65536, maxInlineImageEdge: 1280, maxRetainedBytes: 1024, maxRetainedFiles: 8 }),
     BrowserRoomHost: { storedRoomIds: async () => ["first"], openExisting: open, open, stage: vi.fn(async (_db: string, stagedPolicy: string) => { stage.policy = stagedPolicy; return stage; }) },
   } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
@@ -21916,11 +21973,18 @@ test("room backup exports its actual Browser host snapshot, full nonce/reactions
   } finally { session.close(); }
 });
 
-test("backup failures preserve operation error copy and allow the next valid archive", async () => {
-  const core = await import("../crates/browser/pkg/piik_browser.js");
+async function backupRuntime() {
+  const participant = await import("../crates/browser/pkg/piik_browser.js");
+  const writer = await import("../crates/browser/pkg/piik_writer.js");
   const { readFile } = await import("node:fs/promises");
-  await core.default({ module_or_path: await readFile("crates/browser/pkg/piik_browser_bg.wasm") });
-  vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ ...core, initializeRuntime: async () => {} } as never);
+  await participant.default({ module_or_path: await readFile("crates/browser/pkg/piik_browser_bg.wasm") });
+  await writer.default({ module_or_path: await readFile("crates/browser/pkg/piik_writer_bg.wasm") });
+  return { ...participant, ...writer, initializeRuntime: async () => {}, initializeWriter: async () => {} };
+}
+
+test("backup failures preserve operation error copy and allow the next valid archive", async () => {
+  const core = await backupRuntime();
+  vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue(core as never);
   const metadata: backupArchive.BackupMetadata = { kind: "room_copy", version: 2, authors: {}, retainedFiles: [] };
   const unsupported = { ...metadata, version: 999, futureField: true } as unknown as typeof metadata;
   const zip = await import("@zip.js/zip.js/lib/zip-core-native.js");
@@ -21951,12 +22015,10 @@ test("backup failures preserve operation error copy and allow the next valid arc
 });
 
 test("a copy without room information round-trips real ZIP content and remaps historical identity in Core", async () => {
-  const core = await import("../crates/browser/pkg/piik_browser.js");
-  const { readFile } = await import("node:fs/promises");
-  await core.default({ module_or_path: await readFile("crates/browser/pkg/piik_browser_bg.wasm") });
+  const core = await backupRuntime();
   const { session, snapshot, row, read } = await setupRoomBackup();
   read.mockRestore();
-  vi.mocked(hosting.loadRoomHosting).mockResolvedValue({ ...core, initializeRuntime: async () => {} } as never);
+  vi.mocked(hosting.loadRoomHosting).mockResolvedValue(core as never);
   const author = crypto.randomUUID(), creator = crypto.randomUUID(), messageId = crypto.randomUUID();
   const file = new File(["owned copy bytes"], "owned.txt"), hash = new core.AttachmentHash();
   hash.update(new Uint8Array(await file.arrayBuffer()));
@@ -22043,12 +22105,10 @@ test("a copy without room information round-trips real ZIP content and remaps hi
 });
 
 test.each(["backup", "copy", "copy-with-settings"] as const)("%s without file originals preserves every history row and inline image in the real ZIP", async kind => {
-  const core = await import("../crates/browser/pkg/piik_browser.js");
-  const { readFile } = await import("node:fs/promises");
-  await core.default({ module_or_path: await readFile("crates/browser/pkg/piik_browser_bg.wasm") });
+  const core = await backupRuntime();
   const { session, socket, state, snapshot, row, read } = await setupRoomBackup();
   read.mockRestore();
-  vi.mocked(hosting.loadRoomHosting).mockResolvedValue({ ...core, initializeRuntime: async () => {} } as never);
+  vi.mocked(hosting.loadRoomHosting).mockResolvedValue(core as never);
   const picture = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+a1XcAAAAASUVORK5CYII=";
   const policy = JSON.parse(core.create_room_policy(JSON.stringify({ id: "first", creatorId: crypto.randomUUID(),
     name: "Owned room", icon: "rocket", picture, access: "private", hidden: false })));
@@ -22084,9 +22144,7 @@ test.each(["backup", "copy", "copy-with-settings"] as const)("%s without file or
 });
 
 test("Core archive budget failures stay distinct from malformed retained inventory", async () => {
-  const core = await import("../crates/browser/pkg/piik_browser.js");
-  const { readFile } = await import("node:fs/promises");
-  await core.default({ module_or_path: await readFile("crates/browser/pkg/piik_browser_bg.wasm") });
+  const core = await backupRuntime();
   const limits = JSON.parse(core.attachment_limits());
   const inventory = (sizes: number[]) => sizes.map((size, index) => ({ messageSeq: index + 1,
     attachment: { id: crypto.randomUUID(), name: "owned.bin", size, mediaType: "application/octet-stream", sha256: index.toString(16).padStart(64, "0") } }));
@@ -22254,7 +22312,7 @@ test("room copy preserves the archive conversion failure when staging cleanup re
   } finally { session.close(); }
 });
 
-test("room copy stops when its session reconnects during archive validation", async () => {
+test.each(["reconnect", "change mode"])("room copy stops if its hosting context changes during archive validation (%s)", async change => {
   const { session, socket, stage, read, state, metadata } = await setupRoomBackup();
   try {
     const runtime = await hosting.loadRoomHosting();
@@ -22263,14 +22321,20 @@ test("room copy stops when its session reconnects during archive validation", as
     const copy = { kind: "room_copy", version: 2, authors: {}, retainedFiles: [] } as const;
     read.mockImplementationOnce(async (_blob, visitor) => {
       await visitor?.metadata({ ...copy, retainedFiles: [] });
+      if (change === "change mode") {
+        socket.receive({ type: "state", state: { ...state, channel: { ...state.channel, hostingMode: "hosted" } } });
+        return { ...copy, retainedFiles: [] };
+      }
       socket.close(); session.reconnect();
       const next = ChannelSocket.current; await next.onopen?.();
       next.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint", state });
       return { ...copy, retainedFiles: [] };
     });
-    await expect(session.importRoomCopy(new Blob(), metadata.policy)).rejects.toThrow("disconnected");
+    await expect(session.importRoomCopy(new Blob(), metadata.policy)).rejects.toThrow(change === "reconnect" ? "disconnected" : "hosting_mode_unavailable");
     expect(read).toHaveBeenCalledOnce();
     expect(stage.createRoom).not.toHaveBeenCalled();
+    expect(stage.close).toHaveBeenCalledOnce();
+    expect(socket.sent.some(command => command.type === "create_room")).toBe(false);
     expect(ChannelSocket.current.sent.some(command => command.type === "delete_room" || command.type === "cancel_room_creation")).toBe(false);
   } finally { session.close(); }
 });
@@ -31700,11 +31764,9 @@ test("two blocked file requests leave the pair's control and screen input writab
 });
 
 test.each(["surface", "session"])("export retires the ZIP reader when its %s closes", async owner => {
-  const core = await import("../crates/browser/pkg/piik_browser.js");
-  const { readFile } = await import("node:fs/promises");
-  await core.default({ module_or_path: await readFile("crates/browser/pkg/piik_browser_bg.wasm") });
+  const core = await backupRuntime();
   const { session, snapshot, row } = await setupRoomBackup();
-  vi.mocked(hosting.loadRoomHosting).mockResolvedValue({ ...core, initializeRuntime: async () => {} } as never);
+  vi.mocked(hosting.loadRoomHosting).mockResolvedValue(core as never);
   vi.spyOn(session.attachments, "retained").mockResolvedValue([]);
   const surface = new AbortController();
   const author = crypto.randomUUID();
@@ -32396,10 +32458,12 @@ test("a bare acknowledgement cannot confirm a Watch join without its room clock"
 
 test("a bare acknowledgement rejects an outstanding profile query and room creation", async () => {
   const { session, socket } = await setup();
+  vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ initializeWriter: async () => {} } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
   try {
     socket.autoProfiles = false;
     const profile = session.queryProfiles({ query: "Alice" });
     const creating = session.createRoom({ name: "New", icon: "couch", access: "public", hidden: false });
+    await vi.waitFor(() => expect(socket.sent.some(command => command.type === "create_room")).toBe(true));
     const query = socket.sent.findLast(command => command.type === "profiles")!;
     const create = socket.sent.findLast(command => command.type === "create_room")!;
     socket.receive({ type: "reply", requestId: query.requestId, result: { type: "done" } });

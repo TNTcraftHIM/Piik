@@ -6,13 +6,13 @@ import { debugError, debugOperation } from "../lib/debug";
 import type { ChannelApp } from "./app-link";
 import type { ChannelAttachments } from "./attachments";
 import { prepareHostedRoomArchive, readBackup, roomBackupSignsIn, writeBackup, type BackupMetadata, type RetainedBackupFile } from "./backup-archive";
-import { browserRoomStorage, type BrowserHosting } from "./browser-hosting";
+import { browserRoomStorage, prepareBrowserWriter, type BrowserHosting } from "./browser-hosting";
 import { requestBrowserRoomPersistence } from "./browser-room-persistence";
 import type { ChannelConversation } from "./conversation";
 import type { RetainedFile } from "./file-store";
 import { loadRoomHosting, roomDatabaseName } from "./hosting";
 import { NativeDomainHosting, NativeRoomHosting, roomRestoreRecovery } from "./hosting-api";
-import { can, createRoomCommand, readableRoom, roomSummarySchema, userSchema, type ChannelRequest, type ChannelUser, type RoomSettings, type RoomSummary } from "./protocol";
+import { can, createRoomCommand, readableRoom, roomSummarySchema, userSchema, type ChannelRequest, type ChannelUser, type HostingMode, type RoomSettings, type RoomSummary } from "./protocol";
 import { RoomCreationInterrupted } from "./room-creation";
 import type { ChannelAccount, ChannelActions, ChannelView, HostMediaTarget } from "./types";
 
@@ -54,7 +54,7 @@ export interface RoomArchivesPort {
   browse(roomId: string): void;
   /** The room's read in flight, which settles once the domain answers it. */
   reading(roomId: string): Promise<void> | undefined;
-  allocateRoom(settings: RoomSettings): Promise<{ room: RoomSummary; cancel(): void }>;
+  allocateRoom(settings: RoomSettings, hostingMode: HostingMode): Promise<{ room: RoomSummary; cancel(): void }>;
   loadProfiles(ids: readonly string[]): Promise<ChannelUser[]>;
   /** Aborts when the session releases its resources. */
   lifetime(): AbortSignal;
@@ -355,7 +355,7 @@ export class RoomArchives {
     const current = this.session.context(), state = this.session.view().state!, self = this.session.view().self!;
     if (state.channel.hostingMode === "hosted") return this.importHostedRoomCopy(archive, settings, current);
     const app = this.session.app()?.admittedEndpoint ? this.session.app() : undefined;
-    const runtime = await loadRoomHosting();
+    const runtime = await prepareBrowserWriter(this.session, current);
     const policy = await runtime.createRoomPolicy({ ...settings, id: crypto.randomUUID(), creatorId: self.id });
     current();
     let stage: BrowserRoomStage | undefined;
@@ -374,7 +374,7 @@ export class RoomArchives {
       });
       current();
       if (metadata.kind !== "room_copy" || !stage) throw new Error("expected_room_copy");
-      const { room, cancel } = await this.session.allocateRoom(settings);
+      const { room, cancel } = await this.session.allocateRoom(settings, state.channel.hostingMode);
       cancelReservation = cancel;
       current();
       return await this.installRoomHistory({ kind: "room", version: 4, domainId: state.channel.id,

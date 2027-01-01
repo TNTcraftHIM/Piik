@@ -5,6 +5,7 @@ import { channelErrorPresentation } from "../../ui/error-presentation";
 import { roomRestoreRecovery, type RoomRestoreRecovery } from "../hosting-api";
 import { ChannelAction } from "./ChannelAction";
 import { ChannelSettingsError } from "./ChannelSettingsDialog";
+import { WriterWait } from "./WriterWait";
 import { useSettingsAction, type ClosedFormOutcome } from "../../ui/use-settings-action";
 
 export function RoomRestoreResult({ message, unconfirmed = false, onClose }: {
@@ -110,6 +111,7 @@ export function BackupControls({ target, report, fileOwner, disabled, busy, onEx
         <ChannelAction icon="refresh" danger label={restoreAction} disabled={disabled || busy || !!active} busy={active === "restore"} onClick={() => restore(file)} /></div>
     </div>}
     {message && <p role="status">{t(message)}</p>}
+    {!creation && active && <WriterWait />}
     <ChannelSettingsError error={error} />
   </section>;
 }

@@ -325,6 +325,7 @@ test("a refused installed writer is released so the next Welcome opens the curre
 
 function offlineRoom() {
   const room = { id: "first", creatorId: "self", available: false };
+  const rooms = [room], failures = vi.fn();
   const host = () => ({ roomId: room.id, installation: crypto.randomUUID(), summary: async () => room,
     bind: vi.fn(async () => {}), close: vi.fn(async () => {}) });
   const openExisting = vi.fn(async () => host());
@@ -337,11 +338,69 @@ function offlineRoom() {
   const write = vi.fn(), report = vi.fn();
   let socket = {} as WebSocket;
   const owner = new BrowserHosting({
-    view: () => ({ state: { channel: { id: "site", hostingMode: "lightweight", rooms: [room] } }, self: { id: "self" } }) as unknown as ChannelView,
-    socket: () => socket, request, write, report, restoreChanged: vi.fn(), failures: vi.fn(),
+    view: () => ({ state: { channel: { id: "site", hostingMode: "lightweight", rooms } }, self: { id: "self" } }) as unknown as ChannelView,
+    socket: () => socket, request, write, report, restoreChanged: vi.fn(), failures,
   });
-  return { owner, room, write, report, request, storedRoomIds, openExisting, host, reconnect: () => { socket = {} as WebSocket; } };
+  return { owner, room, rooms, failures, write, report, request, storedRoomIds, openExisting, host, reconnect: () => { socket = {} as WebSocket; } };
 }
+
+test("a failed writer download stops one restore scan without marking rooms unreadable, and entry retries it", async () => {
+  const { owner, room, rooms, request, write, failures, openExisting, storedRoomIds } = offlineRoom();
+  const sibling = { ...room, id: "second" };
+  const visitor = { id: "other", creatorId: "other", available: true };
+  rooms.push(sibling, visitor);
+  storedRoomIds.mockResolvedValue([visitor.id, room.id, sibling.id]);
+  openExisting.mockRejectedValueOnce(new Error("room_writer_unavailable"));
+  try {
+    await owner.restore("session", () => true);
+    expect(owner.restoreFailure).toBe("room_writer_unavailable");
+    expect(openExisting).toHaveBeenCalledExactlyOnceWith(hosting.roomDatabaseName("site", "self"), room.id);
+    expect(failures).not.toHaveBeenCalled();
+    expect(request).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+
+    await owner.reopen(visitor.id, () => true);
+    expect(openExisting).toHaveBeenCalledOnce();
+    openExisting.mockRejectedValueOnce(new Error("room_writer_unavailable"));
+    await expect(owner.reopen(room.id, () => true)).rejects.toThrow("room_writer_unavailable");
+    expect(request).not.toHaveBeenCalled();
+    await owner.reopen(room.id, () => true);
+    expect(owner.restoreFailure).toBeUndefined();
+    expect(openExisting).toHaveBeenCalledTimes(3);
+    expect(request).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ type: "host_register", room }));
+    expect(owner.host(room.id)).toBeDefined();
+    expect(failures).not.toHaveBeenCalled();
+  } finally { owner.release(); }
+});
+
+test.each(["resolve", "reject"])("a writer download from the previous socket cannot replace a resumed host (%s)", async outcome => {
+  const { owner, room, request, write, failures, openExisting, reconnect, host } = offlineRoom();
+  const late = host(), resumed = host();
+  let settle!: () => void;
+  openExisting.mockImplementationOnce(() => new Promise((resolve, reject) => {
+    settle = () => outcome === "resolve" ? resolve(late) : reject(new Error("room_writer_unavailable"));
+  })).mockResolvedValueOnce(resumed);
+  let current = true;
+  try {
+    const restoring = owner.restore("session", () => current);
+    await vi.waitFor(() => expect(openExisting).toHaveBeenCalledOnce());
+    current = false;
+    reconnect();
+    await owner.restore("session", () => true);
+    owner.bound(room.id, "new-binding");
+    settle();
+    await restoring;
+
+    expect(owner.host(room.id, "new-binding")).toBe(resumed);
+    expect(request).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ installation: resumed.installation }));
+    expect(late.close).toHaveBeenCalledTimes(outcome === "resolve" ? 1 : 0);
+    expect(resumed.close).not.toHaveBeenCalled();
+    expect(owner.restoreFailure).toBeUndefined();
+    expect(failures).not.toHaveBeenCalled();
+    expect(write).not.toHaveBeenCalled();
+  } finally { owner.release(); }
+});
+
 
 test.each(["before bind", "idle", "turn", "peer", "quota", "abort", "switch"])(
   "a room database loss withdraws only its current writer (%s)", async mode => {
@@ -559,7 +618,8 @@ test.each(["missing", "damaged", "other-user", "hosted"])("offline room entry pr
   const room = { id: "first", creatorId: mode === "other-user" ? "another" : "self", available: false };
   const openExisting = vi.fn().mockRejectedValue(new Error(mode === "missing" ? "room_not_found" : "unsupported_storage_version"));
   vi.stubGlobal("indexedDB", {});
-  const runtime = vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ BrowserRoomHost: { openExisting } } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
+  const storedRoomIds = vi.fn(async () => mode === "missing" ? [] : [room.id]);
+  const runtime = vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ BrowserRoomHost: { storedRoomIds, openExisting } } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
   const request = vi.fn(), failures = vi.fn();
   const owner = new BrowserHosting({
     view: () => ({ state: { channel: { id: "site", hostingMode: mode === "hosted" ? "hosted" : "lightweight", rooms: [room] } }, self: { id: "self" } }) as unknown as ChannelView,
@@ -570,6 +630,7 @@ test.each(["missing", "damaged", "other-user", "hosted"])("offline room entry pr
   expect(owner.host(room.id)).toBeUndefined();
   if (mode === "damaged") expect(failures).toHaveBeenLastCalledWith(new Map([[room.id, "unsupported_version"]]));
   else expect(failures).not.toHaveBeenCalled();
+  expect(openExisting).toHaveBeenCalledTimes(mode === "damaged" ? 1 : 0);
   expect(runtime).toHaveBeenCalledTimes(mode === "missing" || mode === "damaged" ? 1 : 0);
 });
 

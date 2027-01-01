@@ -149,6 +149,20 @@ describe("verified external static assets", () => {
     expect(calls).toHaveLength(0);
   });
 
+  it.each(["application/wasm", "application/octet-stream", "application/wasm; charset=binary"])(
+    "reads the site's WASM only once for %s", async mime => {
+      const response = new Response(MINIMAL_WASM, { headers: { "Content-Type": mime } });
+      const clone = vi.spyOn(response, "clone");
+      const stream = vi.spyOn(WebAssembly, "compileStreaming");
+      const fetch = vi.fn().mockResolvedValueOnce(response);
+      vi.stubGlobal("fetch", fetch);
+      expect(await compileVerifiedWasm("/assets/mod.wasm")).toBeInstanceOf(WebAssembly.Module);
+      expect(stream).toHaveBeenCalledTimes(mime === "application/wasm" ? 1 : 0);
+      expect(clone).not.toHaveBeenCalled();
+      expect(fetch).toHaveBeenCalledOnce();
+    },
+  );
+
   it("waits for a slow mirror while bytes keep arriving and leaves one that goes silent", async () => {
     vi.useFakeTimers();
     vi.stubGlobal("location", new URL("https://room.trycloudflare.com/"));

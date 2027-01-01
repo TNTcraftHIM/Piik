@@ -1,4 +1,5 @@
 import { hasPeerTransport } from "../webrtc/availability";
+import { abortable } from "../lib/abort-signal";
 import { ByteDelivery } from "./byte-delivery";
 import { can, watchEntryURL, type ChannelRequest } from "./protocol";
 import { PRODUCT_VERSION } from "./product-version";
@@ -310,6 +311,7 @@ export class ChannelSession {
     request: this.request,
     write: command => this.connection.write(command),
     context: () => this.sessionContext(),
+    stale: check => this.abortWhenStale(check),
     stopUnwantedBrowse: roomId => this.reading.stopUnwanted(roomId),
     refused: (roomId, key) => this.onInvitationRefused?.(roomId, key),
     patch: patch => this.patch(patch),
@@ -488,7 +490,7 @@ export class ChannelSession {
     conversation: () => this.conversation,
     browse: roomId => this.browse(roomId),
     reading: roomId => this.reading.get(roomId)?.ready,
-    allocateRoom: settings => this.roomAdmission.allocate(settings),
+    allocateRoom: (settings, mode) => this.roomAdmission.allocate(settings, mode),
     loadProfiles: ids => this.loadProfiles(ids),
     lifetime: () => this.captureLifetime.signal,
   });
@@ -1056,9 +1058,15 @@ export class ChannelSession {
 
   reopenRoom = async (roomId: string): Promise<void> => {
     if (!this.ownOffline(roomId) || this.pendingActions.has(`reopen:${roomId}`)) return;
-    const { sessionId } = this.view, socket = this.connection.socket;
-    const current = () => !this.closed && this.connection.socket === socket && this.view.connection === "connected" && this.view.sessionId === sessionId;
-    const reopening = this.action(`reopen:${roomId}`, () => this.hosting.reopen(roomId, current).then(() => this.online(roomId, current)));
+    const context = this.sessionContext();
+    const lifetime = this.abortWhenStale(() => {
+      if (this.closed) throw new Error("closed");
+      context();
+    });
+    const current = () => !lifetime.signal.aborted;
+    const reopening = this.action(`reopen:${roomId}`, () =>
+      abortable(this.hosting.reopen(roomId, current), lifetime.signal).then(() => this.online(roomId, current)))
+      .finally(lifetime.dispose);
     this.background(`reopen:${roomId}`, reopening, () => this.roomId === roomId);
     await reopening;
   };

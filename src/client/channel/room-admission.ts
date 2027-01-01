@@ -1,10 +1,9 @@
 import { RoomSettingsRejected, type ChannelApp } from "./app-link";
-import { browserRoomStorage, type BrowserHosting } from "./browser-hosting";
+import { browserRoomStorage, prepareBrowserWriter, type BrowserHosting } from "./browser-hosting";
 import { requestBrowserRoomPersistence } from "./browser-room-persistence";
 import { ChannelCommandRejected, canRetryRoomRequest } from "./channel-requests";
-import { loadRoomHosting } from "./hosting";
 import { roomAddress } from "./navigation";
-import { createRoomCommand, refusesReading, type ChannelCommand, type ChannelRequest, type ChannelRoom, type RoomSettings, type RoomSummary } from "./protocol";
+import { createRoomCommand, refusesReading, type ChannelCommand, type ChannelRequest, type ChannelRoom, type HostingMode, type RoomSettings, type RoomSummary } from "./protocol";
 import { RoomCreationInterrupted } from "./room-creation";
 import type { RoomRecovery } from "./room-recovery";
 import type { ChannelView } from "./types";
@@ -34,6 +33,7 @@ export interface RoomAdmissionPort {
   write(command: ChannelCommand): void;
   /** A check that throws once the connection, session, identity or domain it started with changes. */
   context(): () => void;
+  stale(check: () => void): { signal: AbortSignal; dispose(): void };
   /** Stops reading a room this page browsed only to open it, unless the page now wants it. */
   stopUnwantedBrowse(roomId: string): void;
   /** This room's invitation no longer admits the page. */
@@ -169,9 +169,11 @@ export class RoomAdmission {
   };
 
   /** Reserves a room in the domain; cancel releases the reservation while the connection that made it lasts. */
-  async allocate(settings: RoomSettings) {
+  async allocate(settings: RoomSettings, hostingMode: HostingMode) {
     const current = this.session.context(), socket = this.session.socket();
-    const hostingMode = this.session.view().state!.channel.hostingMode, serverHosted = hostingMode === "hosted";
+    // A local draft must never become a server-hosted command while preparing it.
+    if (this.session.view().state!.channel.hostingMode !== hostingMode) throw new Error("hosting_mode_unavailable");
+    const serverHosted = hostingMode === "hosted";
     let room: RoomSummary;
     let dispatched = false;
     try {
@@ -208,7 +210,11 @@ export class RoomAdmission {
     };
     const app = this.session.app()?.admittedEndpoint ? this.session.app() : undefined;
     const current = this.session.context(), state = this.session.view().state!, self = this.session.view().self!;
-    const { room, cancel } = await this.allocate(settings);
+    // Download the writer before reserving a room. A reservation lives with
+    // the session and can survive a reconnect during a long download.
+    const browser = !app && state.channel.hostingMode === "lightweight" ? await prepareBrowserWriter(this.session, current) : undefined;
+    current();
+    const { room, cancel } = await this.allocate(settings, state.channel.hostingMode);
     if (state.channel.hostingMode === "hosted") {
       try { return await open(room.id); }
       catch { throw new RoomCreationInterrupted(room.id, true); }
@@ -224,8 +230,7 @@ export class RoomAdmission {
         current();
         return await open(opened.id);
       }
-      const runtime = await loadRoomHosting();
-      const policy = await runtime.createRoomPolicy({ ...settings, id: room.id, creatorId: self.id });
+      const policy = await browser!.createRoomPolicy({ ...settings, id: room.id, creatorId: self.id });
       current();
       const storage = await browserRoomStorage(state.channel.id, self.id);
       current();

@@ -164,13 +164,13 @@ async function readVerified(target: { url: string; integrity: string; size: numb
 async function compileResponse(response: Response, signal?: AbortSignal): Promise<WebAssembly.Module> {
   if (!response.ok) throw new Error(`Failed to fetch WASM (${response.status})`);
   signal?.throwIfAborted();
-  try {
-    return await WebAssembly.compileStreaming(response.clone());
-  } catch {
-    signal?.throwIfAborted();
-    // A server that labels the file with another type still serves valid bytes.
-    return await WebAssembly.compile(await response.arrayBuffer());
+  // Stream the response once. Cloning leaves a second copy queued while the
+  // compiler reads the first, even when no fallback is needed.
+  if (WebAssembly.compileStreaming && response.headers.get("Content-Type")?.toLowerCase() === "application/wasm") {
+    return WebAssembly.compileStreaming(response);
   }
+  // A server that labels the file with another type can still serve valid bytes.
+  return WebAssembly.compile(await response.arrayBuffer());
 }
 
 /**

@@ -123,3 +123,57 @@ it("does not record a broken Web entry or borrow identity from an orphan script"
     expect(() => recordChannelWeb(root, identity)).toThrow("linked asset is missing");
   } finally { rmSync(root, { recursive: true, force: true }); rmSync(`${root}.build.json`, { force: true }); }
 });
+
+// (module (func (export "name"))) with a single short ASCII export.
+function wasmFunction(name: string) {
+  return Buffer.from([
+    0, 97, 115, 109, 1, 0, 0, 0,
+    1, 4, 1, 0x60, 0, 0, // type () -> ()
+    3, 2, 1, 0, // one function of type 0
+    7, name.length + 4, 1, name.length, ...Buffer.from(name), 0, 0, // export function 0
+    10, 4, 1, 2, 0, 0x0b, // empty function body
+  ]);
+}
+
+it("requires both Piik roles in new Vite output, even with other valid WASM", () => {
+  const root = mkdtempSync(join(tmpdir(), "piik-web-roles-"));
+  try {
+    webFixture(root);
+    const guest = "assets/piik_browser_bg-a1234567.wasm";
+    const writer = "assets/piik_writer_bg-b1234567.wasm";
+    const manifest = {
+      "crates/browser/pkg/piik_browser_bg.wasm": { file: guest },
+    };
+    const save = (entries: object) => writeFileSync(join(root, "vite-manifest.json"), JSON.stringify(entries));
+    const record = () => recordChannelWeb(root, identity);
+    const magic = Buffer.from([0, 97, 115, 109]);
+    const guestBytes = wasmFunction("verify_conversation");
+    const writerBytes = wasmFunction("roomhost_new");
+    writeFileSync(join(root, guest), guestBytes);
+    save(manifest);
+    // Previously issued single-adapter receipts remain reusable.
+    writeFileSync(`${root}.build.json`, JSON.stringify({ ...identity, files: fileRecords(root) }));
+    expect(verifyChannelWeb(root, identity)).toBe(root);
+    expect(record).toThrow("piik_writer_bg");
+    save({ ...manifest, "crates/browser/pkg/piik_writer_bg.wasm": { file: guest } });
+    expect(record).toThrow("piik_writer_bg");
+    save({ ...manifest, "crates/browser/pkg/piik_writer_bg.wasm": { file: writer } });
+    expect(record).toThrow("piik_writer_bg");
+    writeFileSync(join(root, writer), magic);
+    rmSync(join(root, guest));
+    expect(record).toThrow("piik_browser_bg");
+    writeFileSync(join(root, guest), magic);
+    writeFileSync(join(root, "assets/runtime.wasm"), "invalid");
+    expect(record).toThrow("runtime.wasm");
+    writeFileSync(join(root, "assets/runtime.wasm"), magic);
+    expect(record).toThrow(WebAssembly.CompileError);
+    writeFileSync(join(root, guest), writerBytes);
+    writeFileSync(join(root, writer), guestBytes);
+    expect(record).toThrow("verify_conversation");
+    writeFileSync(join(root, guest), guestBytes);
+    expect(record).toThrow("roomhost_new");
+    writeFileSync(join(root, writer), writerBytes);
+    record();
+    expect(verifyChannelWeb(root, identity)).toBe(root);
+  } finally { rmSync(root, { recursive: true, force: true }); rmSync(`${root}.build.json`, { force: true }); }
+});

@@ -329,8 +329,8 @@ test('narrow conversation verification keeps authority required and records clos
 });
 
 test('text pagination, replies and mentions use Core commands and host confirmations', async () => {
-  const rust = await import('../crates/browser/pkg/piik_browser.js');
-  await rust.default({ module_or_path: await readFile('crates/browser/pkg/piik_browser_bg.wasm') });
+  const rust = await import('../crates/browser/pkg/piik_writer.js');
+  await rust.default({ module_or_path: await readFile('crates/browser/pkg/piik_writer_bg.wasm') });
   const { TextParticipant } = await import('../crates/browser/node/text-participant');
   const [host, local, user, owner, binding] = Array.from({ length: 5 }, () => randomUUID());
   const room = new rust.RoomHost(rust.create_room_policy(JSON.stringify({ id: 'room', name: 'Room', icon: 'couch',
@@ -432,8 +432,8 @@ test('text pagination, replies and mentions use Core commands and host confirmat
 });
 
 test('text retries keep one nonce across a lost confirmation and address the current host binding', async () => {
-  const rust = await import('../crates/browser/pkg/piik_browser.js');
-  await rust.default({ module_or_path: await readFile('crates/browser/pkg/piik_browser_bg.wasm') });
+  const rust = await import('../crates/browser/pkg/piik_writer.js');
+  await rust.default({ module_or_path: await readFile('crates/browser/pkg/piik_writer_bg.wasm') });
   const { TextParticipant } = await import('../crates/browser/node/text-participant');
   const [host, local, user, owner] = Array.from({ length: 4 }, () => randomUUID());
   const policy = rust.create_room_policy(JSON.stringify({ id: 'room', name: 'Room', icon: 'couch',
@@ -520,8 +520,8 @@ test('text retries keep one nonce across a lost confirmation and address the cur
 });
 
 test('text message reactions use Core counted-history nonce semantics', async () => {
-  const rust = await import('../crates/browser/pkg/piik_browser.js');
-  await rust.default({ module_or_path: await readFile('crates/browser/pkg/piik_browser_bg.wasm') });
+  const rust = await import('../crates/browser/pkg/piik_writer.js');
+  await rust.default({ module_or_path: await readFile('crates/browser/pkg/piik_writer_bg.wasm') });
   const { TextParticipant } = await import('../crates/browser/node/text-participant');
   const [host, user, owner] = Array.from({ length: 3 }, () => randomUUID());
   let local = randomUUID(), binding = randomUUID(), revision = 0;

@@ -21,6 +21,7 @@ import { ChannelIdentityFields } from "./ChannelIdentity";
 import { ChannelDiagnosisHelp } from "../../components/ChannelDiagnosisHelp";
 import "./channel-room-controls.css";
 import { BackupControls, RoomRestoreResult } from "./BackupControls";
+import { WriterWait } from "./WriterWait";
 import { roomRestoreRecovery, type RoomRestoreRecovery } from "../hosting-api";
 import { messageAuthorName, messageUsers, requiredForwarding } from "../presentation";
 import { useRoomClosure } from "../use-room-closure";
@@ -254,6 +255,7 @@ export function ChannelRoomCreateDialog({ channel, initialInterruption = null, c
   const recovered = interruptedRoomId && connected && readableRoom(channel.state?.channel.rooms, interruptedRoomId)?.available;
   return <ChannelSettingsDialog connection={channel.connection} title={title} compact error={error} onClose={onClose}>
       <div className="c3-settings-panels">
+        {connected && (creation.creating || creation.inspecting || backupBusy) && <WriterWait />}
         {interrupted ? <div className="c3-backup-confirm">
           <p role="status">{recovered ? t("room.create.recovered") : channelErrorPresentation(interrupted.message, t).message}</p>
           {recovered && <ChannelAction icon="couch" primary label={t("room.create.openRecovered")} onClick={() => {

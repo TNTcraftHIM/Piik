@@ -8,6 +8,9 @@ publish = false
 [lib]
 crate-type = ["cdylib"]
 
+[features]
+writer = []
+
 [dependencies]
 piik-core = { path = "../core" }
 uuid = { version = "=1.16.0", features = ["v4", "serde", "js"] }
