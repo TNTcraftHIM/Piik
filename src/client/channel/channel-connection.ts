@@ -15,6 +15,7 @@ const reconnectFloorMs = 500;
 const reconnectCeilingMs = 4_000;
 
 interface WelcomeWait { readonly since: number; woken: boolean }
+type ConnectionLoss = "closed" | "unanswered" | "stalled";
 
 /** One socket's join, which the session builds from the identity it holds as the socket is created. */
 export interface JoinAttempt {
@@ -58,8 +59,10 @@ export class ChannelConnection {
   private welcomedAt?: number;
   /** A reconnect waiting out its delay, which wake() may start at once. */
   private retry: { timer: ReturnType<typeof setTimeout>; connect(): void } | null = null;
-  /** The socket whose liveness checkLiveness() is checking, so one check runs at a time. */
+  /** At most one read probe per socket. */
   private livenessCheck?: WebSocket;
+  /** During backpressure, watch the outstanding sends in place of a read probe. */
+  private queued?: { since: number; bytes: number };
   /** One attempt from its socket to its Welcome. */
   private awaitingWelcome?: WelcomeWait;
   // Live trickle (including an end marker) cannot overtake a queued replay.
@@ -86,6 +89,7 @@ export class ChannelConnection {
   }
 
   private openSocket(socket: WebSocket, attempt: () => JoinAttempt): void {
+    this.clearQueueWait();
     const decoder = new ChannelEventDecoder();
     const join = attempt();
     if (this.socket !== socket) return;
@@ -120,6 +124,7 @@ export class ChannelConnection {
         return;
       }
       if (!event) return;
+      this.clearQueueWait();
       if (event.type === "welcome") {
         this.answersEveryRequest = event.answersEveryRequest === true;
         debugEvent("channel", "connection-welcomed", { waitedMs: this.diagnosticState()?.waitedMs });
@@ -144,10 +149,11 @@ export class ChannelConnection {
 
   /** The current socket is lost, closed or given up: what waited on it fails, the wait shows, and the next attempt
    *  waits out the reconnect delay, which starts again from the first after a connection that lasted. */
-  private lose(cause: "closed" | "unanswered", close?: { code: number; wasClean: boolean }): void {
+  private lose(cause: ConnectionLoss, close?: { code: number; wasClean: boolean }): void {
     this.recordLoss(cause, close);
     // Count only the connection lifetime, excluding recovery and cleanup.
     if (this.welcomedAt !== undefined && performance.now() - this.welcomedAt >= 5_000) this.retryFloorMs = reconnectFloorMs;
+    this.clearQueueWait();
     this.socket = null;
     this.awaitingWelcome = undefined;
     // A listener notified of the loss can immediately close or replace this connection.
@@ -162,7 +168,7 @@ export class ChannelConnection {
   }
 
   /** For the report: a connection that had its Welcome, or an attempt that never got one. */
-  private recordLoss(cause: "closed" | "unanswered" | "replaced", close?: { code: number; wasClean: boolean }): void {
+  private recordLoss(cause: ConnectionLoss | "replaced", close?: { code: number; wasClean: boolean }): void {
     if (this.welcomedAt === undefined) debugEvent("channel", "connection-attempt-failed", { cause, ...close });
     else debugEvent("channel", "connection-lost", { cause, ...close, lastedMs: performance.now() - this.welcomedAt });
   }
@@ -182,7 +188,10 @@ export class ChannelConnection {
   /** True once the open socket accepts the command. The peer has yet to confirm it. */
   write(command: ChannelCommand & { requestId?: string }): boolean {
     if (this.socket?.readyState !== WebSocket.OPEN) return false;
+    // A new send can conceal progress between heartbeats. Compare before adding it, then include its bytes.
+    if (this.queued && this.socket.bufferedAmount < this.queued.bytes) this.clearQueueWait();
     this.socket.send(encodeChannelCommand(command));
+    if (this.queued) this.queued.bytes = this.socket.bufferedAmount;
     if (command.type === "flow_state") {
       const { pairId, flowId, state } = command;
       debugEvent("channel", "flow-state-sent", { pairId, flowId, state });
@@ -280,6 +289,7 @@ export class ChannelConnection {
     if (this.retry) clearTimeout(this.retry.timer);
     this.retry = null;
     const old = this.socket;
+    this.clearQueueWait();
     this.socket = null;
     if (old) this.recordLoss("replaced");
     old?.close();
@@ -307,11 +317,15 @@ export class ChannelConnection {
     this.checkLiveness();
   };
 
-  /** An open connection must answer a read that changes nothing within that read's own deadline, which already allows
-   *  for the server's largest frames ahead of the reply. Frames that keep arriving show only the way down, so a
-   *  connection that leaves the read unanswered is lost and joins again after the reconnect delay. One check runs at a
-   *  time and only while the page is shown, so a timer that a hidden or frozen page fires late condemns nothing; queued
-   *  sends defer it, as the read would only wait behind them. */
+  private clearQueueWait = (): void => {
+    if (!this.queued) return;
+    this.queued = undefined;
+    document.removeEventListener("visibilitychange", this.clearQueueWait);
+  };
+
+  /** A visible page probes an empty queue. For a backed-up socket, allow the same
+   *  reply window for either a received event or bytes leaving the browser queue.
+   *  Once a probe goes out, only its own reply can satisfy it. */
   checkLiveness = (): void => {
     const socket = this.socket;
     if (!socket || document.hidden) return;
@@ -324,7 +338,20 @@ export class ChannelConnection {
       socket.close();
       return;
     }
-    if (this.livenessCheck === socket || this.session.view().connection !== "connected" || socket.bufferedAmount > 0) return;
+    if (this.livenessCheck === socket || this.session.view().connection !== "connected" || socket.readyState !== WebSocket.OPEN) return;
+    const bytes = socket.bufferedAmount;
+    if (bytes > 0) {
+      const now = performance.now();
+      if (!this.queued || bytes < this.queued.bytes) {
+        if (!this.queued) document.addEventListener("visibilitychange", this.clearQueueWait);
+        this.queued = { since: now, bytes };
+      } else if (now - this.queued.since >= channelReplyTimeout) {
+        this.lose("stalled");
+        socket.close();
+      }
+      return;
+    }
+    this.clearQueueWait();
     this.livenessCheck = socket;
     const hiding = new AbortController();
     const hidden = () => { if (document.hidden) hiding.abort(); };
@@ -347,6 +374,7 @@ export class ChannelConnection {
     this.retry = null;
     this.write({ type: "leave" });
     const socket = this.socket;
+    this.clearQueueWait();
     this.socket = null;
     socket?.close();
   }

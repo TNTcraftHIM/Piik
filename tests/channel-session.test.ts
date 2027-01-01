@@ -316,6 +316,8 @@ class ChannelSocket {
   static OPEN = 1;
   static current: ChannelSocket;
   readyState = ChannelSocket.OPEN;
+  bufferedAmount = 0;
+  queueSends = false;
   onopen: (() => void | Promise<void>) | null = null;
   onmessage: ((event: { data: string }) => void) | null = null;
   onclose: ((event: CloseEvent) => void) | null = null;
@@ -326,6 +328,7 @@ class ChannelSocket {
   constructor(_url: URL) { ChannelSocket.current = this; }
   send(data: string): void {
     const command = JSON.parse(data); this.sent.push(command);
+    if (this.queueSends) this.bufferedAmount += new TextEncoder().encode(data).byteLength;
     if (command.type === "profiles" && this.autoProfiles) queueMicrotask(() => this.receive({ type: "reply", requestId: command.requestId, result: { type: "profiles",
       profiles: (command.ids as string[] ?? []).flatMap(id => this.profiles.get(id) ?? []), total: (command.ids as string[] ?? []).filter(id => this.profiles.has(id)).length, nextCursor: null } }));
   }
@@ -632,6 +635,40 @@ test("a server that answers every request leaves its requests without a deadline
   } finally { session.close(); }
 });
 
+test("a visible connection with a stuck send queue cannot leave a Domain read waiting forever", async () => {
+  vi.stubGlobal("document", Object.assign(new EventTarget(), { hidden: false }));
+  const { session, socket } = await setup();
+  const state = structuredClone(session.getSnapshot().state!);
+  socket.autoProfiles = false;
+  try {
+    socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint", answersEveryRequest: true, state });
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"] });
+    let settled = false;
+    void session.loadProfiles(["late"]).catch(() => {}).finally(() => { settled = true; });
+    expect(socket.sent.some(c => c.type === "profiles" && (c.ids as string[]).includes("late"))).toBe(true);
+    socket.bufferedAmount = 1024;
+    const sent = socket.sent.length;
+    session.wake();
+    session.wake();
+    await vi.advanceTimersByTimeAsync(channelReplyTimeout - 1);
+    session.wake();
+    expect(socket.readyState).toBe(ChannelSocket.OPEN);
+    expect(settled).toBe(false);
+    expect(socket.sent.slice(sent).some(c => c.type === "profiles")).toBe(false);
+    await vi.advanceTimersByTimeAsync(1);
+    session.checkLiveness();
+    expect(session.getSnapshot().connection).toBe("reconnecting");
+    await vi.advanceTimersByTimeAsync(1_000);
+    expect(socket.readyState).toBe(3);
+    expect(settled).toBe(true);
+    const next = ChannelSocket.current;
+    expect(next).not.toBe(socket);
+    await next.onopen?.();
+    next.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint", answersEveryRequest: true, state });
+    expect(session.getSnapshot().connection).toBe("connected");
+  } finally { session.close(); vi.useRealTimers(); }
+});
+
 test("a liveness read left unanswered under steady broadcasts loses its socket once, and that socket's late frames change nothing", async () => {
   vi.stubGlobal("document", Object.assign(new EventTarget(), { hidden: false }));
   const { session, socket } = await setup();
@@ -694,6 +731,78 @@ test("a lasting connection given up for an unanswered read joins again after the
     await vi.advanceTimersByTimeAsync(1_000);
     expect(ChannelSocket.current).not.toBe(lasting);
   } finally { session.close(); }
+});
+
+test("queued sends defer liveness without charging progress, background time or a previous socket", async () => {
+  const page = Object.assign(new EventTarget(), { hidden: false });
+  vi.stubGlobal("document", page);
+  const { session, socket } = await setup();
+  const state = structuredClone(session.getSnapshot().state!);
+  socket.bufferedAmount = 1024;
+  const probes = () => socket.sent.filter(c => c.type === "profiles" && !(c.ids as string[]).length);
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"] });
+  try {
+    session.wake();
+    await vi.advanceTimersByTimeAsync(channelReplyTimeout);
+    socket.bufferedAmount = 512;
+    session.checkLiveness();
+    expect(socket.readyState).toBe(ChannelSocket.OPEN);
+    await vi.advanceTimersByTimeAsync(channelReplyTimeout);
+    socket.receive({ type: "state_patch", patch: [{ op: "replace", path: "/channel/name", value: "Alive" }] });
+    session.checkLiveness();
+    expect(session.getSnapshot().state!.channel.name).toBe("Alive");
+    expect(socket.readyState).toBe(ChannelSocket.OPEN);
+    page.hidden = true;
+    page.dispatchEvent(new Event("visibilitychange"));
+    await vi.advanceTimersByTimeAsync(3 * channelReplyTimeout);
+    page.hidden = false;
+    page.dispatchEvent(new Event("visibilitychange"));
+    session.wake();
+    expect(socket.readyState).toBe(ChannelSocket.OPEN);
+    expect(probes()).toHaveLength(0);
+    socket.bufferedAmount = 0;
+    session.wake();
+    session.wake();
+    expect(probes()).toHaveLength(1);
+    await vi.advanceTimersByTimeAsync(0);
+    socket.bufferedAmount = 256;
+    session.wake();
+    await vi.advanceTimersByTimeAsync(channelReplyTimeout);
+    session.reconnect();
+    const next = ChannelSocket.current;
+    await next.onopen?.();
+    next.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint", state });
+    next.bufferedAmount = 256;
+    session.wake();
+    expect(next.readyState).toBe(ChannelSocket.OPEN);
+    expect(session.getSnapshot().connection).toBe("connected");
+  } finally { session.close(); vi.useRealTimers(); }
+});
+
+test("outgoing progress counts even when newer messages grow the send queue", async () => {
+  vi.stubGlobal("document", Object.assign(new EventTarget(), { hidden: false }));
+  const { session, socket } = await setup();
+  socket.autoProfiles = false;
+  socket.queueSends = true;
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+  try {
+    void session.loadProfiles(["first"]).catch(() => {});
+    session.checkLiveness();
+    for (let i = 0; i < 3; i++) {
+      const before = socket.bufferedAmount;
+      await vi.advanceTimersByTimeAsync(channelReplyTimeout);
+      socket.bufferedAmount -= 1;
+      void session.loadProfiles(["more-" + i]).catch(() => {});
+      expect(socket.bufferedAmount).toBeGreaterThan(before);
+      session.checkLiveness();
+      expect(socket.readyState).toBe(ChannelSocket.OPEN);
+    }
+    // New traffic alone must not renew a queue that stops draining.
+    void session.loadProfiles(["last"]).catch(() => {});
+    await vi.advanceTimersByTimeAsync(channelReplyTimeout);
+    session.checkLiveness();
+    expect(session.getSnapshot().connection).toBe("reconnecting");
+  } finally { session.close(); vi.useRealTimers(); }
 });
 
 test("a liveness check replaces only its own unanswered socket, and only while the page is shown", async () => {
