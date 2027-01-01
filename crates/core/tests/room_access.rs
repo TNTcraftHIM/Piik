@@ -3744,6 +3744,79 @@ fn pending_private_entry_retirement(retire_app: bool) {
 }
 
 #[test]
+fn retiring_a_replacement_helper_covers_the_limit_sent_after_socket_recovery() {
+    use piik_core::{host::HostAction, wire::{Command, Request, RoomCreationPolicy}, StandbyScope};
+
+    let mut net = core();
+    net.authority.set_room_creation_policy(RoomCreationPolicy::InviteOnly);
+    net.authority.set_room_scoped_presence(true);
+    net.authority.set_standby_scope(StandbyScope::Room);
+    let [writer, old, new, first, second, outsider] = [(); 6].map(|_| Uuid::new_v4());
+    admit(&mut net, writer, json!({"type":"join","name":"Host"}));
+    let (page, credential, _) = admit(&mut net, old, json!({"type":"join","name":"Reader"}));
+    let [a, b] = [(first, 1), (second, 2)].map(|(socket, limit)| admit(&mut net, socket, json!({
+        "type":"join","name":"App","credential":credential,"appForwardingLimit":limit
+    })).0);
+    admit(&mut net, outsider, json!({"type":"join","name":"Other"}));
+    command(&mut net, old, json!({"type":"set_helper","helperSessionId":a}));
+    let id = room(&mut net, writer, "private", true);
+    let key = invite(&mut net, writer, &id);
+    let parse = |body: Value| Request::parse(&body.to_string()).unwrap();
+    let input = |effects: Effects| effects.events.into_iter().find_map(|(to, e)| match e {
+        Event::HostInput { room_id, input } if to == writer && room_id == id => Some(input),
+        _ => None,
+    }).expect("writer input");
+    let request = parse(json!({"type":"enter_room","roomId":id,"inviteKey":key,"requestId":"old-entry"}));
+    let entry = input(net.authority.handle(old, request, 101));
+    assert_eq!(entry.endpoints[&page].linked_forwarding_limit.unwrap().limit, Some(1));
+    let grant = net.host_turn(&id, entry);
+    assert!(grant.projection.views[&page].reads());
+
+    // Keep all writer outputs in order but withhold them until after the second link is sent.
+    let resume = parse(json!({"type":"join","name":"Reader","credential":credential,"sessionId":page,
+        "major":piik_core::PRODUCT_VERSION.major,"minor":piik_core::PRODUCT_VERSION.minor,"canUsePeerTransport":true}));
+    let joined = net.authority.handle(new, resume, 102);
+    assert!(joined.close.contains(&old));
+    assert_eq!(net.authority.session_for_connection(new), Some(page));
+    let resumed = net.host_turn(&id, input(joined));
+    let link = parse(json!({"type":"set_helper","helperSessionId":b}));
+    let changed = input(net.authority.handle(new, link, 103));
+    assert!(matches!(&changed.action, HostAction::Sync));
+    assert!(grant.revision < resumed.revision && resumed.revision < changed.revision);
+    assert!(!changed.endpoints.contains_key(&b));
+    let limit = changed.endpoints[&page].linked_forwarding_limit.unwrap();
+    assert_eq!((limit.owner, limit.limit), (page, Some(2)));
+    let stale = net.host_turn(&id, changed);
+    let reply = |output| Request { request_id: None, command: Command::HostOutput { room_id: id.clone(), output } };
+    let no_old_reply = |fx: &Effects| assert!(!fx.events.iter().any(|(_, e)| matches!(e,
+        Event::Reply { request_id, .. } if request_id == "old-entry")));
+    for output in [grant, resumed] {
+        let fx = net.authority.handle(writer, reply(output), 104);
+        no_old_reply(&fx);
+        assert!(!fx.events.iter().any(|(_, e)| matches!(e, Event::Error { .. })));
+    }
+    let can_read = |net: &mut RoomNetwork, socket| state(net.authority.announce(), socket)
+        .channel.rooms.iter().any(|r| r.id == id && r.reads());
+    assert!(!can_read(&mut net, new));
+    let left = net.authority.handle(second, parse(json!({"type":"leave"})), 105);
+    assert!(left.close.contains(&second));
+    assert!(left.events.iter().any(|(to, e)| *to == writer && matches!(e, Event::HostInput { .. })),
+        "the writer still has the replacement App's limit after the old connection lost its reply");
+    let cover = input(left);
+    assert!(matches!(&cover.action, HostAction::Sync) && cover.revision > stale.revision);
+    assert!(!cover.endpoints.contains_key(&b));
+    assert!(cover.endpoints.get(&page).is_none_or(|p| p.linked_forwarding_limit.is_none()));
+    no_old_reply(&net.authority.handle(writer, reply(stale), 106));
+    assert!(!can_read(&mut net, new), "the superseded helper input cannot publish the grant");
+    let current = net.host_turn(&id, cover);
+    let accepted = net.authority.handle(writer, reply(current), 107);
+    no_old_reply(&accepted);
+    no_old_reply(&net.deliver(accepted));
+    assert!(can_read(&mut net, new));
+    assert!(!can_read(&mut net, outsider));
+}
+
+#[test]
 fn scoped_writer_recovers_private_grants_and_tracks_queued_entry_and_revocation() {
     use piik_core::wire::{Request, RoomCreationPolicy};
     use std::collections::BTreeSet;

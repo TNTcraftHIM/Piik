@@ -335,11 +335,13 @@ impl Binding {
                 else {
                     return None;
                 };
-                let current = current(context, member);
+                // A successful turn can still authorize the actor or carry its
+                // helper's forwarding limit after the requesting socket is lost.
+                // Keep its context until a projection covers it. Delivery still
+                // belongs exclusively to the original connection.
                 (*revision <= self.applied_revision
-                    || !current
                     || matches!(result, RoomResult::Unknown | RoomResult::Error { .. }))
-                .then_some((*revision, current))
+                .then(|| (*revision, current(context, member)))
             })
             .collect();
         ready
