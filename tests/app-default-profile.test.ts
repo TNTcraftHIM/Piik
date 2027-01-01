@@ -219,7 +219,7 @@ describe("App-default visible profile", () => {
     }
   });
 
-  test("manual updateProfile while deferred /profile GET is pending cancels adoption before channel ack", async () => {
+  test.each(["manual", "summary", "omitted"])("a %s profile change during the App default read prevents adoption", async change => {
     stubStorage();
     vi.spyOn(appLaunch, "clientRuntimePort").mockReturnValue(null);
     let resolveProfile!: (value: appLink.AppDefaultProfile | null) => void;
@@ -268,6 +268,28 @@ describe("App-default visible profile", () => {
       appSocket.receive({ id: appSocket.sent.at(-1)!.id, result: { sessionId: crypto.randomUUID() } });
       await activate;
       await vi.waitFor(() => expect(adoptionSignal).toBeDefined());
+
+      if (change !== "manual") {
+        // Another session changed only the picture while the default read was in flight.
+        const version = "1".repeat(64);
+        siteSocket.receive({ type: "state", state: { ...state, users: [{ id: userId, name: "", version }] } });
+        expect(session.getSnapshot().profiles.has(userId)).toBe(false);
+        if (change === "omitted") {
+          const query = siteSocket.sent.find(cmd => cmd.type === "profiles" && cmd.omitAvatars === true);
+          expect(query).toMatchObject({ ids: [userId] });
+          siteSocket.receive({ type: "reply", requestId: query!.requestId, result: {
+            type: "profiles", profiles: [{ id: userId, name: "", avatar: null, version }],
+            omittedAvatars: [userId], total: 1, nextCursor: null,
+          } });
+          await vi.waitFor(() => expect(session.getSnapshot().profiles.get(userId)?.avatarUnread).toBe("waiting"));
+        }
+        expect(session.getSnapshot().self).toMatchObject({ id: userId, name: "", avatar: null, version });
+        resolveProfile({ name: "Ada", avatar: samplePng });
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(siteSocket.sent.some(cmd => cmd.type === "set_profile")).toBe(false);
+        return;
+      }
 
       // Submit a manual edit while GET /profile is still pending and withhold the channel ack.
       const manualEdit = session.updateProfile({ name: "Manual" });

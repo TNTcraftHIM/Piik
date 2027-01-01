@@ -298,6 +298,9 @@ function ConversationPane({ composers, focused, view, directoryVersion, roomId, 
   const search = useMemo(() => ({ query: queryText ?? "" }), [queryText, queryProfiles, available, directoryVersion]);
   const mentionPage = useProfileDirectory(queryProfiles, queryText !== null && available ? search : null);
   const displayUsers = useMemo(() => messageUsers(users, profiles), [users, profiles]);
+  const authors = useMemo(() => [...new Set(messages.flatMap(message =>
+    message.archivedAuthorName === undefined ? [message.userId] : []))], [messages]);
+  useProfileAvatars(!hidden && !covered && authorized ? authors : undefined, profiles, loadProfiles);
   useEffect(() => {
     setMentionIndex(0);
     void mentionPage.load();

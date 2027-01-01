@@ -11,19 +11,20 @@ declare global {
   interface Window { __channelGate?: { session: ChannelSession; snapshot: () => ReturnType<ChannelSession["getSnapshot"]> } }
 }
 
-/** Directory pages include avatars. Visible rows from live summaries may be outside those pages. */
+/** Reads the names and pictures that the rows in view still lack. */
 export function useProfileAvatars(ids: readonly string[] | undefined, profiles: ChannelController["profiles"] | undefined,
   loadProfiles: ChannelController["loadProfiles"] | undefined) {
   const pending = useRef<{ next?: () => void } | null>(null);
   useEffect(() => {
     if (!ids || !profiles || !loadProfiles) return;
+    const inView = new AbortController();
     // Keep only the latest visible set while a batch is in flight.
     const readVisible = () => {
-      const missing = ids.filter(id => !profiles.has(id));
+      const missing = ids.filter(id => !profiles.has(id) || profiles.get(id)?.avatarUnread === "waiting");
       if (!missing.length) return;
       const read: { next?: () => void } = {};
       pending.current = read;
-      void loadProfiles(missing).catch(() => {}).finally(() => {
+      void loadProfiles(missing, inView.signal).catch(() => {}).finally(() => {
         pending.current = null;
         read.next?.();
       });
@@ -33,7 +34,7 @@ export function useProfileAvatars(ids: readonly string[] | undefined, profiles: 
     } else {
       readVisible();
     }
-    return () => { if (pending.current) pending.current.next = undefined; };
+    return () => { inView.abort(); if (pending.current) pending.current.next = undefined; };
   }, [ids, profiles, loadProfiles]);
 }
 
@@ -276,7 +277,7 @@ export function useChannel(initialSession?: ChannelSession, onInvitationRefused?
     setScreenBufferTarget: session.setScreenBufferTarget,
     loadRemovableRooms: session.loadRemovableRooms,
     revokeRoomRestore: session.revokeRoomRestore,
-    queryProfiles: session.queryProfiles, loadProfiles: session.loadProfiles,
+    queryProfiles: session.queryProfiles, profileNames: session.profileNames, loadProfiles: session.loadProfiles,
     setConversationPopout: session.setConversationPopout,
     setFeedbackSound: session.setFeedbackSound, previewFeedbackSound: session.previewFeedbackSound,
     setFeedbackClip: session.setFeedbackClip,

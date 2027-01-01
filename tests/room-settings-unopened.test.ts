@@ -37,7 +37,7 @@ test("a closed room's page and its settings give the reason its server gives", a
     can: ["read", "manage", "remove"], available: false, fileActivity: [], participantSessionIds: [], lastMessageSeq: 0,
     hidden: false, voiceBitrate: 64000, relayCapacity: 2, relayOverride: null, reading: false, capabilities: { attachments: true } } as ChannelRoom;
   const channel = { connection: "connected", sessionId: "page", self: { id: "self", name: "Me" }, pending: new Set(), profiles: new Map(), messagesByRoom: {},
-    roomOpenFailures: new Map(), roomBackupAvailable: async () => false, loadProfiles: async () => [],
+    roomOpenFailures: new Map(), roomBackupAvailable: async () => false, profileNames: async () => [],
     nativeRoomOpenFailure: async () => ({ holder: "site", reason: "in_use" }),
     state: { channel: { id: "domain", hostingMode: "hosted", can: ["manage_site"], rooms: [room] }, users: [] } } as unknown as ChannelController;
   const { container, root } = mountReactDOM();

@@ -1,4 +1,4 @@
-import { memo, useEffect, useState, type ReactNode } from "react";
+import { memo, useEffect, useState, type ReactNode, type Ref } from "react";
 import { AudioVolumeMenu } from "../../components/living/AudioVolumeMenu";
 import { PawnSvg, type PawnVoice } from "../../components/living/Pawn";
 import { participantColor } from "../../components/living/participant-color";
@@ -118,12 +118,12 @@ export function ChannelActivityIndicators(activity: PersonActivity) {
   </Tooltip>;
 }
 
-export const ChannelUser = memo(function ChannelUser({ id, name, avatar, self, owner, channelOwner = false, online, roomActivity, description, voicePlayback, actions, onPreviewAvatar, onOpenMember }: {
+export const ChannelUser = memo(function ChannelUser({ id, name, avatar, self, owner, channelOwner = false, online, roomActivity, description, voicePlayback, actions, onPreviewAvatar, onOpenMember, rowRef }: {
   /** `owner` is the room's creator, who wears the crown; the channel's owner is named beside it. */
   id: string; name: string; self: boolean; owner: boolean; channelOwner?: boolean; online: boolean;
   roomActivity?: PersonActivity; description?: string;
   avatar?: string; voicePlayback?: VoicePlaybackControls; actions?: ReactNode; onPreviewAvatar?: () => void;
-  onOpenMember?(id: string, trigger: HTMLButtonElement): void;
+  onOpenMember?(id: string, trigger: HTMLButtonElement): void; rowRef?: Ref<HTMLDivElement>;
 }) {
   const { t, lang } = useCopy();
   const [preview, setPreview] = useState(false);
@@ -133,7 +133,7 @@ export const ChannelUser = memo(function ChannelUser({ id, name, avatar, self, o
   const { volume, muted } = listen?.voicePlaybackByUser.get(id) ?? { volume: 1, muted: false };
   const pawn = <PawnSvg centered color={participantColor(id)} identity={id} avatar={avatar} host={owner} voice={roomActivity?.voice} activity={roomActivity?.controlling ? "mouse" : undefined} />;
   const roles = joinItems(lang, [...channelOwner ? [t("channel.user.channelOwner")] : [], ...owner ? [t("channel.user.roomOwner")] : []]);
-  return <div className={`c3-user${online ? "" : " is-offline"}`} data-user-id={id}>
+  return <div ref={rowRef} className={`c3-user${online ? "" : " is-offline"}`} data-user-id={id}>
     <div className="c3-person">
       {onOpenMember ? <button className="c3-person-identity c3-member-trigger" type="button" aria-haspopup="dialog"
         onClick={event => onOpenMember(id, event.currentTarget)}>

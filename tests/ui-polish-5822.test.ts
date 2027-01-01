@@ -660,7 +660,7 @@ describe("Option A UI polish", () => {
   function mountChannelPage() {
     vi.stubGlobal("location", new URL("https://room.test/"));
     vi.stubGlobal("history", { state: null, replaceState: vi.fn(), pushState: vi.fn() });
-    vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
+    vi.stubGlobal("IntersectionObserver", class { observe() {} unobserve() {} disconnect() {} });
     vi.stubGlobal("MutationObserver", class { observe() {} disconnect() {} });
     const dom = mountReactDOM();
     Object.assign(window, {

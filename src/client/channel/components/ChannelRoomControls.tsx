@@ -1,5 +1,5 @@
 import { DisclosureSummary } from "../../components/living/primitives";
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ForwardingLimit } from "./ChannelForwardingSettings";
 import { AudioBitrateControl } from "../../components/living/QualityPresets";
 import { Glyph } from "../../ui/icons";
@@ -407,13 +407,13 @@ function RoomSettings({ channel, room, initialSection, onOpenRoom, onClose, onDe
   const purging = channel.pending.has(`clear-history:${room.id}`);
   const leaving = !!channel.self && channel.pending.has(`revoke:${room.id}:${channel.self.id}`);
   const working = busy || removing || leaving;
-  const members = roomMembers(room);
+  const members = useMemo(() => roomMembers(room), [room.access, room.creatorId, room.members]);
   const [membersError, setMembersError] = useState(false);
   useEffect(() => {
     let current = true; setMembersError(false);
-    if (can(room, "manage") && room.members?.length) void channel.loadProfiles(room.members).catch(() => { if (current) setMembersError(true); });
+    if (can(room, "manage") && members.length) void channel.profileNames(members).catch(() => { if (current) setMembersError(true); });
     return () => { current = false; };
-  }, [room.id, room.members, can(room, "manage"), channel.loadProfiles, channel.connection]);
+  }, [room.id, members, can(room, "manage"), channel.profileNames, channel.connection]);
   const value = { ...roomDraft(room), ...draft };
   const disabled = !available || working;
   const change = (fields: Partial<RoomDraft>) => setDraft(previous => ({ ...previous, ...fields }));

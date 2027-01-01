@@ -288,7 +288,7 @@ describe("Offline-list directory cleanup", () => {
       expect(container.textContent).not.toContain("OnlineFriend");
       expect(loadProfiles).not.toHaveBeenCalled();
       await show(true);
-      expect(loadProfiles).toHaveBeenCalledWith([onlineId]);
+      expect(loadProfiles).toHaveBeenCalledWith([onlineId], expect.any(AbortSignal));
       // Non-manager sees no hide button on offline rows, and unlisted room creator does not appear in Offline.
       expect(container.textContent).toContain("OfflineFriend");
       expect(container.textContent).not.toContain("HiddenCreator");
@@ -492,6 +492,47 @@ describe("Offline-list directory cleanup", () => {
       expect(loadProfiles).not.toHaveBeenCalled();
       expect(container.textContent).not.toContain("RecoveringFriend");
       expect(Array.from(container.getElementsByTagName("div")).filter(node => node.hasAttribute("data-user-id"))).toHaveLength(2);
+    } finally {
+      await act(() => root.unmount());
+    }
+  });
+
+  test("a queued visibility change for a removed row cannot request its namesake's old ID", async () => {
+    setCopy({ lang: "en" });
+    const { root } = mountReactDOM();
+    const rows = new Map<string, Element>();
+    let notify!: (entries: { target: Element; isIntersecting: boolean }[]) => void;
+    vi.stubGlobal("IntersectionObserver", class {
+      constructor(callback: typeof notify) { notify = callback; }
+      observe(node: Element) { rows.set(node.getAttribute("data-user-id")!, node); }
+      unobserve(node: Element) { rows.delete(node.getAttribute("data-user-id")!); }
+      disconnect() { rows.clear(); }
+    });
+    const ownerId = crypto.randomUUID(), sessionId = crypto.randomUUID(), channelId = crypto.randomUUID();
+    const old = crypto.randomUUID(), next = crypto.randomUUID();
+    const owner: ChannelUser = { id: ownerId, name: "Owner", avatar: null, version: profileVersion };
+    const loadProfiles = vi.fn(async () => []);
+    const show = (onlineId: string, inert = false) => {
+      const channel = {
+        state: makeSnapshot({ channelId, ownerId, sessionId, onlineId, canManage: false, userCount: 2, directoryVersion: 0 }),
+        self: owner, sessionId, connection: "connected", pending: new Set(), profiles: new Map([[ownerId, owner]]),
+        loadProfiles, queryProfiles: vi.fn(),
+      } as unknown as ChannelController;
+      return act(() => root.render(createElement(ChannelPeople, { channel, roomId: "room-1", active: true, inert })));
+    };
+    try {
+      await show(old);
+      const removed = rows.get(old)!;
+      expect(removed).toBeDefined();
+      await show(next);
+      expect(rows.has(old)).toBe(false);
+      await act(() => notify([{ target: removed, isIntersecting: true }]));
+      expect(loadProfiles).not.toHaveBeenCalled();
+      await show(next, true);
+      await act(() => notify([{ target: rows.get(next)!, isIntersecting: true }]));
+      expect(loadProfiles).not.toHaveBeenCalled();
+      await show(next);
+      expect(loadProfiles).toHaveBeenCalledExactlyOnceWith([next], expect.any(AbortSignal));
     } finally {
       await act(() => root.unmount());
     }

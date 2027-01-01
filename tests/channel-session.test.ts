@@ -1687,6 +1687,15 @@ test("accepted history resolves offline author, reply and mention IDs through th
       reply: { seq: 1, userId: "offline-reply", text: "Earlier", notify: true } }]);
     expect(socket.sent.filter(command => command.type === "profiles").flatMap(command => command.ids as string[]).sort())
       .toEqual(["offline-author", "offline-mention", "offline-reply"]);
+    const read = socket.sent.find(command => command.type === "profiles")!;
+    const ids = read.ids as string[];
+    socket.receive({ type: "reply", requestId: read.requestId, result: { type: "profiles", total: ids.length, nextCursor: null,
+      profiles: ids.map(id => ({ id, name: id, avatar: null, version: profileVersion })), omittedAvatars: ids } });
+    await vi.waitFor(() => expect(session.getSnapshot().profiles.get("offline-author")?.name).toBe("offline-author"));
+    socket.receive({ type: "state", state: structuredClone(session.getSnapshot().state!) });
+    await session.profileNames(ids);
+    // The background reader has no visible messages. Only the open conversation needs portraits.
+    expect(socket.sent.filter(command => command.type === "profiles")).toHaveLength(1);
   } finally { session.close(); }
 });
 
@@ -22027,7 +22036,7 @@ test("a copy without room information round-trips real ZIP content and remaps hi
   const quotedAuthor = crypto.randomUUID();
   const original = { ...row, id: crypto.randomUUID(), userId: quotedAuthor, text: "Revised original", editedAt: 10 };
   vi.spyOn(snapshot, "rows", "get").mockImplementation(() => (async function* () { yield original; yield row; })());
-  vi.spyOn(session, "loadProfiles").mockImplementation(async ids => ids.includes(quotedAuthor)
+  vi.spyOn(session, "profileNames").mockImplementation(async ids => ids.includes(quotedAuthor)
     ? [{ id: quotedAuthor, name: "", avatar: null, version: "0".repeat(64) }] : []);
   Object.assign(row, { seq: 2, id: messageId, userId: author, nonce: "owned-copy-nonce", archivedAuthorName: "Archived author",
     reply: { seq: 1, notify: true },

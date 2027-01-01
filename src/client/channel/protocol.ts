@@ -38,7 +38,9 @@ const removableRoomSchema = z.object({ id, name: z.string().optional(), icon: ro
 const removableRoomPageSchema = z.object({ rooms: z.array(removableRoomSchema), nextCursor: id.nullable() });
 export type RemovableRoomPage = z.infer<typeof removableRoomPageSchema>;
 
-export const profilePageSchema = z.object({ profiles: z.array(userSchema), total: z.number().int().nonnegative(), nextCursor: id.nullable() });
+export const profilePageSchema = z.object({ profiles: z.array(userSchema), total: z.number().int().nonnegative(), nextCursor: id.nullable(),
+  /** People who have a picture that this reply leaves out. Everyone else's `avatar` is the whole answer. */
+  omittedAvatars: z.array(id).optional() });
 export type ProfilePage = z.infer<typeof profilePageSchema>;
 /** The room's writer decides reading, management, moderation and leaving. The site decides the rest. */
 export type Permission = "read" | "manage" | "moderate" | "leave" | "remove" | "create_room" | "manage_site";
@@ -380,7 +382,10 @@ export type ChannelAttachment = z.infer<typeof attachmentSchema>;
 export type ChannelFileKey = z.infer<typeof fileKeySchema>;
 export const fileKeyString = (key: ChannelFileKey) => JSON.stringify([key.roomId, key.messageSeq, key.attachmentId]);
 export type ChannelFilePlan = z.infer<typeof filePlanSchema>;
-export type ChannelUser = z.infer<typeof userSchema>;
+export type ChannelUser = z.infer<typeof userSchema> & {
+  /** Set by this page: the person has a picture which is still to be read, or could not be. */
+  avatarUnread?: "waiting" | "failed";
+};
 export type ChannelUserSummary = z.infer<typeof userSummarySchema>;
 export type ChannelRoom = z.infer<typeof roomSchema> & {
   /** Set by this page: the room was lost a moment ago, so it still looks as it did. */
@@ -574,7 +579,7 @@ export type ChannelCommand =
   | { type: "set_room_creation_policy"; policy: RoomCreationPolicy }
   | { type: "set_hosting_mode"; mode: HostingMode }
   | { type: "removable_rooms"; after?: string }
-  | { type: "profiles"; ids?: string[]; after?: string; query?: string }
+  | { type: "profiles"; ids?: string[]; after?: string; query?: string; omitAvatars?: boolean }
   | { type: "hide_offline_member"; userId: string }
   | { type: "input_register"; publicationId: string; flowId: string; secret: number[] }
   | { type: "accept_room_installation"; roomId: string; installation: string }

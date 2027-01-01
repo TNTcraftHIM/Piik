@@ -138,6 +138,13 @@ profile version and a null avatar. Keep a picture already known at that version
 or request it by ID when needed. Every other null clears the picture. Older
 servers return complete profiles and omit the list.
 
+The browser reads names first. It fetches pictures for participants and
+visible people in small batches, one batch at a time on the same socket.
+Closing one view drops queued work that no other view needs. A failed read
+applies only to that profile version on that connection. A new version or a
+new Welcome can load the picture again. Background histories, access lists
+and room exports only need names.
+
 The first state on each WebSocket carries the channel icon and the room
 pictures visible to that session. A room picture disappears when the session
 leaves the room, loses read access or the room goes offline.

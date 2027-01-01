@@ -350,7 +350,7 @@ export class ChannelSession {
     request: this.request,
     requests: () => this.requests,
     stale: check => this.abortWhenStale(check),
-    loadProfiles: ids => this.loadProfiles(ids),
+    loadProfiles: ids => this.profileNames(ids),
     patch: patch => this.patch(patch),
     changed: () => this.patch({}),
   });
@@ -491,7 +491,7 @@ export class ChannelSession {
     browse: roomId => this.browse(roomId),
     reading: roomId => this.reading.get(roomId)?.ready,
     allocateRoom: (settings, mode) => this.roomAdmission.allocate(settings, mode),
-    loadProfiles: ids => this.loadProfiles(ids),
+    loadProfiles: ids => this.profileNames(ids),
     lifetime: () => this.captureLifetime.signal,
   });
 
@@ -515,6 +515,7 @@ export class ChannelSession {
   };
   queryProfiles = this.profiles.query;
   loadProfiles = this.profiles.load;
+  profileNames = this.profiles.names;
   screenPlaybackError = this.viewing.playbackError;
   sourceSound = this.viewing.sound;
   setSourceSound = this.viewing.setSound;

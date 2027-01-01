@@ -8,6 +8,7 @@ import { memberName } from "../member-name";
 import { onlineUserIds, userProfile } from "../presentation";
 import { can, roomOffline, type ChannelUser as User } from "../protocol";
 import type { ChannelController } from "../types";
+import { useProfileAvatars } from "../use-channel";
 import { ChannelIdentityMark } from "./ChannelIdentity";
 import { ChannelImageDialog } from "./ChannelImageDialog";
 import { ChannelUser } from "./ChannelUser";
@@ -109,6 +110,7 @@ export function MemberCardHost({ channel, roomId, target, onClose }: {
 }) {
   const { state, profiles } = channel;
   const person = state && userProfile(state, profiles, target.id);
+  useProfileAvatars(person && channel.connection === "connected" ? [target.id] : undefined, profiles, channel.loadProfiles);
   // The card identifies the person with their tag; its actions call them by name, as a mention does.
   const name = memberName(target.id, person?.name, true);
   // The card opens below the person and lines up with where they begin, from the list and the chat alike.

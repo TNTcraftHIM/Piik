@@ -637,6 +637,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
   const pending = new Set(sample.channel.pending);
   if (pendingSource) pending.add(sourceActionKey(pendingSource.roomId, pendingSource.target));
   if (requesting) pending.add(`watch:${samplePictureId}`);
+  const loadProfiles = async (ids: readonly string[]) => [...profiles.values()].filter(user => ids.includes(user.id));
   const previewStreams = new Map(streams);
   startedScreens.forEach(({ id }, index) => {
     const stream = streams.get(`sample-screen-${index % screenUsers.length}`);
@@ -829,7 +830,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
       setWatchActivity(previous => previous && ({ ...previous, playback: { ...previous.playback, ...patch } }));
       await watchPlayers.values().next().value?.patch(patch);
     },
-    loadProfiles: async (ids: readonly string[]) => [...profiles.values()].filter(user => ids.includes(user.id)),
+    profileNames: loadProfiles, loadProfiles,
     queryProfiles: query => queryPreviewProfiles([...profiles.values()].filter(user => !users.find(summary => summary.id === user.id)?.unlisted), query),
     messagesByRoom,
     interactionsByRoom: sample.channel.interactionsByRoom,

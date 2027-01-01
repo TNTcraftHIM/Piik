@@ -49,6 +49,27 @@ function historyMarkup(times: number[]) {
   return renderToStaticMarkup(createElement(ConversationView, conversationProps(times)));
 }
 
+test("only visible conversation authors need pictures, including an author who was also mentioned", async () => {
+  const { root } = mountReactDOM();
+  const props = conversationProps([1, 2, 3, 4]);
+  props.messages[0].reply = { seq: 0, text: "Quote", userId: "quoted", notify: true };
+  props.messages[0].text = "@Sam";
+  props.messages[0].mentions = [{ userId: "other", start: 0, end: 4 }];
+  props.messages[2].userId = "other";
+  props.messages[3].userId = "archived";
+  props.messages[3].archivedAuthorName = "A";
+  const loadProfiles = vi.fn(async (_ids: readonly string[], _signal?: AbortSignal) => []);
+  const render = (hidden: boolean) => act(() => root.render(createElement(ConversationView, { ...props, loadProfiles, hidden })));
+  try {
+    await render(true);
+    expect(loadProfiles).not.toHaveBeenCalled();
+    await render(false);
+    expect(loadProfiles).toHaveBeenCalledExactlyOnceWith(["author", "other"], expect.any(AbortSignal));
+    await render(true);
+    expect(loadProfiles.mock.calls[0][1]?.aborted).toBe(true);
+  } finally { await act(() => root.unmount()); vi.unstubAllGlobals(); }
+});
+
 test("history reuses only identical ordered user summaries, independent of a caller's mutable list", async () => {
   const { root, container } = mountReactDOM();
   const props = conversationProps([1]);

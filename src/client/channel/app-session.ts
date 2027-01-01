@@ -340,11 +340,13 @@ export class AppSession {
       const defaults = await readAppDefaultProfile(health, adoption.signal);
       if (adoption.signal.aborted || this.appDefaultAdoption !== adoption) return;
       if (!defaults || (!defaults.name && !defaults.avatar)) return;
-      if (this.session.closed() || this.session.view().connection !== "connected"
-        || this.session.pending("profile")
-        || this.session.view().state?.channel.id !== channelId
-        || this.session.view().self?.id !== userId
-        || this.session.view().self!.name !== "" || this.session.view().self!.avatar !== null) return;
+      const view = this.session.view();
+      const profile = view.profiles.get(userId);
+      // A summary or an omitted picture cannot establish that the profile is still blank.
+      if (this.session.closed() || view.connection !== "connected" || this.session.pending("profile")
+        || view.state?.channel.id !== channelId || view.self?.id !== userId
+        || !profile || profile.version !== view.self.version || profile.avatarUnread
+        || profile.name !== "" || profile.avatar !== null) return;
       await this.session.request({
         type: "set_profile",
         ...(defaults.name ? { name: defaults.name } : {}),

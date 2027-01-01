@@ -260,6 +260,7 @@ export function useChannelGuideSample({ multiRoom = false, multiVoice = false, s
     if (watchPreview(roomId, target) !== media) throw new Error("watch_source_unavailable");
     releasePreview();
   };
+  const loadProfiles = async (ids: readonly string[]) => users.filter(user => ids.includes(user.id));
   const channel = {
     inspectRoomArchive,
     exportRoomCopy: async () => { received(); throw new Error("preview_only"); },
@@ -292,7 +293,7 @@ export function useChannelGuideSample({ multiRoom = false, multiVoice = false, s
       received();
     },
     state, siteURL: new URL(invitation).origin, self: users[0], profiles: new Map(users.map(user => [user.id, user])),
-    loadProfiles: async (ids: readonly string[]) => users.filter(user => ids.includes(user.id)),
+    profileNames: loadProfiles, loadProfiles,
     queryProfiles: query => queryPreviewProfiles(listedUsers, query),
     sessionId: "sample-ada-session", connection: "connected", appConnected: true, attachments, sendMessage: onSend, sendingByRoom,
     pending,

@@ -286,7 +286,9 @@ export interface ChannelActions {
   setScreenBufferTarget(target: number | null): void;
   loadRemovableRooms(after?: string, signal?: AbortSignal): Promise<RemovableRoomPage>;
   queryProfiles(query: { after?: string; query?: string }, signal?: AbortSignal): Promise<ProfilePage>;
-  loadProfiles(ids: readonly string[]): Promise<ChannelUser[]>;
+  profileNames(ids: readonly string[]): Promise<ChannelUser[]>;
+  /** Resolves with the names. Pictures follow, and those not yet asked for are dropped when `inView` ends. */
+  loadProfiles(ids: readonly string[], inView?: AbortSignal): Promise<ChannelUser[]>;
   setConversationPopout(roomId: string, document: Document | null): void;
   setFeedbackSound(patch: Partial<RoomPreferences["feedbackSound"]>): void;
   previewFeedbackSound(cue?: FeedbackCue): () => void;

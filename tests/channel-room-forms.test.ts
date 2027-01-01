@@ -542,6 +542,22 @@ test.each(["recheck", "dismiss", "revoke", "unavailable", "rebind"] as const)("a
   } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
 });
 
+test("private room access lists request only the displayed members' names and no pictures", async () => {
+  const { root, container } = mountReactDOM();
+  const room = { id: "garden", name: "Garden", icon: "couch", access: "private", creatorId: "owner", members: ["owner", "visitor"],
+    can: ["read", "manage"], available: true, voiceBitrate: 64000, relayCapacity: 2 } as ChannelRoom;
+  const profileNames = vi.fn(async () => []), loadProfiles = vi.fn(async () => []);
+  const channel = { connection: "connected", pending: new Set(), roomOpenFailures: new Map(), messagesByRoom: {},
+    profiles: new Map([["visitor", { id: "visitor", name: "Morgan" }]]), profileNames, loadProfiles,
+    roomBackupAvailable: async () => false } as unknown as ChannelController;
+  try {
+    await act(() => root.render(createElement(ChannelRoomSettingsDialog, { channel, room, onClose() {}, async onDelete() {} })));
+    expect(container.textContent).toContain("Morgan");
+    expect(loadProfiles).not.toHaveBeenCalled();
+    expect(profileNames).toHaveBeenCalledExactlyOnceWith(["visitor"]);
+  } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+});
+
 test.each(["revoke", "purge"] as const)("%s reports a late failure only to the original room and identity", async action => {
   setCopy({ lang: "en" });
   const { root, container, dispatch } = mountReactDOM();
@@ -551,7 +567,7 @@ test.each(["revoke", "purge"] as const)("%s reports a late failure only to the o
   let fail!: (error: Error) => void;
   const request = vi.fn(() => new Promise<void>((_, reject) => { fail = reject; }));
   const channel = { connection: "connected", pending: new Set(), roomOpenFailures: new Map(), messagesByRoom: {},
-    profiles: new Map([["visitor", { id: "visitor", name: "Morgan" }]]), state: null, loadProfiles: async () => {},
+    profiles: new Map([["visitor", { id: "visitor", name: "Morgan" }]]), state: null, profileNames: async () => [],
     roomBackupAvailable: async () => false, revokeRoomAccess: request, purgeRoomHistory: request } as unknown as ChannelController;
   const label = say(action === "revoke" ? "room.settings.revokeAccess" : "room.chat.purgeHistory");
   const target = action === "revoke" ? "Garden · " + memberName("visitor", "Morgan", true) : "Garden";
