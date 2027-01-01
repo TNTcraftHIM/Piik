@@ -21,21 +21,20 @@ use crate::{
     tunnel_protocol::{
         connection_nominated_headers, connection_nominates_protected, decode_channel_key,
         default_port_for_scheme, is_hop_by_hop, is_loopback_host, is_proxy_forwarding_header,
-        is_websocket_upgrade, parse_host_header, ws_accept_value, ProblemDetails,
+        is_websocket_upgrade, parse_host_header, tunnel_socket_config, ws_accept_value, ProblemDetails,
         RegisterRequest, RegisteredChannel, WsCloseState, WsIo,
         CONTROL_HTTP_TIMEOUT, H2_INITIAL_CONN_WINDOW, H2_INITIAL_STREAM_WINDOW, H2_MAX_FRAME_SIZE,
         HEALTH_MARKER, MAX_CONCURRENT_STREAMS, MAX_CONTROL_BODY_BYTES, MAX_RETRY_AFTER,
         PING_INTERVAL, PONG_TIMEOUT, PROBLEM_ABOUT_BLANK, PROBLEM_CREDENTIAL, PROBLEM_JOIN_KEY,
         PROBLEM_JSON_MEDIA_TYPE, PROBLEM_RETIRED, UPSTREAM_HEADER_TIMEOUT, WS_CLOSE_GOING_AWAY,
         WS_CLOSE_MESSAGE_TOO_BIG, WS_CLOSE_NORMAL, WS_CLOSE_SUPERSEDED, WS_CLOSE_UNSUPPORTED_DATA,
-        WS_MAX_FRAME_BYTES, WS_MAX_MESSAGE_BYTES,
     },
     web::{parse_asset_base, wait_flag, AssetBase},
 };
 use anyhow::{anyhow, ensure, Context, Result};
 use axum::{
     body::Body,
-    extract::{ws::WebSocketUpgrade, ConnectInfo, FromRequestParts, Request, State},
+    extract::{ConnectInfo, Request, State},
     http::{header, HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri},
     response::{IntoResponse, Response},
     Json, Router,
@@ -72,6 +71,7 @@ use tokio::{
     sync::{watch, Mutex, OwnedSemaphorePermit, Semaphore},
     time::{self, Instant},
 };
+use tokio_tungstenite::{tungstenite::protocol::Role, WebSocketStream};
 use tokio_util::task::TaskTracker;
 
 pub const DEFAULT_REGISTER_RATE_PER_MINUTE: u32 = 10;
@@ -1435,7 +1435,35 @@ async fn handle_retire(state: Shared, headers: HeaderMap) -> Response {
     }
 }
 
-async fn handle_connect(state: Shared, key_bytes: [u8; 32], ws: WebSocketUpgrade) -> Response {
+type TunnelSocket = WebSocketStream<TokioIo<hyper::upgrade::Upgraded>>;
+
+async fn tunnel_socket(io: hyper::upgrade::Upgraded) -> TunnelSocket {
+    TunnelSocket::from_raw_socket(TokioIo::new(io), Role::Server, Some(tunnel_socket_config())).await
+}
+
+fn switching_protocols(key: &str) -> axum::http::response::Builder {
+    Response::builder()
+        .status(StatusCode::SWITCHING_PROTOCOLS)
+        .header(header::UPGRADE, "websocket")
+        .header(header::CONNECTION, "Upgrade")
+        .header(header::SEC_WEBSOCKET_ACCEPT, ws_accept_value(key))
+}
+
+// Keep access to the upgraded IO for a bounded shutdown after a frame error.
+fn tunnel_upgrade(mut req: Request) -> Option<(Response, hyper::upgrade::OnUpgrade)> {
+    if req.version() != axum::http::Version::HTTP_11 || !is_websocket_upgrade(req.method(), req.headers()) {
+        return None;
+    }
+    let key = req.headers().get(header::SEC_WEBSOCKET_KEY)?.to_str().ok()?;
+    let response = switching_protocols(key.trim()).body(Body::empty()).ok()?;
+    Some((response, req.extensions_mut().remove()?))
+}
+
+async fn handle_connect(
+    state: Shared,
+    key_bytes: [u8; 32],
+    (response, upgrade): (Response, hyper::upgrade::OnUpgrade),
+) -> Response {
     let auth = run_blocking(&state, move |registry| {
         registry.authorize_connect(key_bytes)
     })
@@ -1469,17 +1497,15 @@ async fn handle_connect(state: Shared, key_bytes: [u8; 32], ws: WebSocketUpgrade
 
     // Track the upgraded tunnel task from before returning 101 so `serve` shutdown waits
     // until this task exits and drops its Registry/Shared handles.
-    let token = state.tasks.token();
-    ws.max_message_size(WS_MAX_MESSAGE_BYTES)
-        .max_frame_size(WS_MAX_FRAME_BYTES)
-        .on_upgrade(move |socket| async move {
-            let _token = token;
-            run_server_session(state, id, key_bytes, socket).await;
-        })
+    state.tasks.clone().spawn(async move {
+        let Ok(io) = upgrade.await else { return };
+        run_server_session(state, id, key_bytes, tunnel_socket(io).await).await;
+    });
+    response
 }
 
 async fn close_tunnel_ws(
-    ws_state: &WsCloseState<axum::extract::ws::WebSocket>,
+    ws_state: &WsCloseState<TunnelSocket>,
     reason: CancelReason,
 ) {
     let code = if ws_state.saw_text_frame() {
@@ -1505,10 +1531,10 @@ async fn close_tunnel_ws(
 /// immediately emits HTTP/2 GOAWAY and releases `WsIo`, then flush the matching WebSocket close
 /// code (or detach both halves so no stalled peer can keep `ConnTask` alive past shutdown).
 async fn finish_server_session(
-    ws_state: &WsCloseState<axum::extract::ws::WebSocket>,
+    ws_state: &WsCloseState<TunnelSocket>,
     sender: hyper::client::conn::http2::SendRequest<ObservedUploadBody>,
     conn: hyper::client::conn::http2::Connection<
-        TokioIo<WsIo<axum::extract::ws::WebSocket>>,
+        TokioIo<WsIo<TunnelSocket>>,
         ObservedUploadBody,
         TrackedExecutor,
     >,
@@ -1529,7 +1555,7 @@ async fn run_server_session(
     state: Shared,
     id: String,
     key_bytes: [u8; 32],
-    socket: axum::extract::ws::WebSocket,
+    socket: TunnelSocket,
 ) {
     let mut stop_rx = state.stopping.clone();
     let setup_deadline = Instant::now() + state.control_timeout();
@@ -2489,11 +2515,7 @@ async fn handle_visitor(state: Shared, id: String, mut req: Request) -> Response
             return StatusCode::BAD_REQUEST.into_response();
         };
         let upstream_upgrade = hyper::upgrade::on(&mut upstream_resp);
-        let mut reply = Response::builder()
-            .status(StatusCode::SWITCHING_PROTOCOLS)
-            .header(header::UPGRADE, "websocket")
-            .header(header::CONNECTION, "Upgrade")
-            .header(header::SEC_WEBSOCKET_ACCEPT, ws_accept_value(&ws_key));
+        let mut reply = switching_protocols(&ws_key);
         for name in [
             header::SEC_WEBSOCKET_PROTOCOL,
             header::SEC_WEBSOCKET_EXTENSIONS,
@@ -2590,8 +2612,7 @@ async fn dispatch(
                 if *state.stopping.borrow() {
                     return unavailable_response();
                 }
-                let (mut parts, _body) = req.into_parts();
-                let Some(key_bytes) = bearer_key(&parts.headers) else {
+                let Some(key_bytes) = bearer_key(req.headers()) else {
                     return problem_response(
                         StatusCode::BAD_REQUEST,
                         PROBLEM_ABOUT_BLANK,
@@ -2599,23 +2620,16 @@ async fn dispatch(
                         None,
                     );
                 };
-                let ws = match WebSocketUpgrade::from_request_parts(&mut parts, &state).await {
-                    Ok(ws) => ws,
-                    Err(_) => {
-                        let mut response = problem_response(
-                            StatusCode::UPGRADE_REQUIRED,
-                            PROBLEM_ABOUT_BLANK,
-                            "WebSocket upgrade required",
-                            None,
-                        );
-                        response
-                            .headers_mut()
-                            .insert(header::UPGRADE, HeaderValue::from_static("websocket"));
-                        response
-                            .headers_mut()
-                            .insert(header::CONNECTION, HeaderValue::from_static("Upgrade"));
-                        return response;
-                    }
+                let Some(ws) = tunnel_upgrade(req) else {
+                    let mut response = problem_response(
+                        StatusCode::UPGRADE_REQUIRED,
+                        PROBLEM_ABOUT_BLANK,
+                        "WebSocket upgrade required",
+                        None,
+                    );
+                    response.headers_mut().insert(header::UPGRADE, HeaderValue::from_static("websocket"));
+                    response.headers_mut().insert(header::CONNECTION, HeaderValue::from_static("Upgrade"));
+                    return response;
                 };
                 return handle_connect(state, key_bytes, ws).await;
             }

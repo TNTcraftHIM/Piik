@@ -7,9 +7,9 @@ use crate::tunnel_protocol::{
     decode_channel_key, generate_channel_key, parse_authority_for_scheme, parse_retry_after,
     register_channel, retire_channel, run_tunnel_session, run_tunnel_session_with_timings,
     validate_control_origin, validate_visitor_origin, TunnelError,
-    PROBLEM_VERSION_RETIRED,
+    PROBLEM_VERSION_RETIRED, WS_MAX_MESSAGE_BYTES,
 };
-use axum::extract::ws::Message as AxumWsMessage;
+use axum::extract::ws::{Message as AxumWsMessage, WebSocketUpgrade};
 use axum::routing::{get, post};
 use futures_util::{SinkExt, StreamExt};
 use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
@@ -557,6 +557,12 @@ async fn v1_control_routes_healthz_rfc9457_grease_and_non_problem_json_isolation
     // 3. Join key errors + malformed auth + oversized body + unknown-field grease on POST /v1/channel.
     let key_a = generate_channel_key().unwrap();
     let key_unknown = generate_channel_key().unwrap();
+    let plain = client.get(format!("{control_origin}/v1/tunnel"))
+        .bearer_auth(&key_a).send().await.unwrap();
+    assert_eq!(plain.status(), StatusCode::UPGRADE_REQUIRED);
+    assert_eq!(plain.headers()[header::CONNECTION], "Upgrade");
+    assert_eq!(plain.headers()[header::UPGRADE], "websocket");
+    assert_eq!(plain.headers()[header::CONTENT_TYPE], PROBLEM_JSON_MEDIA_TYPE);
     assert!(matches!(
         register_channel(&control_origin, &key_a, None).await,
         Err(TunnelError::InvalidJoinKey)
@@ -1096,7 +1102,7 @@ async fn hostile_tunnel_cannot_bypass_visitor_guard_publish_confirmation_or_conn
         let host_ok = expected_host.clone();
         let orig_ok = visitor_origin.clone();
         let ctrl_host = control_host.clone();
-        move |ws: WebSocketUpgrade| {
+        move |request: Request| {
             let slot = result_slot.clone();
             let host_ok = host_ok.clone();
             let orig_ok = orig_ok.clone();
@@ -1104,8 +1110,9 @@ async fn hostile_tunnel_cannot_bypass_visitor_guard_publish_confirmation_or_conn
             let confirmed_before_valid_inner = confirmed_before_valid_inner.clone();
             let confirmed_check = confirmed_check.clone();
             async move {
-                ws.on_upgrade(move |socket| async move {
-                    let (ws_io, _ws_state) = WsIo::new(socket);
+                let (response, upgrade) = tunnel_upgrade(request).unwrap();
+                tokio::spawn(async move {
+                    let (ws_io, _ws_state) = WsIo::new(tunnel_socket(upgrade.await.unwrap()).await);
                     let (mut sender, conn) = hyper::client::conn::http2::Builder::new(TokioExecutor::new())
                         .handshake::<_, ObservedUploadBody>(TokioIo::new(ws_io))
                         .await
@@ -1218,7 +1225,8 @@ async fn hostile_tunnel_cannot_bypass_visitor_guard_publish_confirmation_or_conn
                         ));
                     }
                     conn_task.abort();
-                })
+                });
+                response
             }
         }
     });
@@ -1346,6 +1354,22 @@ async fn pre_publish_settings_gate_rejects_non_8441_peer_without_evicting_incumb
 
 #[tokio::test]
 async fn ws_tunnel_closes_with_1003_on_text_1009_on_oversized_and_1001_on_shutdown() {
+    async fn expect_close(
+        mut ws: tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
+        expected: u16,
+    ) {
+        let code = time::timeout(Duration::from_secs(3), async {
+            while let Some(item) = ws.next().await {
+                let message = item.unwrap_or_else(|err| panic!("reading close {expected}: {err:?}"));
+                if let WsMessage::Close(frame) = message {
+                    return frame.map(|frame| u16::from(frame.code));
+                }
+            }
+            None
+        }).await.unwrap();
+        assert_eq!(code, Some(expected));
+    }
+
     let dir = tempfile::tempdir().unwrap();
     let (server_addr, control_origin, stop_server, server_task) = start_tunnel_server(dir.path(), None).await;
     let key = generate_channel_key().unwrap();
@@ -1359,6 +1383,7 @@ async fn ws_tunnel_closes_with_1003_on_text_1009_on_oversized_and_1001_on_shutdo
             header::AUTHORIZATION,
             HeaderValue::from_str(&format!("Bearer {key}")).unwrap(),
         );
+        req.headers_mut().insert(header::CONNECTION, HeaderValue::from_static("keep-alive,\tUpgrade"));
         let (ws, resp) = tokio_tungstenite::connect_async(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::SWITCHING_PROTOCOLS);
         ws
@@ -1367,49 +1392,28 @@ async fn ws_tunnel_closes_with_1003_on_text_1009_on_oversized_and_1001_on_shutdo
     // 1. Text frame -> 1003 Unsupported Data.
     let mut ws_text = open_ws().await;
     ws_text.send(WsMessage::Text("illegal".into())).await.unwrap();
-    let close_code = time::timeout(Duration::from_secs(3), async {
-        while let Some(item) = ws_text.next().await {
-            if let Ok(WsMessage::Close(Some(frame))) = item {
-                return Some(u16::from(frame.code));
-            }
-        }
-        None
-    })
-    .await
-    .unwrap();
-    assert_eq!(close_code, Some(WS_CLOSE_UNSUPPORTED_DATA));
+    expect_close(ws_text, WS_CLOSE_UNSUPPORTED_DATA).await;
 
     // 2. Oversized >64 KiB binary message -> 1009 Message Too Big.
     let mut ws_big = open_ws().await;
-    let _ = ws_big
+    ws_big
         .send(WsMessage::Binary(vec![0u8; WS_MAX_MESSAGE_BYTES + 1024].into()))
-        .await;
-    let big_code = time::timeout(Duration::from_secs(3), async {
-        while let Some(item) = ws_big.next().await {
-            if let Ok(WsMessage::Close(Some(frame))) = item {
-                return Some(u16::from(frame.code));
-            }
-        }
-        None
-    })
-    .await
-    .unwrap();
-    assert_eq!(big_code, Some(WS_CLOSE_MESSAGE_TOO_BIG));
+        .await.unwrap();
+    expect_close(ws_big, WS_CLOSE_MESSAGE_TOO_BIG).await;
+
+    // Two valid frames are still subject to the same message limit.
+    use tokio_tungstenite::tungstenite::protocol::frame::{coding::{Data, OpCode}, Frame};
+    let mut fragmented = open_ws().await;
+    for (opcode, size, last) in [(Data::Binary, WS_MAX_MESSAGE_BYTES, false), (Data::Continue, 1, true)] {
+        let frame = Frame::message(vec![0; size], OpCode::Data(opcode), last);
+        fragmented.send(WsMessage::Frame(frame)).await.unwrap();
+    }
+    expect_close(fragmented, WS_CLOSE_MESSAGE_TOO_BIG).await;
 
     // 3. Tunnel shutdown closes an open tunnel with 1001 Going Away.
-    let mut ws_shut = open_ws().await;
+    let ws_shut = open_ws().await;
     let _ = stop_server.send(());
-    let shut_code = time::timeout(Duration::from_secs(3), async {
-        while let Some(item) = ws_shut.next().await {
-            if let Ok(WsMessage::Close(Some(frame))) = item {
-                return Some(u16::from(frame.code));
-            }
-        }
-        None
-    })
-    .await
-    .unwrap();
-    assert_eq!(shut_code, Some(u16::from(CloseCode::Away)));
+    expect_close(ws_shut, u16::from(CloseCode::Away)).await;
     server_task.await.unwrap().unwrap();
 }
 
@@ -1751,15 +1755,16 @@ async fn pong_timeout_fires_at_exact_pong_deadline_before_next_ping_tick() {
     let app = Router::new().fallback({
         let freeze_for_app = freeze_rx.clone();
         let hold_for_app = hold_rx.clone();
-        move |ws: WebSocketUpgrade| {
+        move |request: Request| {
             let mut freeze = freeze_for_app.clone();
             let mut hold = hold_for_app.clone();
             let ctrl_host = control_host.clone();
             async move {
-                ws.on_upgrade(move |socket| async move {
+                let (response, upgrade) = tunnel_upgrade(request).unwrap();
+                tokio::spawn(async move {
                     // Use raw `h2::client` (not `hyper`, which spawns the h2 driver onto
                     // `TokioExecutor`) so stopping polling `conn` genuinely stops PONG replies.
-                    let (ws_io, _ws_state) = WsIo::new(socket);
+                    let (ws_io, _ws_state) = WsIo::new(tunnel_socket(upgrade.await.unwrap()).await);
                     let Ok((sender, mut conn)) =
                         h2::client::Builder::new().handshake::<_, Bytes>(ws_io).await
                     else {
@@ -1791,7 +1796,8 @@ async fn pong_timeout_fires_at_exact_pong_deadline_before_next_ping_tick() {
                         }
                     }
                     wait_flag(&mut hold).await;
-                })
+                });
+                response
             }
         }
     });
