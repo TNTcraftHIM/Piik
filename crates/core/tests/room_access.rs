@@ -3501,6 +3501,58 @@ fn disconnect_while_the_writer_plans_voice_on_a_newly_confirmed_link() {
 }
 
 #[test]
+fn retiring_a_native_session_only_syncs_the_private_writer_that_tracked_it() {
+    use piik_core::{host::HostAction, wire::{Request, RoomCreationPolicy}, StandbyScope};
+
+    let mut net = core();
+    net.authority.set_room_creation_policy(RoomCreationPolicy::InviteOnly);
+    net.authority.set_room_scoped_presence(true);
+    net.authority.set_standby_scope(StandbyScope::Room);
+    let [other, writer, app, reader] = [(); 4].map(|_| Uuid::new_v4());
+    admit(&mut net, other, json!({"type":"join","name":"Other"}));
+    let (_, credential, _) = admit(&mut net, writer, json!({"type":"join","name":"Writer"}));
+    let (native, _, _) = admit(&mut net, app, json!({
+        "type":"join","name":"App","credential":credential,"appForwardingLimit":null
+    }));
+    let (page, _, initial) = admit(&mut net, reader, json!({"type":"join","name":"Reader"}));
+    let user = initial.sessions.iter().find(|s| s.id == page).unwrap().user_id;
+    let quiet = room(&mut net, other, "private", true);
+    let active = room(&mut net, writer, "private", true);
+    let key = invite(&mut net, writer, &active);
+    command(&mut net, reader, json!({"type":"enter_room","roomId":active,"inviteKey":key}));
+    assert!(net.state(reader).channel.rooms.iter().any(|r| r.id == active && r.reads()));
+
+    // Hold both writer inputs until the App leaves. Only one contains its session.
+    let parse = |value: Value| Request::parse(&value.to_string()).unwrap();
+    let lookup = net.authority.handle(other, parse(json!({
+        "type":"get_room_invite","roomId":quiet,"requestId":"lookup"
+    })), 101);
+    let revoke = net.authority.handle(writer, parse(json!({
+        "type":"revoke_room_access","roomId":active,"userId":user,"requestId":"revoke"
+    })), 102);
+    for (pending, expected) in [(&lookup, false), (&revoke, true)] {
+        assert!(pending.events.iter().any(|(_, event)| matches!(event,
+            Event::HostInput { input, .. } if input.endpoints.contains_key(&native) == expected)));
+    }
+    let left = net.authority.handle(app, parse(json!({"type":"leave"})), 103);
+    let syncs: Vec<_> = left.events.iter().filter_map(|(to, event)| match event {
+        Event::HostInput { room_id, input } if matches!(&input.action, HostAction::Sync) => {
+            assert!(!input.endpoints.contains_key(&native));
+            Some((*to, room_id.clone()))
+        }
+        _ => None,
+    }).collect();
+    assert!(net.deliver(lookup).events.iter().any(|(to, e)| *to == other && matches!(e,
+        Event::Reply { request_id, result: ReplyResult::InviteState { .. }, .. } if request_id == "lookup")));
+    let mut replies = net.deliver(revoke).events;
+    replies.extend(net.deliver(left).events);
+    assert_eq!(replies.iter().filter(|(to, e)| *to == writer && matches!(e,
+        Event::Reply { request_id, result: ReplyResult::Done, .. } if request_id == "revoke")).count(), 1);
+    assert!(!state(net.authority.announce(), reader).channel.rooms.iter().any(|r| r.id == active && r.reads()));
+    assert_eq!(syncs, [(writer, active)], "an unrelated pending lookup needs no covering Sync");
+}
+
+#[test]
 fn hidden_room_replies_wait_only_for_departures_in_their_projection() {
     use piik_core::{wire::Request, RECOVERY_MS};
 
@@ -3565,6 +3617,92 @@ fn hidden_room_replies_wait_only_for_departures_in_their_projection() {
         assert_eq!(matched(&replies), if departure == "outsider" { 2 } else { 0 }, "{departure}");
         replies.extend(network.deliver(expired).events);
         assert_eq!(matched(&replies), 2, "{departure}");
+    }
+}
+
+#[test]
+fn retiring_an_unprojected_entrant_still_covers_the_writer_after_reply_removal() {
+    pending_private_entry_retirement(false);
+}
+
+#[test]
+fn retiring_a_hidden_app_covers_its_pending_pages_forwarding_limit() {
+    pending_private_entry_retirement(true);
+}
+
+fn pending_private_entry_retirement(retire_app: bool) {
+    use piik_core::{host::HostAction, wire::{Command, Request, RoomCreationPolicy}, StandbyScope};
+
+    let mut net = core();
+    net.authority.set_room_creation_policy(RoomCreationPolicy::InviteOnly);
+    net.authority.set_room_scoped_presence(true);
+    net.authority.set_standby_scope(StandbyScope::Room);
+    let [creator, visitor, app, outsider, observer] = [(); 5].map(|_| Uuid::new_v4());
+    let (host, _, _) = admit(&mut net, creator, json!({"type":"join","name":"Host"}));
+    let (page, credential, _) = admit(&mut net, visitor, json!({"type":"join","name":"Reader"}));
+    for socket in [outsider, observer] {
+        admit(&mut net, socket, json!({"type":"join","name":"Other"}));
+    }
+    if retire_app {
+        let (helper, _, _) = admit(&mut net, app, json!({
+            "type":"join","name":"App","credential":credential,"appForwardingLimit":1
+        }));
+        command(&mut net, visitor, json!({"type":"set_helper","helperSessionId":helper}));
+    }
+    let id = room(&mut net, creator, "private", true);
+    let key = invite(&mut net, creator, &id);
+    let enter = json!({"type":"enter_room","roomId":id,"inviteKey":key,"requestId":"entry"});
+    let issued = net.authority.handle(visitor, Request::parse(&enter.to_string()).unwrap(), 101);
+    let input = issued.events.into_iter().find_map(|(_, event)| match event {
+        Event::HostInput { input, .. } => Some(input),
+        _ => None,
+    }).unwrap();
+    assert_eq!(input.endpoints.len(), 2);
+    assert!(input.endpoints.contains_key(&host));
+    assert!(input.endpoints[&page].helper_session_id.is_none());
+    if retire_app {
+        let limit = input.endpoints[&page].linked_forwarding_limit.unwrap();
+        assert_eq!((limit.owner, limit.limit), (page, Some(1)));
+    }
+    // The writer has committed the grant, but the channel has never seen the entrant.
+    let output = net.host_turn(&id, input);
+    assert!(output.projection.views[&page].reads());
+    let leave = || Request { request_id: None, command: Command::Leave };
+    let retired = if retire_app { app } else { visitor };
+    let mut cover = net.authority.handle(retired, leave(), 102);
+    assert!(cover.close.contains(&retired));
+    // Leave itself returns a final state. Check later deliveries separately.
+    cover.events.retain(|(to, _)| *to != retired);
+    let mut syncs = cover.events.iter().filter_map(|(to, event)| match event {
+        Event::HostInput { room_id, input } if *to == creator && room_id == &id
+            && matches!(&input.action, HostAction::Sync) => Some(input),
+        _ => None,
+    });
+    let sync = syncs.next().expect("the pending entry needs a covering projection");
+    assert!(syncs.next().is_none());
+    assert!(sync.revision > output.revision);
+    assert_eq!(sync.endpoints.contains_key(&page), retire_app);
+    if retire_app {
+        assert!(sync.endpoints[&page].linked_forwarding_limit.is_none());
+    }
+    let unrelated = net.authority.handle(outsider, leave(), 103);
+    assert!(!unrelated.events.iter().any(|(_, e)| matches!(e, Event::HostInput { .. })),
+        "an unrelated departure must not repeat the outstanding Sync");
+
+    let late = net.authority.handle(creator, Request { request_id: None,
+        command: Command::HostOutput { room_id: id.clone(), output } }, 104);
+    assert!(!late.events.iter().any(|(to, _)| *to == visitor));
+    let delivered = net.deliver(cover);
+    assert_eq!(delivered.events.iter().filter(|(to, e)| *to == visitor && matches!(e,
+        Event::Reply { request_id, result: ReplyResult::Done, .. } if request_id == "entry"
+    )).count(), usize::from(retire_app));
+    assert!(!delivered.events.iter().any(|(to, _)| *to == retired));
+    let current = net.authority.announce();
+    assert!(state(current, observer).channel.rooms.iter().all(|r| r.id != id));
+    let writer = state(net.authority.announce(), creator);
+    assert_eq!(writer.sessions.iter().any(|s| s.id == page), retire_app);
+    if retire_app {
+        assert!(state(net.authority.announce(), visitor).channel.rooms.iter().any(|r| r.id == id && r.reads()));
     }
 }
 
@@ -3818,6 +3956,46 @@ fn only_scoped_invite_only_writers_skip_outsider_presence() {
             assert_eq!(events.events.iter().any(|(_, e)| matches!(e, Event::HostInput { .. })), !(enabled && invite_only));
         }
     }
+}
+
+#[test]
+fn a_late_full_scope_projection_repairs_only_the_writer_that_needs_it() {
+    use piik_core::{host::RoomSummary, wire::{Command, Request}};
+
+    let mut net = core();
+    net.authority.set_room_scoped_presence(true);
+    let [owner, reader] = [(); 2].map(|_| Uuid::new_v4());
+    admit(&mut net, owner, json!({"type":"join","name":"Owner","ownerKey":"owner"}));
+    let (peer, _, _) = admit(&mut net, reader, json!({"type":"join","name":"Reader"}));
+    let id = room(&mut net, owner, "private", true);
+    let key = invite(&mut net, owner, &id);
+    command(&mut net, reader, json!({"type":"enter_room","roomId":id,"inviteKey":key}));
+    let binding = net.state(reader).channel.rooms.iter().find(|r| r.id == id).unwrap()
+        .delivery.as_ref().unwrap().binding_id;
+    command(&mut net, owner, json!({"type":"host_stop","roomId":id,"bindingId":binding}));
+    let register = json!({"type":"host_register","installation":net.installation(&id),
+        "room":RoomSummary::from_policy(&net.policy(&id))});
+    let effects = net.authority.handle(owner, Request::parse(&register.to_string()).unwrap(), 101);
+    let first = effects.events.into_iter().find_map(|(_, e)| match e {
+        Event::HostInput { input, .. } => Some(input),
+        _ => None,
+    }).unwrap();
+    assert!(first.endpoints.contains_key(&peer));
+    let output = net.host_turn(&id, first);
+    assert!(output.projection.views[&peer].reads());
+    // Only the writer has the grant when the channel switches to scoped presence.
+    command(&mut net, owner, json!({"type":"set_room_creation_policy","policy":"invite_only"}));
+    let left = net.authority.handle(reader, Request { request_id: None, command: Command::Leave }, 102);
+    assert!(!left.events.iter().any(|(_, e)| matches!(e, Event::HostInput { .. })));
+    let stale = net.authority.handle(owner, Request { request_id: None,
+        command: Command::HostOutput { room_id: id.clone(), output } }, 103);
+    assert_eq!(stale.events.iter().filter(|(_, e)| matches!(e, Event::HostInput { .. })).count(), 1);
+    assert!(stale.events.iter().any(|(to, e)| *to == owner && matches!(e,
+        Event::HostInput { room_id, input } if room_id == &id && !input.endpoints.contains_key(&peer))));
+    net.deliver(stale);
+    let current = net.state(owner);
+    assert!(current.channel.rooms.iter().any(|r| r.id == id && r.available));
+    assert!(!current.sessions.iter().any(|s| s.id == peer));
 }
 
 #[test]

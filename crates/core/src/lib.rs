@@ -838,7 +838,7 @@ impl Authority {
             let service = self.channel.service_transit;
             let snapshot_form = self.channel.identity.sessions[&session_id].snapshot_form;
             let retired = self.channel.retire_sessions(&[session_id], now);
-            self.sync_after_connection_change(&mut effects, HostSync::Retired, false, service, now);
+            self.sync_after_connection_change(&mut effects, HostSync::Retired(retired.sync), false, service, now);
             // A reader must see the writer's binding retire before settling work issued on it.
             self.broadcast_presence(None, retired.recipients, &mut effects);
             for (room, reply) in retired.replies {
@@ -915,7 +915,7 @@ impl Authority {
             for (room, reply) in retired.replies {
                 self.room_reply(&room, reply, &mut effects);
             }
-            self.sync_after_connection_change(&mut effects, HostSync::Retired, false, service, now);
+            self.sync_after_connection_change(&mut effects, HostSync::Retired(retired.sync), false, service, now);
             retired.recipients
         });
         let retried = self.channel.retry_due_connections(now);

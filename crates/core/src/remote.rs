@@ -260,13 +260,13 @@ impl Binding {
         revision == self.read_floor && !self.read_policy_current()
     }
 
-    pub(crate) fn retirement_needs_sync(&self) -> bool {
-        !self.routes_current() || self.applied_revision != self.revision
-    }
-
     /// A turn issued before a departure may have admitted that session for the first time.
     pub(crate) fn predates_departure(&self, revision: u64) -> bool {
         revision <= self.retired_through
+    }
+
+    pub(crate) fn latest_input(&self, revision: u64) -> bool {
+        revision == self.revision
     }
 
     /// An output at this revision carries routes that no failed link has retired.
@@ -980,29 +980,37 @@ impl RemoteRoom {
     }
 
     /// A retired session is no longer known here, and the room pauses if it was the host.
-    pub(crate) fn retire_session(&mut self, session: Uuid, unlinked_user: Option<Uuid>, reason: OfflineReason) -> Vec<RetiredRoomReply> {
+    /// Return whether this departure requires a fresh input for the remaining writer.
+    pub(crate) fn retire_session(
+        &mut self, session: Uuid, user: Uuid, unlinked: bool, reason: OfflineReason,
+        replies: &mut Vec<RetiredRoomReply>,
+    ) -> bool {
         self.known_sessions.remove(&session);
         if self.hosted_by(session) {
-            return self.pause(reason);
+            replies.extend(self.pause(reason));
+            return false;
         }
-        if let Some(binding) = &mut self.binding {
-            binding.retired_through = binding.revision;
-            binding.connection_updates.remove(&session);
-            // A pending deletion still authorizes the directory change after the writer commits.
-            binding.replies.retain(|_, owner| !matches!(owner,
-                ReplyOwner::Request { context, delete, completion, .. }
-                    if context.session_id == session && (!*delete || completion.is_some())
-            ));
-            // Leaving can also change the remaining partner's forwarding limit
-            // before the writer has returned the member's first room grant.
-            if self.projection.as_ref().is_some_and(|p|
-                p.views.contains_key(&session) || p.relay_session_ids.contains(&session))
-                || unlinked_user.is_some_and(|user| binding.pending_member(user))
-            {
-                binding.projection_floor = binding.revision + 1;
-            }
+        let Some(binding) = self.binding() else { return false };
+        let projected = self.projection().is_some_and(|p|
+            p.views.contains_key(&session) || p.relay_session_ids.contains(&session));
+        // Inspect requests before removing them. An in-flight turn can grant access
+        // to a new reader or bring another device of the same user into the room.
+        let pending = binding.applied_revision != binding.revision
+            && (self.writer_tracks(session, user, None) || binding.pending_member(user));
+        let binding = self.binding_mut().unwrap();
+        binding.retired_through = binding.revision;
+        binding.connection_updates.remove(&session);
+        // A pending deletion still authorizes the directory change after the writer commits.
+        binding.replies.retain(|_, owner| !matches!(owner,
+            ReplyOwner::Request { context, delete, completion, .. }
+                if context.session_id == session && (!*delete || completion.is_some())
+        ));
+        // Unlinking can change the surviving endpoint's budget before its first grant.
+        let invalidate = projected || unlinked && binding.pending_member(user);
+        if invalidate {
+            binding.projection_floor = binding.revision + 1;
         }
-        Vec::new()
+        invalidate || pending
     }
 
     /// A replacement or policy change also retires previous directory access.

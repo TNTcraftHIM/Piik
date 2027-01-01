@@ -164,12 +164,11 @@ pub(crate) struct HostAcceptance {
     pub deletion: Option<(Uuid, RoomReply)>,
 }
 
-#[derive(Clone, Copy)]
 pub(crate) enum HostSync {
     All,
     Endpoint(Uuid),
     ConnectionRetired(Uuid),
-    Retired,
+    Retired(BTreeSet<String>),
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -200,6 +199,7 @@ pub struct Outcome {
 pub(crate) struct Retirement {
     pub replies: Vec<RetiredRoomReply>,
     pub recipients: Option<BTreeSet<Uuid>>,
+    pub sync: BTreeSet<String>,
 }
 
 struct ByteBranch<'a> {
@@ -978,7 +978,8 @@ impl Channel {
             page.helper_session_id = None;
             retiring.get_mut(&helper).unwrap().1 = true;
         }
-        let replies = ids.iter().flat_map(|id| self.retire_session(*id, retiring[id].1)).collect();
+        let mut sync = BTreeSet::new();
+        let replies = ids.iter().flat_map(|id| self.retire_session(*id, retiring[id].1, &mut sync)).collect();
         let recipients = if scoped {
             self.reconcile_scoped(now, &rooms).map(|pairs| {
                 for endpoint in pairs.into_iter().flat_map(|(a, b)| [a, b]) {
@@ -993,19 +994,21 @@ impl Channel {
             None
         };
         self.release_members();
-        Retirement { replies, recipients }
+        Retirement { replies, recipients, sync }
     }
 
-    fn retire_session(&mut self, session_id: Uuid, was_helper: bool) -> Vec<RetiredRoomReply> {
+    fn retire_session(&mut self, session_id: Uuid, was_helper: bool, sync: &mut BTreeSet<String>) -> Vec<RetiredRoomReply> {
         let removed = self.identity.retire_session(session_id);
         self.input_registrations.remove(&session_id);
         // Explicit leave retires a connected session. Only disconnected sessions expire.
         let reason = if removed.connection.is_some() { OfflineReason::Stopped } else { OfflineReason::Expired };
         let unlinked = was_helper || removed.helper_session_id.is_some();
         let mut replies = Vec::new();
-        self.remote.retain(|_, room| {
+        self.remote.retain(|id, room| {
             if room.reserved_by(session_id) { return false; }
-            replies.extend(room.retire_session(session_id, unlinked.then_some(removed.user_id), reason));
+            if room.retire_session(session_id, removed.user_id, unlinked, reason, &mut replies) {
+                sync.insert(id.clone());
+            }
             true
         });
         replies
@@ -2178,14 +2181,14 @@ impl Channel {
     }
 
     pub(crate) fn sync_hosts(&mut self, cause: HostSync, invalidate_projection: bool, now: u64) -> Vec<(Uuid, Event)> {
-        let ids: Vec<_> = self.remote.iter().filter(|(_, room)| {
+        let ids: Vec<_> = self.remote.iter().filter(|(room_id, room)| {
             if !Self::host_online(&self.identity, room) { return false; }
             if !self.room_scoped_presence() || !room.hidden_private() { return true; }
             match cause {
                 HostSync::All => true,
                 HostSync::Endpoint(id) | HostSync::ConnectionRetired(id) =>
                     self.tracks_endpoint(room, &self.identity.sessions[&id]),
-                HostSync::Retired => room.binding().is_some_and(Binding::retirement_needs_sync),
+                HostSync::Retired(ref rooms) => rooms.contains(*room_id),
             }
         }).map(|(id, _)| id.clone()).collect();
         ids.into_iter()
@@ -2286,11 +2289,21 @@ impl Channel {
         let room = &self.remote[id];
         if !binding.routes_covered_by(output.revision)
             || binding.lost_confirmation(output.revision, projection, &self.transports, &self.identity)
-            || binding.predates_departure(output.revision)
-                && projection.views.keys().chain(&projection.relay_session_ids)
-                    .any(|s| !self.identity.sessions.contains_key(s))
         {
             return Ok(self.finish_host_output(id, output.revision, output.reply, false));
+        }
+        if binding.predates_departure(output.revision)
+            && projection.views.keys().chain(&projection.relay_session_ids)
+                .any(|s| !self.identity.sessions.contains_key(s))
+        {
+            // A turn issued under an earlier presence policy may reveal a departed
+            // reader for the first time. A later input already covers this output.
+            let repair = binding.latest_input(output.revision);
+            let mut accepted = self.finish_host_output(id, output.revision, output.reply, false);
+            if repair {
+                accepted.repair_input = Some(self.host_input(id, HostAction::Sync, now)?);
+            }
+            return Ok(accepted);
         }
         if room.installation != Some(projection.history_lineage)
             || projection.last_message_seq > crate::history::MAX_HISTORY_SEQ
