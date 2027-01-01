@@ -57,6 +57,12 @@ and on shutdown, so an abrupt exit can lose the most recent changes.
 Local launcher and terminal exports include recent checkpoints automatically.
 Linked pages include at most one previous checkpoint.
 
+The 128-event tail and the file size limit share an eviction policy. They
+prioritize the latest failures, panic, WebView exit and evidence of a working
+path. For the latest preparation timeout, they also keep available observations
+from the same pair, local connection and grant. Records can be evicted before
+the timeout. Check the identifiers and timestamps before comparing attempts.
+
 For a linked export, the authenticated App connection supplies a
 `diagnosticInstance` for the current site approval. The local export window
 opens `/api/app-launcher/debug/linked` and uses one WebSocket to identify the
