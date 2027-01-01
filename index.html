@@ -29,7 +29,15 @@
     </script>
   </head>
   <body>
-    <div id="root"></div>
+    <div id="root"><noscript>
+      <main style="padding: 1rem; text-align: center; font: 1rem/1.5 system-ui">
+        <p>请启用 JavaScript 后刷新页面。</p>
+        <p lang="en">Enable JavaScript and reload this page.</p>
+        <p lang="zh-Hant">請啟用 JavaScript 後重新整理頁面。</p>
+        <p lang="ja">JavaScript を有効にして、ページを再読み込みしてください。</p>
+        <p lang="ko">JavaScript를 사용 설정한 후 페이지를 새로고침하세요.</p>
+      </main>
+    </noscript></div>
     <main id="entry-failure" hidden>
       <!-- The palette's --wall and --ink until the page's own styles apply. These rules leave with the panel. -->
       <style>
@@ -67,7 +75,7 @@
           : ["en", "Page couldn’t load", "Reload page", "Return to launcher", "Open in browser", "Troubleshooting", "Loading", "This is taking a while."];
         panel.lang = copy[0];
         var message = panel.querySelector("p");
-        message.role = wait ? "status" : "alert";
+        message.setAttribute("role", wait ? "status" : "alert");
         message.textContent = copy[wait === "loading" ? 6 : wait ? 7 : 1];
         panel.querySelector("div").style.display = wait === "loading" ? "none" : "";
         var retry = panel.querySelector("button");
@@ -96,9 +104,14 @@
         }
         panel.hidden = false;
       };
-      // Both count from when the page was opened. The second is LONG_WAIT_MS in ui/long-wait.ts.
-      setTimeout(window.__piikShowEntryFailure, 1000 - performance.now(), "loading");
-      setTimeout(window.__piikShowEntryFailure, 10000 - performance.now(), "slow");
+      // Count from navigation, including time waiting for this HTML. Match LONG_WAIT_MS in ui/long-wait.ts.
+      var elapsed = performance.now();
+      if (elapsed < 10000) {
+        setTimeout(window.__piikShowEntryFailure, Math.max(0, 1000 - elapsed), "loading");
+        setTimeout(window.__piikShowEntryFailure, 10000 - elapsed, "slow");
+      } else {
+        window.__piikShowEntryFailure("slow");
+      }
       document.addEventListener("DOMContentLoaded", function () {
         if (!window.__piikBooting) window.__piikShowEntryFailure();
       });

@@ -14,13 +14,35 @@ import { LONG_WAIT_MS } from "../src/client/ui/long-wait";
 describe("startup failure fallback and diagnostics", () => {
   afterEach(() => vi.unstubAllGlobals());
 
-  const fallback = readFileSync(new URL("../index.html", import.meta.url), "utf8")
-    .split('id="entry-failure"')[1]!.match(/<script>([\s\S]*?)<\/script>/)![1]!;
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  const fallback = html.split('id="entry-failure"')[1]!.match(/<script>([\s\S]*?)<\/script>/)![1]!;
+
+  function entryPart() {
+    return {
+      hidden: true, style: {} as { display?: string }, role: "", textContent: "", href: "", onclick: undefined as undefined | (() => void),
+      setAttribute(key: string, value: string) {
+        expect(key).toBe("role");
+        this.role = value;
+      },
+    };
+  }
+
+  it("offers help without JavaScript and skips the brief wait if the HTML itself arrives late", () => {
+    expect(html).toMatch(/<noscript>[\s\S]*JavaScript[\s\S]*<\/noscript>/);
+    const message = entryPart(), controls = entryPart(), setTimeout = vi.fn();
+    const panel = { querySelector: (key: string) => key === "p" ? message : controls };
+    runInNewContext(fallback, { window: {}, navigator: { language: "en" }, location: { hostname: "channel.example" },
+      document: { getElementById: () => panel, addEventListener: vi.fn() },
+      performance: { now: () => LONG_WAIT_MS + 1 }, setTimeout });
+    expect(message.textContent).toBe(startupCopy.en["common.waitingLong"]);
+    expect(controls.style.display).toBe("");
+    expect(setTimeout).not.toHaveBeenCalled();
+  });
 
   it("says that a slow entry is loading, then offers a reload, until the entry renders or fails", () => {
     for (const [lang, copy] of Object.entries(startupCopy)) {
-      const parts = new Map<string, { textContent?: string; role?: string; style: { display?: string } }>();
-      const part = (key: string) => parts.get(key) ?? parts.set(key, { style: {} }).get(key)!;
+      const parts = new Map<string, ReturnType<typeof entryPart>>();
+      const part = (key: string) => parts.get(key) ?? parts.set(key, entryPart()).get(key)!;
       const timers: { show(): void; at: number }[] = [];
       let ready = () => {}, panel: object | null = { querySelector: part };
       const window = { __piikShowEntryFailure: (_wait?: string) => {} };
@@ -83,9 +105,9 @@ describe("startup failure fallback and diagnostics", () => {
     const windows = { piikNativeWindow: "integrated", piikReturnToLauncher: true, ipc: { postMessage } };
     const android = { piikAndroidPickerHandoff: {}, piikAndroidLauncher: {} };
     const show = (language: string, host: object, hostname: string, framed = false) => {
-      const controls = new Map<string, { hidden: boolean; style: object; href?: string; textContent?: string; onclick?(): void }>();
+      const controls = new Map<string, ReturnType<typeof entryPart>>();
       const select = (key: string) => {
-        if (!controls.has(key)) controls.set(key, { hidden: true, style: {} });
+        if (!controls.has(key)) controls.set(key, entryPart());
         return controls.get(key)!;
       };
       const window = { ...host, get top(): object { return framed ? {} : this; } };
