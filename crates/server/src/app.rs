@@ -1710,12 +1710,23 @@ struct LauncherOpenRequest {
 impl Drop for LauncherOpenRequest {
     fn drop(&mut self) {
         let observation = &self.observation;
-        piik_native::diagnostics::launcher_open_finished(
+        record_launcher_open(
             self.status,
-            observation.started.elapsed().as_millis(),
+            observation.started.elapsed(),
             &observation.milestones.lock().unwrap_or_else(|error| error.into_inner()),
         );
     }
+}
+
+fn record_launcher_open(status: Option<u16>, elapsed: Duration, milestones: &LauncherOpenMilestones) {
+    // A newer selection supersedes an open with 409. A dropped request can also
+    // be a routine navigation, so only flag one that outlasted the open budget.
+    let level = match status {
+        Some(code) if code >= 400 && code != StatusCode::CONFLICT.as_u16() => log::Level::Warn,
+        None if elapsed >= EXTERNAL_OPEN_TIMEOUT => log::Level::Warn,
+        _ => log::Level::Info,
+    };
+    piik_native::diagnostics::launcher_open_finished(level, status, elapsed.as_millis(), milestones);
 }
 
 struct LauncherOpenObservation {

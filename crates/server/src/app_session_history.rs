@@ -305,6 +305,65 @@ mod tests {
     }
 
     #[test]
+    fn launcher_open_history_preserves_negative_outcomes_without_rotating_for_short_cancels() -> anyhow::Result<()> {
+        use super::super::{record_launcher_open, EXTERNAL_OPEN_TIMEOUT};
+        const CHILD: &str = "PIIK_TEST_LAUNCHER_OPEN_HISTORY";
+        if std::env::var_os(CHILD).is_none() {
+            let output = std::process::Command::new(std::env::current_exe()?)
+                .args(["--exact", "app::session_history::tests::launcher_open_history_preserves_negative_outcomes_without_rotating_for_short_cancels", "--nocapture"])
+                .env(CHILD, "1").output()?;
+            assert!(output.status.success(), "{}\n{}", String::from_utf8_lossy(&output.stdout), String::from_utf8_lossy(&output.stderr));
+            assert!(String::from_utf8_lossy(&output.stdout).contains("1 passed"));
+            return Ok(());
+        }
+        diagnostics::install()?;
+        let profile = tempfile::tempdir()?;
+        let records = profile.path().join("diagnostics");
+        let milestones = diagnostics::LauncherOpenMilestones { handler_ms: Some(1), ..Default::default() };
+        for (status, duration) in [
+            (Some(422), Duration::from_millis(17)),
+            (Some(503), Duration::from_millis(18)),
+            (None, EXTERNAL_OPEN_TIMEOUT),
+        ] {
+            let session = Session::start(profile.path())?;
+            record_launcher_open(status, duration, &milestones);
+            for _ in 0..150 {
+                record_launcher_open(Some(200), Duration::from_millis(2), &milestones);
+            }
+            session.finish("clean");
+            assert!(records.join(CURRENT).exists(), "lost {status:?} after {duration:?}");
+        }
+        let routine = Session::start(profile.path())?;
+        for status in [Some(200), Some(409), None] {
+            record_launcher_open(status, EXTERNAL_OPEN_TIMEOUT - Duration::from_millis(1), &milestones);
+        }
+        routine.finish("clean");
+        assert!(!records.join(CURRENT).exists());
+
+        let restarted = Session::start(profile.path())?;
+        let runtime = tokio::runtime::Builder::new_current_thread().build()?;
+        let report = runtime.block_on(super::super::diagnostics::export_to_directory(records))?;
+        let mut zip = zip::ZipArchive::new(fs::File::open(report)?)?;
+        for (slot, status) in HISTORY.iter().zip([None, Some(503_u64), Some(422)]) {
+            let checkpoint: serde_json::Value = serde_json::from_reader(zip.by_name(slot)?)?;
+            assert_eq!(checkpoint["partial"], true);
+            let detail = &checkpoint["events"][0]["detail"];
+            assert_eq!(detail["level"], "WARN");
+            assert_eq!(detail["milestones"]["handlerMs"], 1);
+            if let Some(code) = status {
+                assert_eq!(detail["event"], "launcher_open_completed");
+                assert_eq!(detail["status"], code);
+            } else {
+                assert_eq!(detail["event"], "launcher_open_interrupted");
+                assert_eq!(detail["durationMs"], EXTERNAL_OPEN_TIMEOUT.as_millis() as u64);
+                assert!(detail.get("status").is_none());
+            }
+        }
+        restarted.finish("clean");
+        Ok(())
+    }
+
+    #[test]
     fn failed_clean_session_keeps_bounded_causes_for_restart_export() -> anyhow::Result<()> {
         const PROFILE: &str = "PIIK_TEST_FAILURE_CHECKPOINT_PROFILE";
         const STAGE: &str = "PIIK_TEST_FAILURE_CHECKPOINT_STAGE";
