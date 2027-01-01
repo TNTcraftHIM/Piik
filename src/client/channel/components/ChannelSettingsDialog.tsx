@@ -51,9 +51,11 @@ function autofocusHeading(element: HTMLHeadingElement | null) {
 }
 
 /** Task contents keep their own state; the native modal, or the sheet beside the room, owns focus and dismissal. */
-export function ChannelSettingsDialog({ control, title, caption, compact = false, sheet = false, material = "surface", connection, error = null, className = "", dismissOnBackdrop = false, closeDisabled = false, alert = false, describedBy, subpage, onKeyDown, onClose, children }: {
+export function ChannelSettingsDialog({ control, title, caption, compact = false, sheet = false, material = "surface", connection, error = null, className = "", dismissOnBackdrop = false, closeDisabled = false, transient = false, alert = false, describedBy, subpage, onKeyDown, onClose, children }: {
   /** Dismisses the dialog the way its close control does, for a task action that also finishes it. */
   control?: RefObject<SettingsDialogControl | null>;
+  /** A pending import must retire at dismissal, before its successor can mount. */
+  transient?: boolean;
   /** A decision between Cancel and one verb: Cancel and Escape dismiss it, and no close control competes with Cancel. */
   alert?: boolean; describedBy?: string;
   /**
@@ -101,12 +103,13 @@ export function ChannelSettingsDialog({ control, title, caption, compact = false
   const [actions, setActions] = useState<HTMLElement | null>(null);
   // A dismissed dialog leaves Escape, Back and input at once, and closes once its exit has run.
   const [closing, setClosing] = useState(false);
-  const dismiss = () => setClosing(true);
   // Set for a sheet, which stands beside the room; every other dialog is a native modal.
   const beside = useRef<ReturnType<typeof openBeside>>(null);
+  const dismiss = () => transient ? onClose(beside.current?.left) : setClosing(true);
+  const leaveBeside = useEffectEvent(dismiss);
   const held = !dismissOnBackdrop || closeDisabled;
   const finish = useEffectEvent(onClose);
-  useImperativeHandle(control, () => ({ close: dismiss }), []);
+  useImperativeHandle(control, () => ({ close: () => setClosing(true) }), []);
   const backdropPointer = useRef<number | null>(null);
   const titleId = useId();
   const subpageTitleId = useId();
@@ -131,7 +134,7 @@ export function ChannelSettingsDialog({ control, title, caption, compact = false
     const frame = slot?.closest("[data-app-shell]");
     const place = () => placeSurface(element, slot);
     place();
-    const standing = beside.current = sheet ? openBeside(element, dismiss) : null;
+    const standing = beside.current = sheet ? openBeside(element, leaveBeside) : null;
     if (!standing) element.showModal();
     view.addEventListener("resize", place);
     viewport?.addEventListener("resize", place);

@@ -975,6 +975,7 @@ export const ko = {
   "remote.simultaneous": "동시 제어 허용",
   "remote.simultaneousHelp": "승인된 시청자가 함께 제어하며 키보드와 마우스 입력을 공유해요. 이 설정을 바꾸면 현재 권한과 요청이 모두 종료돼요.",
   "remote.request": "제어 요청",
+  "remote.retryLoad": "원격 제어 다시 불러오기",
   "remote.requestTitle": "{name} 님이 원격 제어를 요청했어요",
   "remote.requestTitleShare": "{name} 님이 ‘{share}’ 제어를 요청했어요",
   "remote.requestTitleRoomShare": "{name} 님이 ‘{room}’의 ‘{share}’ 제어를 요청했어요",

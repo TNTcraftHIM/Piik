@@ -35,7 +35,7 @@ import { BrandLoader, BrandMark } from "../../components/living/BrandMark";
 import { WaitingCaption } from "../../components/living/WaitingStatus";
 import { ShareTitleText } from "./ShareTitle";
 import { ChannelSettingsDialog } from "./ChannelSettingsDialog";
-import { ConnectionStatusButton, type ConnectionIndicatorState } from "./ChannelConnections";
+import { ConnectionStatusButton, type ConnectionIndicatorState } from "./ConnectionStatusButton";
 import { useSettingsAction } from "../../ui/use-settings-action";
 import { FIRST_CHARACTERS, observeTitleFit } from "../../ui/title-fit";
 import { ChannelDiagnosisHelp } from "../../components/ChannelDiagnosisHelp";

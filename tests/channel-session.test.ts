@@ -12,7 +12,7 @@ import { useRoomSources } from "../src/client/pages/room-workspace/use-room-sour
 import { observeChannelInputFrame } from "../src/client/channel/components/ChannelMedia";
 import { roomHostingNoteKey } from "../src/client/channel/components/ChannelRoomControls";
 import { mountReactDOM } from "./fixtures/react-dom";
-import { useWatchSourceDialog } from "../src/client/channel/components/WatchSourceDialog";
+import { dismissWatchSource, useWatchSourceDialog } from "../src/client/channel/components/use-watch-source-dialog";
 import { WatchForwardSettings } from "../src/client/channel/components/WatchForwardSettings";
 import { ChannelVoiceSettingsForm } from "../src/client/channel/components/ChannelVoiceSettings";
 import { ChannelVoiceDock } from "../src/client/channel/components/ChannelVoiceDock";
@@ -26546,8 +26546,16 @@ test("two original-page shares retain separate windows, players and stop targets
     const { root } = mountReactDOM();
     vi.stubGlobal("window", Object.assign(new EventTarget(), window));
     let visible: string | undefined;
+    let dismiss!: () => void;
+    const committing = vi.fn(() => false);
     function Picker() {
-      visible = useWatchSourceDialog(session.cancelScreenSelection, () => {}).watchSource?.target.id;
+      const { watchSource, setWatchSource } = useWatchSourceDialog(session.cancelScreenSelection, () => {});
+      visible = watchSource?.target.id;
+      if (watchSource) dismiss = () => dismissWatchSource({
+        channel: { pending: session.getSnapshot().pending, sourceSelectionCommitting: committing,
+          watchPage: session.watchPage, watchPreview: session.watchPreview, cancelScreenSelection: session.cancelScreenSelection },
+        roomId: watchSource.roomId, target: watchSource.target, onClose: () => setWatchSource(null),
+      });
       return null;
     }
     try {
@@ -26560,6 +26568,21 @@ test("two original-page shares retain separate windows, players and stop targets
       expect(session.watchPage("first", { kind: "watch", id: secondShare.id })).toBeUndefined();
       expect(session.getSnapshot().watchPlayers.get(fixtureWatch.id)?.media.page).toBe(page);
       expect(session.getSnapshot().watchPlayers.get(secondShare.id)?.media.page).toBe(secondPage);
+
+      // No dialog module is mounted. Dismissing its placeholder must release the
+      // borrowed selection or the App page will ignore the next request.
+      committing.mockReturnValue(true);
+      await act(async () => { dismiss(); });
+      expect(visible).toBe(fixtureWatch.id);
+      expect(session.watchPage("first", fixtureWatch)?.pageId).toBe(page.id);
+      committing.mockReturnValue(false);
+      await act(async () => { dismiss(); });
+      expect(visible).toBeUndefined();
+      expect(session.watchPage("first", fixtureWatch)).toBeUndefined();
+      await act(async () => { page.receive({ type: "page_share_requested", pageId: page.id }); });
+      expect(visible).toBe(fixtureWatch.id);
+      expect(session.watchPage("first", fixtureWatch)?.pageId).toBe(page.id);
+      expect(session.getSnapshot().watchPlayers.get(fixtureWatch.id)?.media.page).toBe(page);
     } finally { await act(async () => root.unmount()); }
     await session.stopWatch(secondShare.id);
     expect(usage()).toEqual([

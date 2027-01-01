@@ -975,6 +975,7 @@ export const zhHant = {
   "remote.simultaneous": "允許多人同時控制",
   "remote.simultaneousHelp": "有權限的觀眾可以同時操作，共用鍵盤和滑鼠指標。切換此項會結束現有的授權和請求。",
   "remote.request": "請求控制",
+  "remote.retryLoad": "重新載入遠端控制",
   "remote.requestTitle": "{name} 請求遠端控制",
   "remote.requestTitleShare": "{name} 請求控制「{share}」",
   "remote.requestTitleRoomShare": "{name} 請求控制「{room}」中的「{share}」",

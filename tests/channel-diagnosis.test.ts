@@ -425,7 +425,10 @@ describe("diagnosis using the current operation", () => {
       const resumes = () => next.sent.filter(command => command.type === "resume");
       try {
         await show(old.input, old.picture);
+        expect(old.sent).toHaveLength(0);
         await act(() => present());
+        await act(() => vi.dynamicImportSettled());
+        expect(old.sent.some(command => command.type === "sync")).toBe(true);
         await old.emit(ready);
         await press("remote.request");
         const intent = old.sent.find(command => command.type === "request")?.intent;
@@ -1192,6 +1195,8 @@ describe("diagnosis using the current operation", () => {
       const old = videos()[0];
       Object.defineProperty(old.dataset, "selected", { get: () => old.getAttribute("data-selected") });
       await act(() => frames.get(old)!());
+      await act(() => vi.dynamicImportSettled());
+      expect(sent).toContain("sync");
       await act(() => { events.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ state: "ready", mode: "ask", platform: "windows" }) })); });
       expect(button().hasAttribute("disabled")).toBe(false);
       onPresentation.mockClear();

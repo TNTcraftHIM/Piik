@@ -1,10 +1,9 @@
 import { DisclosureSummary } from "../../components/living/primitives";
-import { memberName } from "../member-name";
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ForwardingLimit } from "./ChannelForwardingSettings";
 import { AudioBitrateControl } from "../../components/living/QualityPresets";
 import { Glyph } from "../../ui/icons";
-import { joinCompleteSentences, useCopy, type Copy, type CopyKey } from "../../ui/copy";
+import { joinCompleteSentences, useCopy, type CopyKey } from "../../ui/copy";
 import { saveBlob } from "../../lib/download";
 import { formatChatTranscript } from "../../lib/room-chat-export";
 import { can, readableRoom, type ChannelMessage, type ChannelUser, type ChannelRoom, type RoomCreationPolicy } from "../protocol";
@@ -19,6 +18,7 @@ import { ChannelSettingsActions, ChannelSettingsDialog, ChannelSettingsError, ty
 import { useSettingsAction, type ClosedFormOutcome } from "../../ui/use-settings-action";
 import { ChannelIdentityFields } from "./ChannelIdentity";
 import { ChannelDiagnosisHelp } from "../../components/ChannelDiagnosisHelp";
+import { defaultRoomName } from "./default-room-name";
 import "./channel-room-controls.css";
 import { BackupControls, RoomRestoreResult } from "./BackupControls";
 import { WriterWait } from "./WriterWait";
@@ -197,10 +197,6 @@ function RoomCreationForm({ formId, channel, inviteOnly, creation, disabled, can
       {hostingNote !== "room.create.appHostedNote" && <p>{t(hostingNote)}</p>}
     </RoomForm>
   </div>;
-}
-
-export function defaultRoomName(self: ChannelUser, t: Copy["t"]): string {
-  return t("room.create.defaultName", { name: memberName(self.id, self.name) });
 }
 
 /** Creation inputs follow the person; a submitted restore keeps its result owner. */

@@ -2,7 +2,7 @@ import { obsWaiting } from "../../channel/components/ChannelExternalInput";
 import { ChannelStage, type ChannelStageProps, type WatchStageSource } from "../../channel/components/ChannelStage";
 import { ShareTools } from "../../channel/components/ChannelShareControl";
 import { ShareStatus } from "../../channel/components/ShareWait";
-import type { useWatchSourceDialog } from "../../channel/components/WatchSourceDialog";
+import type { useWatchSourceDialog } from "../../channel/components/use-watch-source-dialog";
 import { screenAudience, screenDeliveryStatus, screenTitle, shareTitle, shareTitleKey, type shareTitles, userProfile, watchAudience } from "../../channel/presentation";
 import { can, readableRoom, viewSourceKey, type ChannelRoom, type WatchMode } from "../../channel/protocol";
 import { actionPending, type ChannelController, type SourceTarget } from "../../channel/types";

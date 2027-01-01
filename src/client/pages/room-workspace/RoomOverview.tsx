@@ -5,7 +5,7 @@ import { Btn } from "../../components/living/primitives";
 import { Tooltip } from "../../components/living/Tooltip";
 import { ChannelIdentityMark } from "../../channel/components/ChannelIdentity";
 import { ChannelLayoutChoice } from "../../channel/components/ChannelLayoutChoice";
-import { defaultRoomName } from "../../channel/components/ChannelRoomControls";
+import { defaultRoomName } from "../../channel/components/default-room-name";
 import { RoomLinkForm } from "../../channel/components/ChannelRoomEntry";
 import { ChannelRoomListItem } from "../../channel/components/ChannelRoomListItem";
 import { ChannelSettingsError } from "../../channel/components/ChannelSettingsDialog";

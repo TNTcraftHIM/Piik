@@ -2,7 +2,7 @@ import { forwardingWarning, participantViewingLabel, pictureState, receiveRouteL
 import { useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import type { ChannelController, ChannelConnectionSample } from "../types";
 import type { ChannelPublication, ChannelRoom, ChannelSnapshot, ChannelTopology, ChannelUser, WatchActivity } from "../protocol";
-import { Btn, Notice } from "../../components/living/primitives";
+import { Notice } from "../../components/living/primitives";
 import { ConnectionDetails, connectionMetricSamples, type ConnectionDetail } from "../../components/living/ConnectionDetails";
 import { frameRateReading, MetricCell, MetricDetailsToggle, MetricGroups, reading, resolutionReading, secondaryMetrics } from "../../components/living/Metrics";
 import { summarizeConnectionMetrics } from "../../components/connection-details";
@@ -103,26 +103,6 @@ export function ChannelConnectionReport({ state, roomId, sessionId, topology, tr
     <ConnectionDetails rows={rows} />
     {showEmpty && !rows.length && <p className="c3-connection-note">{t("connection.noMedia")}</p>}
   </div>;
-}
-
-export type ConnectionIndicatorState = "normal" | "connecting" | "recovering" | "failed";
-
-/** Compact real-state signal bars trigger rendered beside a picture or voice target. */
-export function ConnectionStatusButton({ state, labels, size = "dense", className, onClick }: {
-  state: ConnectionIndicatorState;
-  /** What each state means for this kind of source. */
-  labels: Record<Exclude<ConnectionIndicatorState, "normal">, string>;
-  size?: "dense" | "compact";
-  className?: string;
-  onClick(): void;
-}) {
-  const { t } = useCopy();
-  const details = t("host.details");
-  return <span className={className ? `c3-connection-status ${className}` : "c3-connection-status"} data-connection-state={state}>
-    <Btn icon="bars" size={size} quiet textTooltip className="c3-connection-status-btn"
-      hintTone={state === "failed" ? "bad" : state === "recovering" ? "warn" : state === "connecting" ? "busy" : undefined}
-      title={{ text: state === "normal" ? details : `${details} · ${labels[state]}` }} hasPopup="dialog" onClick={onClick} />
-  </span>;
 }
 
 interface VoicePlayback {

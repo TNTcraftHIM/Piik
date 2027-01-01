@@ -32,7 +32,9 @@ import type { SourceSound } from "../source-following";
 import { useCopy } from "../../ui/copy";
 import { BRIEF_LOSS_MS, useLongWait } from "../../ui/long-wait";
 import { Glyph } from "../../ui/icons";
-import { RemoteControl } from "../../components/living/RemoteControl";
+import { late } from "../../ui/late";
+import "../../components/living/remote-control.css";
+import "../../components/living/remote-pad.css";
 import type { InputTransport } from "../../remote-control/input-route";
 import "./channel-media.css";
 import { GuideLink } from "../../components/GuideLink";
@@ -40,6 +42,10 @@ import { ChannelSettingsError } from "./ChannelSettingsDialog";
 import type { ChannelErrorInput } from "../../ui/error-presentation";
 import type { VoiceRendering } from "../use-voice-playback";
 import { TitledCard } from "../../components/living/TitledCard";
+
+// The session asks for the current state when it attaches, so it misses nothing by arriving after the picture.
+const RemoteControl = late(() => import("../../components/living/RemoteControl").then(module => module.RemoteControl),
+  ({ failed, retry, channel }) => failed && channel ? <Btn icon="mouse" title="remote.retryLoad" textTooltip onClick={retry} /> : null);
 
 export function observeChannelInputFrame(element: HTMLVideoElement, stream: MediaStream, negotiatedFlowId: string | undefined, frame: () => void) {
   return observeCompositedVideoFrame(element, stream, () => {
@@ -298,6 +304,10 @@ export function ChannelVideo({ stream, returning, waitingStatus, owned, localSou
   const [blocked, setBlocked] = useState(false);
   const [browserUpdateRequired, setBrowserUpdateRequired] = useState(false);
   const [ready, setReady] = useState(false);
+  // Remote control's code would share the line with the first picture, so it waits for that. It then stays through later waits.
+  const [controllable, setControllable] = useState(false);
+  const currentPicture = ready && !!selected && shown(selected) && (!input?.route || input.route.flowId === selected.flowId);
+  if (!controllable && !owned && input && currentPicture) setControllable(true);
   // A layer that has left the live inputs holds its last frame, which must not look live for longer than a brief loss.
   const lost = !!displayed && (inputs ? !inputs.some(shown) : !stream);
   const lasting = useLongWait(useMemo(() => lost ? performance.now() : undefined, [lost]), BRIEF_LOSS_MS);
@@ -562,9 +572,8 @@ export function ChannelVideo({ stream, returning, waitingStatus, owned, localSou
       </>}
       <span className="c3-mini-space" />
       {overlaySession && <RoomChatToggle />}
-      {!owned && <PlaybackControlsAttention.Provider value={visibility.setAttention}>
-        <RemoteControl channel={input ?? null} videoRef={playbackRef} available={interactive && ready && !sourcePaused &&
-          !!selected && shown(selected) && (!input?.route || input.route.flowId === selected.flowId)}
+      {!owned && controllable && <PlaybackControlsAttention.Provider value={visibility.setAttention}>
+        <RemoteControl channel={input ?? null} videoRef={playbackRef} available={interactive && !sourcePaused && currentPicture}
         pictureFit={pictureFit} pictureRotation={pictureRotation} touchMode={remoteTouchMode}
         immersive={theaterMode || fullscreen.active} onToggleImmersive={onToggleTheater}
         onAvailableChange={setRemoteControlEnabled} />

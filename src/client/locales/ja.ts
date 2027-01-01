@@ -975,6 +975,7 @@ export const ja = {
   "remote.simultaneous": "同時操作を許可",
   "remote.simultaneousHelp": "承認された視聴者が一緒に操作でき、キーボードとマウスを共有します。この設定を変えると現在の権限とリクエストは終了します。",
   "remote.request": "操作をリクエスト",
+  "remote.retryLoad": "リモート操作を再読み込み",
   "remote.requestTitle": "{name} が操作をリクエストしています",
   "remote.requestTitleShare": "{name} が「{share}」の操作をリクエストしています",
   "remote.requestTitleRoomShare": "{name} が「{room}」の「{share}」の操作をリクエストしています",

@@ -987,6 +987,7 @@ export const zh = {
   "remote.simultaneous": "允许多人同时控制",
   "remote.simultaneousHelp": "有权限的观众可以同时操作，共用键盘和鼠标指针。切换此项会结束现有的授权和请求。",
   "remote.request": "请求控制",
+  "remote.retryLoad": "重新加载远程控制",
   "remote.requestTitle": "{name} 请求远程控制",
   "remote.requestTitleShare": "{name} 请求控制“{share}”",
   "remote.requestTitleRoomShare": "{name} 请求控制“{room}”中的“{share}”",

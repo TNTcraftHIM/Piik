@@ -989,6 +989,7 @@ export const en: Record<CopyKey, string> = {
   "remote.simultaneous": "Allow simultaneous control",
   "remote.simultaneousHelp": "Approved viewers can control together. Keyboard and mouse input is shared. Changing this setting ends current control grants and requests.",
   "remote.request": "Request control",
+  "remote.retryLoad": "Retry loading remote control",
   "remote.requestTitle": "{name} requested remote control",
   "remote.requestTitleShare": "{name} requested control of “{share}”",
   "remote.requestTitleRoomShare": "{name} requested control of “{share}” in “{room}”",

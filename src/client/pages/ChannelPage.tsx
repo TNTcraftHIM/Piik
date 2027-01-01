@@ -23,16 +23,21 @@ import { voiceOutput } from "../channel/use-voice-playback";
 import { ChannelAudio } from "../channel/components/ChannelMedia";
 import { useTheaterMode } from "../components/living/use-theater-mode";
 import { ChannelCallControls } from "../channel/components/ChannelVoiceRooms";
-import { ChannelSettingsDialog } from "../channel/components/ChannelSettingsDialog";
+import { ChannelSettingsDialog, ChannelSettingsError } from "../channel/components/ChannelSettingsDialog";
 import { can, readableRoom, roomOffline, type ChannelUser } from "../channel/protocol";
 import { WatchEmbedPreview } from "../channel/components/WatchEmbedPreview";
 import { ChannelVoicePeople } from "../channel/components/ChannelVoicePeople";
 import { OriginalPageDialog } from "../channel/components/OriginalPageDialog";
-import { useWatchSourceDialog, WatchSourceDialog } from "../channel/components/WatchSourceDialog";
+import { dismissWatchSource, useWatchSourceDialog } from "../channel/components/use-watch-source-dialog";
+import "../channel/components/channel-share-control.css";
 import { ChannelPeople } from "../channel/components/ChannelPeople";
-import { ChannelPersonalSettings, type PersonalSettingsEntry } from "../channel/components/ChannelPersonalSettings";
+import type { PersonalSettingsEntry } from "../channel/components/ChannelPersonalSettings";
+import { restoreSettingsFocus } from "../channel/components/settings-focus";
+import "../channel/components/channel-feedback-sounds.css";
+import "../channel/components/channel-voice-settings.css";
+import "../channel/components/channel-personal-settings.css";
 import { useChannelVoiceShortcuts } from "../channel/use-voice-shortcuts";
-import { ChannelRoomCreateDialog, ChannelRoomSettingsDialog } from "../channel/components/ChannelRoomControls";
+import "../channel/components/channel-room-controls.css";
 import { ChannelUnlistedRoomEntry } from "../channel/components/ChannelRoomEntry";
 import { ChannelSiteSettings } from "../channel/components/ChannelSiteSettings";
 import { BRIEF_LOSS_MS, useLongWait } from "../ui/long-wait";
@@ -41,7 +46,6 @@ import { isSpeakerOverlay } from "../channel/components/voice-overlay";
 import { RoomComposersProvider } from "../channel/components/ChannelConversation";
 import { ChannelRoomTool, type RoomToolSurface } from "../channel/components/ChannelRoomTool";
 import { ChatTabLabel } from "../channel/components/ChatTabLabel";
-import { ChannelConnections } from "../channel/components/ChannelConnections";
 import { FloatingPanel, type PanelWindowControl } from "../components/living/FloatingPanel";
 import { connectionPresentation, roomHasUnread, roomName, shareTitles } from "../channel/presentation";
 import { AppConnectionButton } from "../components/living/AppConnectionButton";
@@ -70,8 +74,36 @@ import { OtherActivities } from "./room-workspace/OtherActivities";
 import { useSourceActions } from "./room-workspace/use-source-actions";
 import { useRemoteDecisions } from "./room-workspace/use-remote-decisions";
 import { sourceActionKey, type ChannelController } from "../channel/types";
+import { late, loadLateSurfaces } from "../ui/late";
+import { LateStatus } from "../components/living/LateStatus";
+import { LoadingStatus } from "../components/living/WaitingStatus";
+import { loadRoomHosting } from "../channel/hosting";
 import "../channel/bootstrap";
 import "./channel-living.css";
+
+// Their stylesheets stay in the page's own, in the order it had them, so arriving late changes no rule's precedence.
+const ChannelPersonalSettings = late(() => import("../channel/components/ChannelPersonalSettings").then(module => module.ChannelPersonalSettings),
+  function PersonalWait({ entry, onClose, failed }) {
+    const owner = useSurfaceDocument();
+    return <LateStatus title="personal.settings" sheet failed={failed} onClose={left => {
+      onClose();
+      if (!left) restoreSettingsFocus(owner, entry.trigger);
+    }} />;
+  });
+const ChannelRoomCreateDialog = late(() => import("../channel/components/ChannelRoomControls").then(module => module.ChannelRoomCreateDialog),
+  ({ failed, onClose }) => <LateStatus title="room.action.create" failed={failed} onClose={onClose} />);
+const ChannelRoomSettingsDialog = late(() => import("../channel/components/ChannelRoomControls").then(module => module.ChannelRoomSettingsDialog),
+  ({ failed, onClose }) => <LateStatus title="room.settings.title" sheet failed={failed} onClose={onClose} />);
+const WatchSourceDialog = late(() => import("../channel/components/WatchSourceDialog").then(module => module.WatchSourceDialog),
+  props => <LateStatus title={props.target.kind === "add" ? "watch.start" : "watch.switchVideo"} failed={props.failed}
+    closeDisabled={props.channel.sourceSelectionCommitting(props.roomId, props.target)} onClose={() => dismissWatchSource(props)} />);
+const ChannelConnections = late(() => import("../channel/components/ChannelConnections").then(module => module.ChannelConnections),
+  ({ failed }) => failed ? <ChannelSettingsError error="deferred_module_load_failed" /> : <LoadingStatus label="connection.loading" />);
+
+export function prepareChannelTools(signal?: AbortSignal) {
+  return loadLateSurfaces([ChannelPersonalSettings, ChannelRoomCreateDialog, ChannelRoomSettingsDialog,
+    WatchSourceDialog, ChannelConnections], signal);
+}
 
 /** Page state lasts for one of three lifetimes. The person in this channel: what they chose survives a reconnection.
     One session of theirs: an operation's result ends when the session is replaced. One room within that session. */
@@ -224,6 +256,15 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
   const management = useRoomManagement(channel, { session: lifetime.session, rooms, removableRooms, room, selected, selectRoom });
   const { managedRoom, newRoom } = management;
   const connected = connection === "connected";
+  // A failed Join or a page that has already left needs no background downloads.
+  useEffect(() => {
+    if (!connected) return;
+    const page = new AbortController();
+    void loadRoomHosting().then(module => {
+      if (!page.signal.aborted) return module.initializeRuntime();
+    }).then(() => prepareChannelTools(page.signal), () => { /* The session reports runtime failures. */ });
+    return () => page.abort();
+  }, [connected]);
   const connectApp = useConnectApp(channel);
   const enterRoom = (id: string, open?: AfterRoomCreation) => {
     selectRoom(id);
