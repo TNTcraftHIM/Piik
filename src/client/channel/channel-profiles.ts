@@ -5,6 +5,7 @@ import type { ChannelView } from "./types";
 
 /** A reply with pictures holds back what the channel says after it, so one read keeps within about this long. */
 const PICTURE_READ_MS = 1_000;
+const FIRST_PICTURES = 1;
 const MAX_PICTURES = 8;
 
 /** What profiles use from the session, which keeps the connection, the request correlator, the room histories and the view. */
@@ -13,6 +14,8 @@ export interface ChannelProfilesPort {
   request: ChannelRequest;
   /** The connection now carrying the session: a read answered on an earlier one records no misses. */
   socket(): WebSocket | null;
+  /** Pending screen negotiation takes priority over a new picture reply on the same socket. */
+  beforePictures(current: () => boolean): Promise<void> | undefined;
   /** The authors in the rooms' loaded histories. */
   historyIds(): string[];
   patch(patch: Pick<ChannelView, "profiles" | "self">): void;
@@ -35,7 +38,7 @@ export class ChannelProfiles {
   /** Latest demand first. Any open view or a room participant can keep a request alive. */
   private wanted = new Map<string, Set<AbortSignal> | "room">();
   private readingPictures = false;
-  private pictures = 2;
+  private pictures = FIRST_PICTURES;
   private roomProfileRead?: { refresh: boolean };
 
   constructor(private readonly session: ChannelProfilesPort) {}
@@ -158,9 +161,10 @@ export class ChannelProfiles {
 
   private async drainPictures(): Promise<void> {
     const loads = this.profileLoads;
+    const current = () => loads === this.profileLoads;
     this.readingPictures = true;
     try {
-      while (loads === this.profileLoads) {
+      while (current()) {
         const versions = new Map<string, string>();
         for (const [id, views] of this.wanted) {
           const version = this.waitingVersion(id);
@@ -169,6 +173,9 @@ export class ChannelProfiles {
           if (versions.size === this.pictures) break;
         }
         if (!versions.size) return;
+        // The set of visible people, their versions and the connection can all change during negotiation.
+        const wait = this.session.beforePictures(current);
+        if (wait) { await wait; continue; }
         const batch = [...versions.keys()];
         const asked = performance.now();
         try { await this.readProfiles({ ids: batch }, undefined, versions); }
@@ -295,7 +302,7 @@ export class ChannelProfiles {
     this.profileLoads = new Map();
     this.wanted.clear();
     this.readingPictures = false;
-    this.pictures = 2;
+    this.pictures = FIRST_PICTURES;
   }
 
   close(): void {

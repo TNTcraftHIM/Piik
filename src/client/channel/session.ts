@@ -168,6 +168,12 @@ export class ChannelSession {
   private readonly profiles = new ChannelProfiles({
     view: () => this.view,
     request: this.request,
+    beforePictures: current => {
+      const timeout = this.viewing.screenStartRemaining();
+      if (!timeout) return;
+      // Expiry only ends the screen's priority. It is not a failed picture read.
+      return this.waitForState(() => !current() || !this.viewing.screenStartRemaining(), undefined, timeout).catch(() => {});
+    },
     socket: () => this.connection.socket,
     historyIds: () => [...this.reading.histories()].flatMap(history => historyProfileIds(history.loaded)),
     patch: patch => this.patch(patch),
@@ -447,7 +453,7 @@ export class ChannelSession {
     this.connection.send(command);
     this.forwarding.flowReady(command);
   }, (streams, screenInputs) => {
-    this.viewing.clearPlaybackErrors(streams.keys());
+    this.viewing.updateScreenInputs(streams.keys());
     this.patch({ streams, screenInputs });
   },
     (peer, kind, data) => kind === "chunk" ? this.delivery.chunk(peer, data as Uint8Array) : this.delivery.control(peer, data as string),
@@ -555,7 +561,7 @@ export class ChannelSession {
     for (const publication of (patch.state ?? this.view.state)?.publications ?? []) {
       if (publication.kind === "screen" && this.appLink.isLocalEndpoint(publication.sessionId)) localScreens.add(publication.id);
     }
-    this.viewing.clearPlaybackErrors(localScreens);
+    this.viewing.updateScreenInputs(localScreens);
     const previousRemoteControls = this.view.remoteControls;
     const remoteControls = new Map([...(patch.remoteControls ?? this.view.remoteControls)].filter(([id]) => ownedScreens.has(id)));
     const state = "state" in patch ? patch.state : this.view.state;

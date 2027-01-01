@@ -26,7 +26,7 @@ function channel(count: number, { carries = 0, older = false, lost = new Set<str
       ...(omitted && { omittedAvatars: found.filter(person => person.avatar).map(person => person.id) }) };
   };
   const profiles = new ChannelProfiles({ view: () => view, request: request as unknown as ChannelProfilesPort["request"], socket: () => socket, historyIds: () => [],
-    patch: patch => { view = { ...view, ...patch }; } });
+    beforePictures: () => undefined, patch: patch => { view = { ...view, ...patch }; } });
   const ids = [...people.keys()], pictures = () => asked.filter(query => !query.omitAvatars).map(query => query.ids!);
   return { profiles, people, ids, asked, pictures, most: () => most, known: (id: string) => view.profiles.get(id),
     disconnect: () => { socket = null; profiles.cancelRead(); },
@@ -52,7 +52,7 @@ describe("reading people", () => {
     expect(users[31]!.avatarUnread).toBe("waiting");
     await settled();
     expect(most()).toBe(1);
-    expect(pictures().map(batch => batch.length)).toEqual([2, 4, 8, 8, 8, 2]);
+    expect(pictures().map(batch => batch.length)).toEqual([1, 2, 4, 8, 8, 8, 1]);
     expect(known("p31")).toEqual({ id: "p31", name: "P31", avatar: picture("p31"), version: "1" });
   });
 
@@ -60,16 +60,16 @@ describe("reading people", () => {
     const { profiles, ids, pictures } = channel(6, { carries: 900 });
     await profiles.load(ids);
     await settled();
-    expect(pictures().map(batch => batch.length)).toEqual([2, 1, 1, 1, 1]);
+    expect(pictures().map(batch => batch.length)).toEqual([1, 1, 1, 1, 1, 1]);
   });
 
   it("reads what was wanted last first", async () => {
     const { profiles, ids, pictures } = channel(12, { carries: 900 });
     await profiles.load(ids.slice(0, 6));
-    expect(pictures()).toEqual([["p0", "p1"]]);
+    expect(pictures()).toEqual([["p0"]]);
     await profiles.load(ids.slice(10));
     await settled();
-    expect(pictures().slice(0, 3)).toEqual([["p0", "p1"], ["p10"], ["p11"]]);
+    expect(pictures().slice(0, 3)).toEqual([["p0"], ["p10"], ["p11"]]);
   });
 
   it("drops people who left the view before they were asked for, unless the room still wants them", async () => {
@@ -199,7 +199,7 @@ describe("reading people", () => {
     await profiles.load(["p0", "p1", "p2", "p3"]);
     disconnect();
     await settled();
-    expect(pictures()).toEqual([["p0", "p1"]]);
+    expect(pictures()).toEqual([["p0"]]);
     expect(known("p2")?.avatarUnread).not.toBe("failed");
   });
 });

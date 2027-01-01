@@ -145,6 +145,12 @@ applies only to that profile version on that connection. A new version or a
 new Welcome can load the picture again. Background histories, access lists
 and room exports only need names.
 
+The first picture request carries one ID. Later batches grow only when
+replies are quick. Starting a remote screen gives its signaling priority
+over pictures waiting to be sent. That priority ends when the selected
+input is ready, the attempt stops or the room request deadline passes.
+Scrolling does not renew the deadline.
+
 The first state on each WebSocket carries the channel icon and the room
 pictures visible to that session. A room picture disappears when the session
 leaves the room, loses read access or the room goes offline.

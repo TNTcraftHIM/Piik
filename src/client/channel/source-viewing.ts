@@ -5,7 +5,7 @@ import { hasPeerTransport } from "../webrtc/availability";
 import type { ScreenPlaybackError } from "../media/viewer-playback";
 import { AppPage, type ChannelApp } from "./app-link";
 import type { ByteDelivery } from "./byte-delivery";
-import { canRetryRoomRequest, ChannelCommandRejected } from "./channel-requests";
+import { canRetryRoomRequest, ChannelCommandRejected, roomRequestTimeout } from "./channel-requests";
 import type { ChannelInput } from "./input";
 import type { ChannelMedia } from "./media";
 import { playerViewing, type ParticipantViewing } from "./presentation";
@@ -24,6 +24,8 @@ import { watchRoutes } from "./watch-plan";
 import { YouTubeMedia } from "./watch-youtube-media";
 
 interface ScreenWatch {
+  /** Only a new attempt gets another interval in which to put negotiation first. */
+  priorityUntil: number;
   moveOn?: boolean;
   playbackError?: ScreenPlaybackError;
   retry?: { controller: AbortController; available: () => boolean };
@@ -127,6 +129,24 @@ export class SourceViewing {
     || this.session.view().pending.has(`watch:${id}`) && this.following.current(id)?.state !== "left");
 
   isWatching(id: string): boolean { return this.watching.has(id); }
+  /** Remaining priority on the channel socket for a remote screen starting here. */
+  screenStartRemaining(): number {
+    if (!this.watching.size) return 0;
+    const { state, sessionId, localScreens, connection } = this.session.view();
+    if (!state || connection !== "connected") return 0;
+    const now = performance.now();
+    let until = now;
+    for (const [id, watch] of this.watching) {
+      if (watch.priorityUntil <= until || watch.playbackError || localScreens.has(id)) continue;
+      const screen = state.publications.find(p => p.id === id);
+      if (screen?.kind !== "screen" || screen.paused || screen.returning || !canFollowInRoom(state, screen.roomId)) continue;
+      const viewer = screen.audience.find(v => v.sessionId === sessionId);
+      if (viewer?.waitingReason || viewer?.state === "failed") continue;
+      const stage = this.receiveStage(id);
+      if (stage && stage.step !== "ready") until = watch.priorityUntil;
+    }
+    return until - now;
+  }
   /** Whether this page still waits for a source it watched to come back with its room. */
   awaits(id: string): boolean { return this.following.current(id)?.confirmed?.recovery === "session"; }
 
@@ -197,11 +217,13 @@ export class SourceViewing {
     }, playbackError);
   };
 
-  /** A screen whose picture arrives again, or that this machine captures, has no playback error. */
-  clearPlaybackErrors(ids: Iterable<string>): void {
+  /** A stream clears playback failure. Only a ready input finishes startup, even if the route later changes. */
+  updateScreenInputs(ids: Iterable<string>): void {
     for (const id of ids) {
       const watch = this.watching.get(id);
-      if (watch) delete watch.playbackError;
+      if (!watch) continue;
+      delete watch.playbackError;
+      if (watch.priorityUntil && this.receiveStage(id)?.step === "ready") watch.priorityUntil = 0;
     }
   }
 
@@ -228,7 +250,7 @@ export class SourceViewing {
     return opening;
   }
   private open(publicationId: string, roomId?: string, signal?: AbortSignal, moveOn = this.watching.get(publicationId)?.moveOn): Promise<void> {
-    const watch: ScreenWatch = { controller: new AbortController(), moveOn };
+    const watch: ScreenWatch = { controller: new AbortController(), moveOn, priorityUntil: performance.now() + roomRequestTimeout };
     const operation = this.session.action(`watch:${publicationId}`, async () => {
       const lifetime = anySignal([watch.controller.signal, this.session.lifetime(), ...(signal ? [signal] : [])]);
       lifetime.throwIfAborted();
@@ -299,6 +321,7 @@ export class SourceViewing {
     if (watch.operation) throw new Error("operation_pending");
     const context = this.session.connectionContext(publication.roomId, publicationId);
     const controller = new AbortController();
+    watch.priorityUntil = performance.now() + roomRequestTimeout;
     watch.retry = { controller, available: context.available };
     if (watch.playbackError !== undefined) {
       delete watch.playbackError;

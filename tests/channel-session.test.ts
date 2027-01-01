@@ -23,7 +23,7 @@ import { sourceActionKey, WatchAddInterrupted, type ChannelController, type Chat
 import { en } from "../src/client/locales/en";
 import { zh } from "../src/client/locales/zh";
 import { afterEach, beforeEach, expect, test, vi } from "vitest";
-import { channelReplyTimeout } from "../src/client/channel/channel-requests";
+import { channelReplyTimeout, roomRequestTimeout } from "../src/client/channel/channel-requests";
 import { ChannelConversation } from "../src/client/channel/conversation";
 import { useChannel } from "../src/client/channel/use-channel";
 import { useClientNavigationTarget } from "../src/client/channel/client-navigation";
@@ -4065,6 +4065,82 @@ test("App hosting uses its own participant while Browser rooms retain their page
     expect(app.sent.map(command => command.type)).toEqual(["hello", "open", "connection_metrics", "connection_metrics", "connection_metrics"]);
   } finally { session.close(); }
 });
+
+test.each(["ready", "failed", "paused", "capacity", "stop", "left view", "lost socket", "stalled"] as const)(
+  "optional portraits yield to a new screen without holding up names (%s)", async ending => {
+    const { session, socket } = await setup(1000, false);
+    socket.autoProfiles = false;
+    const initial = session.getSnapshot().state!;
+    const publish = (state = "preparing", subscribed = true) => socket.receive({ type: "state", state: { ...initial,
+      publications: [{ id: "screen", roomId: "first", sessionId: "source", userId: "friend", kind: "screen",
+        paused: state === "paused", source: { kind: "screen", name: null }, title: null,
+        videoSettings: screenVideoSettings(QUALITY_PROFILES["1080p30"]),
+        audience: subscribed ? [{ sessionId: "endpoint", state: state === "failed" ? state : "preparing",
+          ...(state === "capacity" && { waitingReason: "capacity" }) }] : [] }],
+      subscriptions: subscribed ? ["screen"] : [],
+    } });
+    const portraits = () => socket.sent.filter(c => c.type === "profiles" && !c.omitAvatars && (c.ids as string[]).length);
+    const view = new AbortController();
+    const stage = vi.spyOn(ChannelMedia.prototype, "receiveStage").mockReturnValue({ step: "connecting" });
+    try {
+      vi.useFakeTimers();
+      publish("start", false);
+      const opening = session.watch("screen");
+      const sub = socket.sent.at(-1)!;
+      expect(sub).toMatchObject({ type: "subscribe", enabled: true });
+      const loading = session.loadProfiles(["person"], view.signal);
+      const query = socket.sent.at(-1)!;
+      expect(query).toMatchObject({ type: "profiles", ids: ["person"], omitAvatars: true });
+      const profile = { id: "person", version: profileVersion, name: "Ada", avatar: null };
+      socket.receive({ type: "reply", requestId: query.requestId, result: {
+        type: "profiles", profiles: [profile], omittedAvatars: ["person"], total: 1, nextCursor: null,
+      } });
+      const names = await loading;
+      const beforeAck = portraits().length;
+      publish();
+      socket.receive({ type: "reply", requestId: sub.requestId, result: { type: "done" } });
+      await opening;
+      expect(names[0]?.name).toBe("Ada");
+      expect(beforeAck).toBe(0);
+      expect(portraits()).toHaveLength(0);
+      if (ending === "left view") view.abort();
+      if (ending === "stop") {
+        const stopping = session.unwatch("screen");
+        const stop = socket.sent.findLast(c => c.type === "subscribe" && !c.enabled)!;
+        socket.receive({ type: "reply", requestId: stop.requestId, result: { type: "done" } });
+        await stopping;
+      } else if (ending === "lost socket") {
+        socket.close();
+      } else if (ending === "stalled") {
+        await vi.advanceTimersByTimeAsync(roomRequestTimeout - 1);
+        expect(portraits()).toHaveLength(0);
+        await vi.advanceTimersByTimeAsync(1);
+      } else {
+        if (ending === "ready" || ending === "left view") stage.mockReturnValue({ step: "ready" });
+        publish(ending);
+      }
+      await vi.advanceTimersByTimeAsync(0);
+      if (ending === "lost socket" || ending === "left view") {
+        expect(portraits()).toHaveLength(0);
+      } else {
+        expect(portraits()).toHaveLength(1);
+        expect(portraits()[0].ids).toEqual(["person"]);
+        if (ending === "stalled") {
+          socket.receive({ type: "reply", requestId: portraits()[0].requestId, result: {
+            type: "profiles", profiles: [profile], total: 1, nextCursor: null,
+          } });
+          await vi.advanceTimersByTimeAsync(0);
+          // Scrolling to another row cannot renew the same stalled attempt's priority.
+          const more = session.loadProfiles(["another"]);
+          socket.receive({ type: "reply", requestId: socket.sent.at(-1)!.requestId, result: {
+            type: "profiles", profiles: [{ ...profile, id: "another" }], omittedAvatars: ["another"], total: 1, nextCursor: null,
+          } });
+          await more;
+          expect(portraits().at(-1)?.ids).toEqual(["another"]);
+        }
+      }
+    } finally { stage.mockRestore(); session.close(); vi.useRealTimers(); }
+  });
 
 test("authority delivery results follow this page's watch intent and clear on current recovery", async () => {
   const { session, socket } = await setup();
@@ -15253,6 +15329,29 @@ test.each(["decoded", "shown"])("a watched screen follows the subscription, sele
     pc.connectionState = "connected"; pc.onconnectionstatechange?.();
     expect(stage()?.step).toBe("ready");
     expect(stage()).not.toHaveProperty("interrupted");
+
+    // Changing the selected input does not start another watch after the first frame.
+    const subscriptions = () => socket.sent.filter(c => c.type === "subscribe" && c.enabled).length;
+    const started = subscriptions();
+    flow.id = "replacement-flow";
+    update();
+    expect(stage()?.step).toBe("connected");
+    expect(subscriptions()).toBe(started);
+    socket.autoProfiles = false;
+    const reading = session.loadProfiles(["portrait"]);
+    const query = socket.sent.at(-1)!;
+    expect(query).toMatchObject({ type: "profiles", ids: ["portrait"], omitAvatars: true });
+    socket.receive({ type: "reply", requestId: query.requestId, result: {
+      type: "profiles", profiles: [{ id: "portrait", version: profileVersion, name: "Ada", avatar: null }],
+      omittedAvatars: ["portrait"], total: 1, nextCursor: null,
+    } });
+    await reading;
+    const pictures = socket.sent.filter(c => c.type === "profiles" && !c.omitAvatars && (c.ids as string[]).includes("portrait"));
+    expect(pictures).toHaveLength(1);
+    socket.receive({ type: "reply", requestId: pictures[0].requestId, result: {
+      type: "profiles", profiles: [{ id: "portrait", version: profileVersion, name: "Ada", avatar: null }],
+      total: 1, nextCursor: null,
+    } });
 
     const stop = session.unwatch("picture");
     const stopRequest = socket.sent.at(-1)!;
