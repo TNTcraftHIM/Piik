@@ -7,7 +7,7 @@ pub(super) fn validate<'a>(
     publications: &BTreeMap<Uuid, &PublicationInfo>,
     previous: Option<&RoomProjection>,
     others: impl Iterator<Item = &'a RoomProjection>,
-    lease_allowed: impl Fn(&Flow, bool) -> bool,
+    mut lease_allowed: impl FnMut(&Flow, bool) -> bool,
 ) -> Result<(), &'static str> {
     if publications.is_empty() && incoming.is_empty() {
         return Ok(());

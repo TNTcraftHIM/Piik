@@ -334,10 +334,12 @@ impl TransportBook {
         let smaller = self.index.by_second
             .range((endpoint, Uuid::nil())..(endpoint, endpoint))
             .map(move |&(_, peer)| ((peer, endpoint), &self.pairs[&(peer, endpoint)]));
-        let larger = self.pairs
-            .range((endpoint, Uuid::nil())..=(endpoint, Uuid::max()))
-            .map(|(&key, pair)| (key, pair));
-        smaller.chain(larger)
+        smaller.chain(self.pairs_starting_at(endpoint))
+    }
+
+    fn pairs_starting_at(&self, endpoint: Uuid) -> impl Iterator<Item = (PairKey, &Pair)> {
+        self.pairs.range((endpoint, Uuid::nil())..=(endpoint, Uuid::max()))
+            .map(|(&key, pair)| (key, pair))
     }
 
     pub(crate) fn witnessed_sessions(&self, identity: &crate::identity::Identity) -> BTreeSet<Uuid> {
@@ -752,6 +754,28 @@ impl TransportBook {
             .is_some_and(|pair| pair.confirmed_for(key, identity))
     }
 
+    // Canonical keys are ordered by their smaller endpoint. Visiting it once in
+    // scope order preserves the order of confirmed_pairs without collecting other rooms.
+    pub(crate) fn confirmed_in(
+        &self,
+        identity: &crate::identity::Identity,
+        scope: &BTreeSet<Uuid>,
+    ) -> Vec<PairKey> {
+        if scope.len() < 2 || self.pairs.is_empty() { return Vec::new(); }
+        // On sparse graphs, scan once instead of seeking two bounds per endpoint.
+        if scope.len() * 2 >= self.pairs.len() {
+            return self.pairs.iter().filter_map(|(&key, pair)| {
+                (scope.contains(&key.0) && scope.contains(&key.1) && pair.confirmed_for(key, identity))
+                    .then_some(key)
+            }).collect();
+        }
+        scope.iter().take(scope.len() - 1).flat_map(|&a| {
+            self.pairs_starting_at(a).filter_map(|(key, pair)| {
+                (scope.contains(&key.1) && pair.confirmed_for(key, identity)).then_some(key)
+            })
+        }).collect()
+    }
+
     pub(crate) fn confirmed_pairs<'a>(
         &'a self,
         identity: &'a crate::identity::Identity,
@@ -861,6 +885,30 @@ mod tests {
     fn fail(book: &mut TransportBook, e: &DiscoveryEdge, now: u64) {
         let id = book.pairs[&e.endpoints].id;
         book.retire(id, &identity_for(e), now);
+    }
+
+    #[test]
+    fn room_confirmations_match_the_ordered_graph_before_and_after_a_socket_change() {
+        let mut book = TransportBook::default();
+        let mut identity = identity_for(&edge(1, 2));
+        for (a, b) in [(1, 2), (1, 3), (1, 5), (2, 3), (2, 4), (2, 5), (3, 4), (4, 5)] {
+            let e = edge(a, b);
+            identity.sessions.extend(identity_for(&e).sessions);
+            assert!(book.try_completion(&e, &BTreeSet::new(), Interest::Activity, 0, &mut BTreeSet::new()));
+            if (a, b) != (2, 4) { confirm(&mut book, &e); }
+        }
+        for expected_count in [7, 4] {
+            let all: Vec<_> = book.confirmed_pairs(&identity).collect();
+            assert_eq!(all.len(), expected_count);
+            for mask in 0..32 {
+                let scope: BTreeSet<_> = (1..=5).filter(|i| mask & (1 << (i - 1)) != 0)
+                    .map(Uuid::from_u128).collect();
+                let expected: Vec<_> = all.iter().copied()
+                    .filter(|(a, b)| scope.contains(a) && scope.contains(b)).collect();
+                assert_eq!(book.confirmed_in(&identity, &scope), expected);
+            }
+            identity.sessions.get_mut(&Uuid::from_u128(2)).unwrap().connection = Some(Uuid::max());
+        }
     }
 
     #[test]

@@ -2406,7 +2406,6 @@ impl Channel {
                 }
             }
         }
-        let confirmed: BTreeSet<_> = self.transports.confirmed_pairs(&self.identity).collect();
         let mut watch_trees: BTreeMap<_, BTreeMap<_, _>> = BTreeMap::new();
         let mut file_trees = BTreeMap::new();
         for (recipient, view) in &projection.views {
@@ -2547,21 +2546,16 @@ impl Channel {
         }
         // A room may finish planning a confirmed path after another room reports its loss.
         // Validate its lineage and grants, then retire it before publishing the projection.
-        let retired: BTreeSet<_> = self
-            .transports
-            .failures()
-            .filter(|edge| {
-                crate::transport::DiscoveryEdge::current(edge.endpoints, &self.identity).as_ref()
-                    == Some(edge)
-                    && !self.transports.has_pair(edge.endpoints)
-                    && !binding.pair_failed(edge.endpoints)
-            })
-            .map(|edge| edge.endpoints)
-            .collect();
+        let mut retired = BTreeSet::new();
         // Signaling can reconnect while the same admitted transport continues delivering.
-        let current_pair = |parent: Uuid, child: Uuid| {
+        let mut current_pair = |parent: Uuid, child: Uuid| {
             let pair = pair(parent, child);
-            (confirmed.contains(&pair) || retired.contains(&pair), self.transports.has_pair(pair))
+            let admitted = self.transports.has_pair(pair);
+            let lost = !admitted && !binding.pair_failed(pair)
+                && crate::transport::DiscoveryEdge::current(pair, &self.identity)
+                    .is_some_and(|current| self.transports.rejected(&current));
+            if lost { retired.insert(pair); }
+            (self.transports.is_confirmed(pair, &self.identity) || lost, admitted)
         };
         let local_helpers = projection.local_helpers();
         let previous_view =
@@ -2715,6 +2709,7 @@ impl Channel {
         let room = self.remote.get_mut(id).unwrap();
         room.binding_mut().unwrap().unadmitted = unadmitted;
         let previous_scope = room.pair_sessions(service_endpoint, None);
+        let previous_pairs = self.transports.confirmed_in(&self.identity, &previous_scope);
         let summary_changed = room.summary() != &output.projection.summary;
         let previous = room.apply_output(output.revision, output.projection, hidden_private.then_some(&self.identity));
         let change = previous.map_or(HostStateChange::All, |previous| {
@@ -2747,12 +2742,9 @@ impl Channel {
         // A room output can grant access to an already confirmed pair in another room.
         let current_scope = self.remote[id]
             .pair_sessions(self.service_transit, None);
-        let previous_pairs = confirmed.iter().copied()
-            .filter(|(a, b)| previous_scope.contains(a) && previous_scope.contains(b));
-        let current_pairs = self.transports.confirmed_pairs(&self.identity)
-            .filter(|(a, b)| current_scope.contains(a) && current_scope.contains(b));
-        let graph_changed = previous_pairs.ne(current_pairs);
-        if invalidated || graph_changed || refresh_members {
+        if invalidated || refresh_members
+            || previous_pairs != self.transports.confirmed_in(&self.identity, &current_scope)
+        {
             // This synchronous turn preserves the live binding; Sync needs no reply slot.
             accepted.repair_input = Some(self.host_input(id, HostAction::Sync, now)
                 .expect("the accepted host output retains its live binding"));
