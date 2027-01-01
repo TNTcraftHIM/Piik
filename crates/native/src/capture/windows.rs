@@ -15,7 +15,7 @@ use std::{
 };
 use windows::{
     Foundation::Metadata::ApiInformation,
-    Graphics::Capture::{GraphicsCaptureAccess, GraphicsCaptureAccessKind},
+    Graphics::Capture::{GraphicsCaptureAccess, GraphicsCaptureAccessKind, GraphicsCaptureSession},
     Security::Authorization::AppCapabilityAccess::AppCapabilityAccessStatus,
     Win32::{
         Foundation::{CloseHandle, FILETIME, HWND},
@@ -332,6 +332,56 @@ impl Target {
         }
     }
 }
+
+// Only the failed check and its optional HRESULT cross the picker pipe.
+#[derive(Debug, Clone, Copy, serde::Serialize, serde::Deserialize, PartialEq)]
+pub enum CaptureSupportFailure {
+    Contract(Option<i32>),
+    Session(Option<i32>),
+}
+
+impl CaptureSupportFailure {
+    pub(super) fn error(self) -> anyhow::Error {
+        let code = match self {
+            Self::Contract(code) | Self::Session(code) => code,
+        };
+        // Retain the HRESULT for device recovery, without provider-supplied text.
+        match code {
+            Some(hr) => anyhow!(windows::core::Error::from_hresult(windows::core::HRESULT(hr))),
+            None => anyhow!("screen capture unavailable"),
+        }.context(self)
+    }
+}
+
+impl std::fmt::Display for CaptureSupportFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Contract(_) => "WGC contract check",
+            Self::Session(_) => "WGC session support check",
+        })
+    }
+}
+
+pub(super) fn check_capture_support() -> Result<(), CaptureSupportFailure> {
+    check_support_results(
+        ApiInformation::IsApiContractPresentByMajor(windows::core::h!("Windows.Foundation.UniversalApiContract"), 8),
+        GraphicsCaptureSession::IsSupported,
+    )
+}
+
+fn check_support_results(
+    contract: windows::core::Result<bool>,
+    session: impl FnOnce() -> windows::core::Result<bool>,
+) -> Result<(), CaptureSupportFailure> {
+    let require = |result: windows::core::Result<bool>| match result {
+        Ok(true) => Ok(()),
+        Ok(false) => Err(None),
+        Err(error) => Err(Some(error.code().0)),
+    };
+    require(contract).map_err(CaptureSupportFailure::Contract)?;
+    require(session()).map_err(CaptureSupportFailure::Session)
+}
+
 pub fn capture_cursor_control() -> bool {
     ApiInformation::IsPropertyPresent(
         &"Windows.Graphics.Capture.GraphicsCaptureSession".into(),
@@ -341,7 +391,14 @@ pub fn capture_cursor_control() -> bool {
 }
 
 pub fn capture_border_control() -> bool {
-    GraphicsCaptureApi::is_border_settings_supported().unwrap_or(false)
+    border_options_available() && check_capture_support().is_ok()
+}
+
+pub(super) fn border_options_available() -> bool {
+    ApiInformation::IsPropertyPresent(
+        windows::core::h!("Windows.Graphics.Capture.GraphicsCaptureSession"),
+        windows::core::h!("IsBorderRequired"),
+    ).unwrap_or(false)
         && ApiInformation::IsMethodPresent(
             &"Windows.Graphics.Capture.GraphicsCaptureAccess".into(),
             &"RequestAccessAsync".into(),
@@ -423,6 +480,28 @@ fn run(
 // future timestamp would block that request even after WGC recovers.
 fn wgc_qpc(timestamp: i64, now: i64) -> i64 {
     if timestamp > 0 && timestamp <= now { timestamp } else { now }
+}
+
+#[test]
+fn capture_support_distinguishes_unavailable_from_failed_queries() {
+    use windows::{core::Error, Win32::Foundation::E_OUTOFMEMORY};
+
+    let skipped = || -> windows::core::Result<bool> { panic!("session query must wait for the contract") };
+    check_support_results(Ok(true), || Ok(true)).unwrap();
+    assert_eq!(check_support_results(Ok(false), skipped), Err(CaptureSupportFailure::Contract(None)));
+    assert_eq!(check_support_results(Ok(true), || Ok(false)), Err(CaptureSupportFailure::Session(None)));
+
+    let oom = || Err(Error::from_hresult(E_OUTOFMEMORY));
+    for (stage, failure) in [
+        ("WGC contract check", check_support_results(oom(), skipped).unwrap_err()),
+        ("WGC session support check", check_support_results(Ok(true), oom).unwrap_err()),
+    ] {
+        let error = failure.error();
+        assert!(error.is::<CaptureSupportFailure>());
+        assert_eq!(error.to_string(), stage);
+        assert_eq!(error.downcast_ref::<Error>().unwrap().code(), E_OUTOFMEMORY);
+        assert_eq!(format!("{error:#}").matches("0x8007000E").count(), 1);
+    }
 }
 
 #[test]

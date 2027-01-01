@@ -130,7 +130,7 @@ pub(crate) use decoder::Decoder;
 #[cfg(all(feature = "capture", target_os = "windows"))]
 pub use frames::Control;
 #[cfg(all(feature = "capture", target_os = "windows"))]
-pub(crate) use frames::Frames;
+pub(crate) use frames::{Frames, SourceFailure};
 #[cfg(all(feature = "capture", target_os = "linux"))]
 pub use linux::{
     audio_capabilities, microphones, targets, AudioCapture, AudioControl, Capture, Control,
@@ -154,7 +154,7 @@ pub(crate) use adaptation::{LimitationDurations, LimitationObservation};
 #[cfg(all(feature = "capture", target_os = "windows"))]
 pub use windows::targets;
 #[cfg(all(feature = "capture", target_os = "windows"))]
-pub use windows::Capture;
+pub use windows::{Capture, CaptureSupportFailure};
 #[cfg(all(feature = "capture", target_os = "windows"))]
 pub use worker::worker_entry;
 

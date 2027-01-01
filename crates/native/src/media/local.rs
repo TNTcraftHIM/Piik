@@ -110,8 +110,10 @@ impl Control {
             .send(VideoSettingsRequest { change, publish, result })
             .await
             .map_err(|_| anyhow!("capture_unavailable"))?;
-        // Only the stable missing-file code may reach the App, even after a worker replacement.
+        // An edit can race the source stopping. Keep source and worker details local.
         match applied.await.map_err(|_| anyhow!("capture_unavailable"))? {
+            #[cfg(windows)]
+            Err(error) if error.is::<crate::capture::SourceFailure>() => Err(anyhow!("capture_unavailable")),
             Err(error) if error.is::<crate::capture::WorkerExecutableMissing>() => {
                 Err(crate::capture::WorkerExecutableMissing.into())
             }
@@ -580,6 +582,13 @@ pub(crate) mod tests {
                 };
                 let (result, ()) = tokio::join!(control.change_video(edit, None), fail);
                 assert_eq!(result.unwrap_err().to_string(), "capture_worker_executable_missing");
+                let stop = async {
+                    let request = requests.recv().await.unwrap();
+                    let error = anyhow::Error::msg(crate::capture::SourceFailure("private source detail".into()));
+                    request.result.send(Err(error.context("private context"))).unwrap();
+                };
+                let (result, ()) = tokio::join!(control.change_video(edit, None), stop);
+                assert_eq!(result.unwrap_err().to_string(), "capture_unavailable");
                 assert_eq!(control.settings(), previous);
             }
 

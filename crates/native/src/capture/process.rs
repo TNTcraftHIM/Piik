@@ -1,6 +1,6 @@
 //! One Encoding owns one child and its AU slot. WGC remains in the parent.
 use super::{
-    frames::RawFrame,
+    frames::{RawFrame, SourceFailure},
     gpu,
     worker::{self, Command, Reply},
     CaptureClock, EncoderImplementation, EncodingExecution, FrameTiming, Settings, VideoCodec,
@@ -59,6 +59,7 @@ impl State {
 }
 #[derive(Debug, PartialEq)]
 enum Failure {
+    Source(String),
     MissingExecutable,
     Other(String),
 }
@@ -67,6 +68,7 @@ impl Failure {
     fn error(&self) -> anyhow::Error {
         match self {
             Self::MissingExecutable => super::WorkerExecutableMissing.into(),
+            Self::Source(message) => anyhow::Error::msg(SourceFailure(message.clone())),
             Self::Other(message) => anyhow!(message.clone()),
         }
     }
@@ -101,7 +103,7 @@ impl Shared {
         true
     }
     pub fn stop(&self, error: Option<&str>) {
-        self.terminate(error.map(|message| Failure::Other(message.to_owned())));
+        self.terminate(error.map(|message| Failure::Source(message.to_owned())));
     }
     fn terminate(&self, error: Option<Failure>) {
         let mut s = self.state.lock().unwrap();
@@ -120,7 +122,7 @@ impl Shared {
         self.available.notify_waiters();
     }
     fn finish(&self, result: &Result<()>) {
-        if let Err(error) = result {
+        if let Some(error) = result.as_ref().err().filter(|error| !error.is::<SourceFailure>()) {
             log::warn!(target: "piik.encoder", "Encoding process ended: {error:#}");
         }
         self.terminate(result.as_ref().err().map(|error| {
@@ -321,6 +323,7 @@ impl Drop for Encoding {
         if let Some(thread) = self.thread.take() {
             match thread.join() {
                 Ok(Ok(())) => {}
+                Ok(Err(e)) if e.is::<SourceFailure>() => {}
                 Ok(Err(e)) => log::warn!("Native encoding cleanup failed: {e:#}"),
                 Err(_) => log::warn!("Native encoding supervisor panicked"),
             }
@@ -955,16 +958,34 @@ mod tests {
         assert!(!state.read);
     }
     #[test]
-    fn final_child_error_refines_requested_stop() {
+    fn source_error_refines_requested_stop() {
         let encoding = proxy();
         encoding.shared.stop(None);
-        encoding.shared.stop(Some("child failed"));
+        encoding.shared.stop(Some("source failed"));
         encoding.shared.stop(Some("generic later failure"));
         encoding.shared.stop(None);
         assert_eq!(
             *encoding.shared.stop.borrow(),
-            Some(Err(Failure::Other("child failed".into())))
+            Some(Err(Failure::Source("source failed".into())))
         );
+    }
+    #[tokio::test]
+    async fn source_and_worker_failures_with_the_same_message_stay_distinct() {
+        let mut source = proxy();
+        source.shared.stop(Some("same detail"));
+        let forwarded = source.shared.stop.borrow().as_ref().unwrap().as_ref().unwrap_err().error();
+        assert!(forwarded.is::<SourceFailure>());
+        source.shared.finish(&Err(forwarded));
+        let reported = source.recv().await.unwrap().unwrap_err();
+        assert!(reported.is::<SourceFailure>());
+        assert_eq!(reported.to_string(), "same detail");
+
+        let mut worker = proxy();
+        worker.shared.finish(&Err(anyhow!("same detail")));
+        worker.shared.stop(Some("same detail"));
+        let error = worker.recv().await.unwrap().unwrap_err();
+        assert!(!error.is::<SourceFailure>());
+        assert_eq!(error.to_string(), "same detail");
     }
     #[tokio::test]
     async fn missing_executable_survives_recv_without_classifying_error_text() {

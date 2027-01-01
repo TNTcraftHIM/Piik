@@ -281,6 +281,20 @@ async fn report_failure(
     }
 }
 
+// On Windows the same source failure can reach us through the frame or
+// encoder stop signal before we join its thread. Prefer the original cause.
+fn capture_result(result: Result<()>, joined: Result<()>) -> Result<()> {
+    match (result, joined) {
+        #[cfg(windows)]
+        (Err(copy), Err(cause)) if copy.is::<crate::capture::SourceFailure>() => Err(cause),
+        (result, Err(other)) => {
+            log::warn!(target: "piik.capture", "Capture thread failed: {other:#}");
+            result.and(Err(other))
+        }
+        (result, Ok(())) => result,
+    }
+}
+
 pub(super) async fn run(
     capture: Capture,
     mut settings: Settings,
@@ -554,10 +568,7 @@ pub(super) async fn run(
         .await
         .map_err(anyhow::Error::from)
         .and_then(|result| result);
-    if let Err(error) = &joined {
-        log::warn!(target: "piik.capture", "Capture cleanup failed: {error:#}");
-    }
-    let result = result.and(joined);
+    let result = capture_result(result, joined);
     let error = result.as_ref().err().map(|error| format!("{error:#}"));
     if let Some(ready) = ready {
         let _ = ready.send(result.and(Err(Aborted.into())));
@@ -569,6 +580,19 @@ pub(super) async fn run(
 mod tests {
     use super::*;
     use crate::capture::{DegradationPreference, FrameTiming, Frames};
+
+    #[test]
+    fn capture_join_recovers_only_the_forwarded_source_error() {
+        use crate::capture::{CaptureSupportFailure, SourceFailure};
+        let support = || Err(anyhow!("local HRESULT").context(CaptureSupportFailure::Session(None)));
+        let copy = || Err(anyhow::Error::msg(SourceFailure("source stopped".into())));
+        let error = capture_result(copy(), support()).unwrap_err();
+        assert!(error.is::<CaptureSupportFailure>());
+        assert!(capture_result(copy(), Ok(())).unwrap_err().is::<SourceFailure>());
+        assert!(capture_result(Err(Aborted.into()), support()).unwrap_err().is::<Aborted>());
+        assert_eq!(capture_result(Err(anyhow!("source stopped")), support()).unwrap_err().to_string(), "source stopped");
+        assert!(capture_result(Ok(()), support()).unwrap_err().is::<CaptureSupportFailure>());
+    }
 
     #[tokio::test]
     async fn live_codec_metadata_waits_for_the_room_and_rechecks_current_readers() -> Result<()> {

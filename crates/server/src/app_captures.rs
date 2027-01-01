@@ -1067,6 +1067,10 @@ pub(super) fn capture_end_event(
 }
 
 fn capture_start_error(error: anyhow::Error) -> anyhow::Error {
+    #[cfg(all(windows, feature = "capture"))]
+    if error.is::<piik_native::capture::CaptureSupportFailure>() {
+        return anyhow!("capture_windows_unavailable");
+    }
     if error.is::<Aborted>() {
         anyhow!("capture_cancelled")
     } else if error.is::<piik_native::capture::WorkerExecutableMissing>() {
@@ -1182,6 +1186,13 @@ mod tests {
 
     #[test]
     fn capture_start_reports_only_the_actionable_failure_code() {
+        #[cfg(all(windows, feature = "capture"))]
+        {
+            let cause = piik_native::capture::CaptureSupportFailure::Session(Some(0x8007000eu32 as i32));
+            let failure = anyhow!("private system detail").context(cause);
+            assert_eq!(capture_start_error(failure).to_string(), "capture_windows_unavailable");
+        }
+        assert_eq!(capture_start_error(anyhow!("capture_windows_unavailable")).to_string(), "capture_failed");
         let missing = anyhow::Error::new(piik_native::capture::WorkerExecutableMissing).context("private detail");
         assert_eq!(capture_start_error(missing).to_string(), "capture_worker_executable_missing");
         assert_eq!(capture_start_error(anyhow!("capture_worker_executable_missing")).to_string(), "capture_failed");

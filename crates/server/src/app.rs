@@ -3845,47 +3845,52 @@ const PREVIEW_CONCURRENCY: usize = 2;
 async fn capture_targets(windows: Option<&page::Dispatcher>) -> Result<Value> {
     #[cfg(feature = "capture")]
     {
-        use piik_native::capture::{self, VideoCodec};
-        let names = |codecs: Vec<VideoCodec>| codecs.into_iter().map(VideoCodec::wire_name).collect::<Vec<_>>();
-        let catalog = capture::catalog().await?;
-        let audio = catalog.audio;
-        let codecs = names(catalog.codecs);
-        let mut result = json!({"codecs": codecs, "softwareEncodingCodecs": names(catalog.software),
-            "strictEncoding": true, "hardwareEncodingCodecs": names(catalog.hardware),
-            "previewConcurrency": PREVIEW_CONCURRENCY,
-            "processAudio": audio.process_audio, "processAudioExclusion": audio.process_audio_exclusion,
-            "systemAudio": audio.system_audio, "captureBorderControl": catalog.border,
-            "videoAdaptation": true, "liveEncoding": !codecs.is_empty()});
-        if let Some(activation) = catalog.activation {
-            result["activationURL"] = json!(activation);
-        }
-        #[cfg(target_os = "windows")]
-        {
-            if !catalog.window_icons.is_empty() {
-                result["windowIcons"] = json!(catalog.window_icons);
-            }
-            if !catalog.cloaked_windows.is_empty() {
-                result["cloakedWindows"] = json!(catalog.cloaked_windows);
-            }
-            if catalog.cursor { result["captureCursorControl"] = json!(true); }
-            result["renderEndpoints"] = json!(catalog.endpoints);
-            if let Some(windows) = windows {
-                result["sources"] = json!(capture_audio_groups(catalog.sources, windows).await);
-                return Ok(result);
-            }
-        }
-        #[cfg(not(target_os = "windows"))]
-        let _ = windows;
-        result["sources"] = json!(catalog.sources);
-        Ok(result)
+        Ok(capture_catalog_reply(piik_native::capture::catalog().await?, windows).await)
     }
     #[cfg(not(feature = "capture"))]
     {
         let _ = windows;
-        Ok(
-            empty_capture_catalog(),
-        )
+        Ok(empty_capture_catalog())
     }
+}
+
+#[cfg(feature = "capture")]
+async fn capture_catalog_reply(catalog: piik_native::capture::Catalog, windows: Option<&page::Dispatcher>) -> Value {
+    use piik_native::capture::VideoCodec;
+    let names = |codecs: Vec<VideoCodec>| codecs.into_iter().map(VideoCodec::wire_name).collect::<Vec<_>>();
+    let audio = catalog.audio;
+    let codecs = names(catalog.codecs);
+    let mut result = json!({"codecs": codecs, "softwareEncodingCodecs": names(catalog.software),
+        "strictEncoding": true, "hardwareEncodingCodecs": names(catalog.hardware),
+        "previewConcurrency": PREVIEW_CONCURRENCY,
+        "processAudio": audio.process_audio, "processAudioExclusion": audio.process_audio_exclusion,
+        "systemAudio": audio.system_audio, "captureBorderControl": catalog.border,
+        "videoAdaptation": true, "liveEncoding": !codecs.is_empty()});
+    if let Some(activation) = catalog.activation {
+        result["activationURL"] = json!(activation);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if catalog.capture_failure.is_some() {
+            result["windowsCaptureUnavailable"] = json!(true);
+        }
+        if !catalog.window_icons.is_empty() {
+            result["windowIcons"] = json!(catalog.window_icons);
+        }
+        if !catalog.cloaked_windows.is_empty() {
+            result["cloakedWindows"] = json!(catalog.cloaked_windows);
+        }
+        if catalog.cursor { result["captureCursorControl"] = json!(true); }
+        result["renderEndpoints"] = json!(catalog.endpoints);
+        if let Some(windows) = windows {
+            result["sources"] = json!(capture_audio_groups(catalog.sources, windows).await);
+            return result;
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = windows;
+    result["sources"] = json!(catalog.sources);
+    result
 }
 
 #[cfg(target_os = "windows")]
@@ -3906,6 +3911,35 @@ async fn capture_audio_groups(sources: Vec<Target>, windows: &page::Dispatcher) 
 #[cfg(test)]
 mod lifecycle_tests {
     use super::*;
+
+    #[cfg(all(target_os = "windows", feature = "capture"))]
+    #[tokio::test]
+    async fn unavailable_windows_capture_only_adds_a_public_flag_to_an_empty_catalog() {
+        use piik_native::capture::{AudioCapabilities, AudioDevice, CaptureSupportFailure, Catalog, VideoCodec};
+        let catalog = |capture_failure| Catalog {
+            capture_failure,
+            sources: vec![], window_icons: Default::default(), cloaked_windows: vec![],
+            codecs: vec![VideoCodec::H264, VideoCodec::Vp8],
+            software: vec![VideoCodec::Vp8], hardware: vec![VideoCodec::H264],
+            audio: AudioCapabilities { process_audio: true, process_audio_exclusion: true, system_audio: true },
+            activation: None, border: false, cursor: true,
+            endpoints: Some(vec![AudioDevice { id: "fixture".into(), label: "Speakers".into() }]),
+        };
+        let expected = json!({
+            "sources": [], "codecs": ["h264", "vp8"], "softwareEncodingCodecs": ["vp8"],
+            "hardwareEncodingCodecs": ["h264"], "strictEncoding": true, "liveEncoding": true,
+            "videoAdaptation": true, "previewConcurrency": PREVIEW_CONCURRENCY,
+            "processAudio": true, "processAudioExclusion": true, "systemAudio": true,
+            "captureBorderControl": false, "captureCursorControl": true,
+            "renderEndpoints": [{"id":"fixture","label":"Speakers"}],
+        });
+        assert_eq!(capture_catalog_reply(catalog(None), None).await, expected);
+        for failure in [CaptureSupportFailure::Contract(None), CaptureSupportFailure::Session(Some(0x8007000eu32 as i32))] {
+            let mut reply = capture_catalog_reply(catalog(Some(failure)), None).await;
+            assert_eq!(reply.as_object_mut().unwrap().remove("windowsCaptureUnavailable"), Some(json!(true)));
+            assert_eq!(reply, expected, "private worker diagnostics must not reach App Link");
+        }
+    }
 
     #[cfg(target_os = "windows")]
     #[tokio::test]

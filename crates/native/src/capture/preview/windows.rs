@@ -103,6 +103,25 @@ fn read_pixels(device: &ID3D11Device, texture: &ID3D11Texture2D) -> Result<Vec<u
     }
 }
 
+// The WGC wrapper does not expose its inner API error through Error::source.
+// ItemConvertFailed has no underlying cause; never infer a code from its text.
+pub(in crate::capture) fn failure_hresult(error: &anyhow::Error) -> Option<i32> {
+    use windows_capture::d3d11;
+    error.chain().find_map(|cause| {
+        if let Some(win) = cause.downcast_ref::<windows::core::Error>() {
+            return Some(win.code().0);
+        }
+        match cause.downcast_ref::<GraphicsCaptureApiError<anyhow::Error>>()? {
+            GraphicsCaptureApiError::GraphicsCaptureApiError(WgcError::WindowsError(win)
+                | WgcError::DirectXError(d3d11::Error::WindowsError(win))
+                | WgcError::WindowError(windows_capture::window::Error::WindowsError(win))) => Some(win.code().0),
+            GraphicsCaptureApiError::NewHandlerError(inner) | GraphicsCaptureApiError::FrameHandlerError(inner) =>
+                inner.chain().find_map(|e| e.downcast_ref::<windows::core::Error>().map(|e| e.code().0)),
+            _ => None,
+        }
+    }).filter(|&code| code < 0)
+}
+
 fn preview_cursor(supported: bool) -> CursorCaptureSettings {
     if supported { CursorCaptureSettings::WithoutCursor } else { CursorCaptureSettings::Default }
 }
@@ -161,7 +180,7 @@ pub(in crate::capture) fn capture(target: Target, mut progress: impl FnMut(&'sta
     capture
         .stop()
         .inspect_err(|error| progress(stop_failure(error)))
-        .map_err(|error| anyhow!("stop preview: {error}"))?;
+        .map_err(|error| anyhow!(error).context("stop preview"))?;
     let (bytes, width, height) = result.inspect_err(|error| {
         progress(if matches!(error, mpsc::RecvTimeoutError::Timeout) {
             "frame_timeout"
@@ -239,4 +258,23 @@ fn preview_errors_keep_source_failures_distinct_from_thread_panics() {
     assert_eq!(wgc(WgcError::WindowsError(Error::from_hresult(E_ACCESSDENIED))), "wgc_access_denied");
     assert_eq!(wgc(WgcError::WindowsError(Error::from_hresult(E_FAIL))), "start_failed");
     assert_eq!(start(Api::NewHandlerError(anyhow!("private fixture: access denied"))), "handler_init_failed");
+}
+
+#[test]
+fn preview_hresult_uses_typed_causes_only() {
+    use windows::{core::Error, Win32::Foundation::{E_ACCESSDENIED, E_FAIL, E_OUTOFMEMORY}};
+    use windows_capture::{capture::GraphicsCaptureApiError as Api, d3d11};
+    let code = |e: Api<anyhow::Error>| failure_hresult(&e.into());
+    assert_eq!(code(Api::ItemConvertFailed), None);
+    assert_eq!(code(Api::DirectXError(d3d11::Error::FeatureLevelNotSatisfied)), None);
+    assert_eq!(code(Api::DirectXError(d3d11::Error::WindowsError(Error::from_hresult(E_FAIL)))), Some(E_FAIL.0));
+    let denied = Api::GraphicsCaptureApiError(WgcError::WindowsError(Error::from_hresult(E_ACCESSDENIED)));
+    assert_eq!(code(denied), Some(E_ACCESSDENIED.0));
+    assert_eq!(code(Api::NewHandlerError(anyhow!(Error::from_hresult(E_FAIL)))), Some(E_FAIL.0));
+    let session = Api::<anyhow::Error>::GraphicsCaptureApiError(WgcError::WindowsError(Error::from_hresult(E_OUTOFMEMORY)));
+    let stop = anyhow!(CaptureControlError::GraphicsCaptureApiError(session)).context("stop preview");
+    assert_eq!(failure_hresult(&stop), Some(E_OUTOFMEMORY.0));
+    let text = anyhow!("private source text 0x80070005");
+    assert_eq!(code(Api::NewHandlerError(text)), None);
+    assert_eq!(failure_hresult(&anyhow!(Error::from_hresult(E_FAIL)).context("fixture")), Some(E_FAIL.0));
 }
