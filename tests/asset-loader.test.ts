@@ -49,7 +49,9 @@ function page({ hostname = "room.example", pathname = "/r/abc", storage = new Ma
   return { added, tags, view, reload, storage, watching: () => !!deliver, arrive: (...names: string[]) => deliver?.({ getEntries: () => names.map(name => ({ name })) }) };
 }
 
-const own = ["link:modulepreload:/assets/react-c.js", "script:module:/assets/index-a.js"];
+const dependency = "link:modulepreload:/assets/react-c.js";
+const entry = "script:module:/assets/index-a.js";
+const ownLoading = ["link:stylesheet:/assets/index-b.css", "link:modulepreload:/assets/index-a.js", dependency];
 const mirrored = [`link:modulepreload:${MIRROR}/assets/react-c.js:verified`, `script:module:${MIRROR}/assets/index-a.js:verified`];
 
 describe("the external shell's asset loader", () => {
@@ -78,18 +80,31 @@ describe("the external shell's asset loader", () => {
     expect(view.__piikBooting).toBe(false);
   });
 
-  it("loads the page's own copy, stylesheet first, wherever the mirror does not apply", async () => {
+  it("preloads local modules alongside CSS but starts the entry only after CSS loads", async () => {
     const failed = new Map([[MIRROR_FAILED_KEY, "1"]]);
     for (const [options, enforced] of [[{}, false], [{ hostname: "127.0.0.1" }, true], [{ pathname: "/app" }, true],
       [{ storage: failed }, true], [{ denied: true }, true], [{ readOnly: true }, true]] as const) {
       const { added, tags, view } = page(options);
       loadAssets(config, Promise.resolve(enforced), STALL_MS);
       await Promise.resolve();
-      expect(tags()).toEqual(["link:stylesheet:/assets/index-b.css"]);
+      expect(tags()).toEqual(ownLoading);
       added[0]!.onload!();
-      expect(tags().slice(1)).toEqual(own);
+      expect(tags()).toEqual([...ownLoading, entry]);
       expect(view.__PIIK_ASSETS__).toBeUndefined();
     }
+  });
+
+  it("preloads each local module once and leaves failures to the stylesheet and entry", async () => {
+    const { added, tags, view } = page();
+    loadAssets({ ...config, preloads: [config.entryScript, ...config.preloads, ...config.preloads] }, Promise.resolve(false), STALL_MS);
+    await Promise.resolve();
+    expect(tags()).toEqual(ownLoading);
+    for (const hint of added.slice(1)) hint.onerror?.();
+    expect(view.__piikShowEntryFailure).not.toHaveBeenCalled();
+    added[0]!.onerror!();
+    expect(view.__piikShowEntryFailure).toHaveBeenCalledOnce();
+    expect(view.__piikBooting).toBe(false);
+    expect(tags()).toEqual(ownLoading);
   });
 
   it("fetches only the local entry after a mirror stylesheet error", async () => {
@@ -97,12 +112,14 @@ describe("the external shell's asset loader", () => {
     loadAssets(config, Promise.resolve(true), STALL_MS);
     await Promise.resolve();
     added[0]!.onerror!();
-    expect(tags()).toEqual(["link:stylesheet:/assets/index-b.css"]);
+    expect(tags()).toEqual(ownLoading);
     added[0]!.onload?.();
-    added.at(-1)!.onload!();
-    expect(tags().slice(1)).toEqual(own);
+    added[1]!.onload!();
+    expect(tags()).toEqual([...ownLoading, entry]);
     expect(view.__PIIK_ASSETS__).toBeUndefined();
     expect(watching()).toBe(false);
+    added.at(-1)!.onerror!();
+    expect(view.__piikShowEntryFailure).toHaveBeenCalledOnce();
   });
 
   it("gives way in place to the page's own copy when the mirror misses the stylesheet or refuses the entry", async () => {
@@ -110,10 +127,9 @@ describe("the external shell's asset loader", () => {
     const unreachable = page();
     loadAssets(config, Promise.resolve(true), STALL_MS);
     await vi.advanceTimersByTimeAsync(MIRROR_REACH_MS);
-    expect(unreachable.added).toHaveLength(2);
-    expect(unreachable.tags()).toEqual(["link:stylesheet:/assets/index-b.css"]);
+    expect(unreachable.tags()).toEqual(ownLoading);
     unreachable.added[0]!.onload?.();
-    expect(unreachable.tags()).toEqual(["link:stylesheet:/assets/index-b.css"]);
+    expect(unreachable.tags()).toEqual(ownLoading);
 
     const refused = page();
     loadAssets(config, Promise.resolve(true), STALL_MS);
@@ -121,7 +137,7 @@ describe("the external shell's asset loader", () => {
     refused.added[0]!.onload!();
     refused.added.at(-1)!.onerror!();
     // The mirror's stylesheet is the same file and stays; the entry and its preloads come from the page's origin.
-    expect(refused.tags()).toEqual([`link:stylesheet:${MIRROR}/assets/index-b.css:verified`, ...mirrored, ...own]);
+    expect(refused.tags()).toEqual([`link:stylesheet:${MIRROR}/assets/index-b.css:verified`, ...mirrored, dependency, entry]);
     expect(refused.view.__PIIK_ASSETS__).toBeUndefined();
     await vi.advanceTimersByTimeAsync(STALL_MS * 2);
     expect(refused.reload).not.toHaveBeenCalled();
@@ -131,7 +147,7 @@ describe("the external shell's asset loader", () => {
       const next = page({ storage });
       loadAssets(config, Promise.resolve(true), STALL_MS);
       await vi.advanceTimersByTimeAsync(0);
-      expect.soft(next.tags()).toEqual(["link:stylesheet:/assets/index-b.css"]);
+      expect.soft(next.tags()).toEqual(ownLoading);
 
       for (const updated of [{ ...config, base: MIRROR + "/other" }, { ...config, entryScript: "/assets/index-new.js" }]) {
         const changed = page({ storage: new Map(storage) });
@@ -163,7 +179,7 @@ describe("the external shell's asset loader", () => {
     const retry = page({ storage });
     loadAssets(config, Promise.resolve(true), STALL_MS);
     await vi.advanceTimersByTimeAsync(0);
-    expect(retry.tags()).toEqual(["link:stylesheet:/assets/index-b.css"]);
+    expect(retry.tags()).toEqual(ownLoading);
     const updated = page({ storage });
     loadAssets({ ...config, entryStyle: "/assets/new.css", integrity: { ...config.integrity, "/assets/new.css": "sha384-new" } },
       Promise.resolve(true), STALL_MS);

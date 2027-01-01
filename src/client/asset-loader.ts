@@ -42,12 +42,13 @@ export function loadAssets(config: AssetConfig, enforced: Promise<boolean>, stal
   // The page's own copy, loaded as index.html loads it: the entry runs once its stylesheet applies.
   function loadOwn(styled: boolean) {
     delete window.__PIIK_ASSETS__;
-    const start = () => {
-      for (const href of config.preloads) add("link", { rel: "modulepreload", href });
-      add("script", { type: "module", src: config.entryScript, onerror: fail });
-    };
+    const start = () => add("script", { type: "module", src: config.entryScript, onerror: fail });
+    // Once the origin is settled, fetch the module graph while CSS loads.
+    // Only the script tag runs the entry and reports a module load failure.
+    if (!styled) add("link", { rel: "stylesheet", href: config.entryStyle, onload: start, onerror: fail });
+    const modules = styled ? config.preloads : new Set([config.entryScript, ...config.preloads]);
+    for (const href of modules) add("link", { rel: "modulepreload", href });
     if (styled) start();
-    else add("link", { rel: "stylesheet", href: config.entryStyle, onload: start, onerror: fail });
   }
 
   // Startup has stalled when none of its mirror files arrives for stallMs. Each file counts once and requests to the
