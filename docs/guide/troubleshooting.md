@@ -260,13 +260,14 @@ chooser. Missing App sources are covered below.
 
 ### If Piik App doesn’t list a window or screen
 
-- If an App source tab is empty, open the window you want to share and check that capture has permission.
-- If the list does not load, select **Refresh sharing sources**. If it still fails, [report the problem](#reporting-a-problem).
+- If Windows screen capture is unavailable or the list won’t load, select **Refresh sharing sources**.
+- If capture still fails, choose **Browser → Share a screen**. If this option is unavailable, join the same room in a desktop browser and try it there. Choose a source and confirm in the browser’s dialog.
+- If a window is missing, open it and check your screen recording permissions. If the problem persists, [report the problem](#reporting-a-problem).
 
 ### If sharing doesn’t start after you choose a source
 
 - Allow screen recording if your system asks.
-- If the source list did not load, select **Refresh sharing sources**.
+- If Windows can’t capture the new source, your original share continues. [Refresh the list or try the browser](#if-piik-app-doesnt-list-a-window-or-screen).
 - If the Android encoder fails to start after you change resolution or frame rate, open **Start sharing → More options**, select **Light** (720p at 30 fps) and set **Video codec** to **Auto**. Try sharing again. You can change these settings without clearing App data.
 - Choose the window again, or try sharing the screen it’s on.
 - If a game goes black in fullscreen, try its borderless window mode.

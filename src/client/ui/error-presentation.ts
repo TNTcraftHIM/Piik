@@ -65,6 +65,7 @@ const errorRules: readonly [codes: string[] | RegExp, copy: ErrorMessage | Chann
   [["room_code_ambiguous"], "room.entry.codeUnavailable"],
   [["room_access_required"], { message: "channel.error.roomAccessDenied", topic: "room" }],
   [["capture_worker_executable_missing"], { message: "channel.error.captureWorkerExecutableMissing", topic: "capture" }],
+  [["capture_windows_unavailable"], { message: "channel.error.captureWindowsUnavailable", topic: "capture" }],
   [["capture_targets_failed"], { message: "host.sourcePicker.failed", topic: "capture" }],
   [["watch_media_access_denied"], { message: "watch.mediaAccessDenied", topic: "webpage" }],
   [["watch_source_inspection_unavailable"], { message: "watch.sourceAccessRequired", topic: "webpage" }],

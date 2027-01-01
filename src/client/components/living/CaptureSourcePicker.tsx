@@ -119,6 +119,9 @@ export function CaptureSourcePicker({
   const [tab, setTab] = useState<SourceTab | null>(null);
   // A click only stages a source; nothing is captured or shown to the room before the commit.
   const [staged, setStaged] = useState<string | null>(null);
+  const windowsUnavailable = !systemPicker && nativeSources.kind === "ready" && nativeSources.windowsCaptureUnavailable;
+  // A later catalog can reuse the same source ID after capture recovers.
+  if (windowsUnavailable && staged && !staged.startsWith(cameraKey(""))) setStaged(null);
   const nativeOffered = nativeSources.kind !== "browser" && nativeSources.kind !== "unavailable";
   const hasNativeGrid = nativeOffered && !systemPicker;
   const requestedTab = tab ?? initialTab;
@@ -139,7 +142,7 @@ export function CaptureSourcePicker({
   const cameraSources = useCameraSources(activeTab === "camera", loadCameras);
 
   const sources =
-    nativeTab && nativeSources.kind === "ready"
+    nativeTab && !windowsUnavailable && nativeSources.kind === "ready"
       ? nativeSources.sources.filter(
           target => target.kind === "picker" || (target.kind === activeTab
             && !(target.kind === "window" && nativeSources.cloakedWindows?.has(target.sourceId))),
@@ -319,7 +322,9 @@ export function CaptureSourcePicker({
 
           {activeTab === "external" && external?.steps}
           {retryNativeTab && <p className="lr-source-picker-status" role="status">{t("channel.error.appDisconnected")}</p>}
-          {nativeTab && <NativeSourceStatus sources={nativeSources} listed={sources.length} />}
+          {nativeTab && <NativeSourceStatus sources={nativeSources} listed={sources.length}
+            emptyLabel={windowsUnavailable ? t(browserSupported && !selectionDisabled && nativeSources.browserFallback !== false
+              ? "host.sourcePicker.windowsBrowser" : "host.sourcePicker.windowsRetry") : undefined} />}
           {!split && obsFormat}
         </div>
 

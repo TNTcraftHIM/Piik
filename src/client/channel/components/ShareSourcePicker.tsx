@@ -1,5 +1,5 @@
 import { nativeCaptureTargetKey } from "../../native/capture-selection";
-import { isBetterVideoCodec } from "../../webrtc/video-codec";
+import { canRequestBrowserCodec, isBetterVideoCodec } from "../../webrtc/video-codec";
 import { hasPeerTransport } from "../../webrtc/availability";
 import type { RefObject } from "react";
 import { CaptureSourcePicker } from "../../components/living/CaptureSourcePicker";
@@ -43,7 +43,9 @@ export function ShareSourcePicker({ share, id, anchor, panel, open, onOpenChange
   const start = (operation: () => Promise<void>, source: string, title?: string) =>
     onStart(shareCodecAction(codecMode, switching ? "change" : "start", operation), source, title);
   let pickerSources: NativeSourceList = sources;
-  if (sources.kind === "ready") {
+  if (sources.kind === "ready" && sources.windowsCaptureUnavailable) {
+    pickerSources = { ...sources, browserFallback: canRequestBrowserCodec(codecMode) };
+  } else if (sources.kind === "ready") {
     const supportsCodec = codecMode === "auto" ? sources.codecs.length > 0 : sources.codecs.includes(codecMode);
     if (!supportsCodec) pickerSources = { kind: "unsupported" };
     else if (!sources.strictEncoding && (isBetterVideoCodec(codecMode) || encodingExecution === "hardware")) pickerSources = { kind: "unsupported", reason: "legacy" };

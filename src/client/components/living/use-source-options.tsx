@@ -74,7 +74,7 @@ export function useSourceOptions({ nativeSources, tab, sources, split, disabled,
     excludeAudio: target.kind === "display" ? excludeAudio : undefined,
     renderEndpointId: target.kind === "display" ? renderEndpointId : undefined,
   });
-  const sourceOptions = nativeTab && nativeSources.kind === "ready";
+  const sourceOptions = nativeTab && nativeSources.kind === "ready" && !nativeSources.windowsCaptureUnavailable;
   // Each occupied window already names the share carrying its application sound.
   const soundSwitch = !sourceOptions || (windowSound && sources.every(target => carriers.get(target))) ? null
     : computerCarrier ? <p className="lr-source-picker-status" role="status">

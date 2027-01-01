@@ -148,6 +148,38 @@ describe("encoding choices follow the source", () => {
     return { chip, encoding, share };
   }
 
+  it("does not blame a manual encoder when Windows cannot capture pictures", () => {
+    const { share } = menu("app", "av1", true);
+    if (share.sources.kind !== "ready") throw new Error("Expected a catalog");
+    const html = renderToStaticMarkup(createElement(ShareSettings, { id: "settings",
+      source: { native: true, picture: null, sound: null },
+      share: { ...share, sources: { ...share.sources, sources: [], windowsCaptureUnavailable: true } },
+    }));
+    expect(share.encoding.encodingExecution).toBe("software");
+    expect(html).not.toContain(say("channel.error.captureEncodingUnsupported"));
+    expect(html).not.toContain('value="hardware"');
+  });
+
+  it("preserves the running share's audio exclusion when Windows cannot refresh the source list", () => {
+    const { share } = menu("live-app", "auto");
+    if (share.sources.kind !== "ready" || !share.selectedNative) throw new Error("Expected a running App share");
+    const html = renderToStaticMarkup(createElement(ShareSettings, { id: "settings", share: {
+      ...share, target: { kind: "screen", id: "share" },
+      sources: { ...share.sources, sources: [], windowsCaptureUnavailable: true, systemAudio: true, processAudioExclusion: true },
+      selectedNative: { ...share.selectedNative, target: { kind: "display", sourceId: "2", title: "Screen" },
+        audio: true, excludeAudio: share.sources.sources[0] },
+      channel: { ...share.channel, sourceAudio: () => ({
+        hasAudio: true, sourceAudioAvailable: true, available: true, audible: true,
+        level: 1, muted: false, canMute: true, busy: false, bitrate: 128000,
+      }) },
+    } }));
+    expect(html).toContain(say("host.sourcePicker.excludeListFailed"));
+    expect(html).not.toContain(say("host.sourcePicker.excludeMissing"));
+    expect(html).toMatch(/<option value="1:1"[^>]* selected="">Fixture<\/option>/);
+    expect(html).toContain(say("host.sourcePicker.refreshApplications"));
+    expect(html).toContain(say("host.sourcePicker.shareComputerSound"));
+  });
+
   it("identifies a missing App executable while listing or refreshing computer sound sources", () => {
     const { share } = menu("live-app", "auto");
     if (share.sources.kind !== "ready" || !share.selectedNative) throw new Error("Expected a running App share");

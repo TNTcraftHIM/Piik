@@ -125,6 +125,7 @@ const captureSourcesSchema = z.object({ sources: z.array(z.looseObject({ kind: z
     if (invalid && !selectable.length) ctx.addIssue({ code: "custom", message: "invalid capture sources" });
     return selectable;
   }),
+  windowsCaptureUnavailable: z.boolean().optional(),
   windowIcons: z.record(z.string(), z.unknown()).optional().catch(undefined),
   cloakedWindows: z.array(z.string()).transform(ids => new Set(ids)).optional().catch(undefined),
   codecs: advertisedCodecs,
@@ -1038,7 +1039,7 @@ export class ChannelApp {
       // Respect the App’s slots, with one for older Apps and at most two outstanding requests from this page.
       this.previewLimit = Math.min(2, sources.previewConcurrency ?? 1);
       this.previewBatch.stopped = true;
-      this.previewBatch = { stopped: false };
+      this.previewBatch = { stopped: sources.windowsCaptureUnavailable === true };
       this.activationURL = sources.activationURL;
       this.renderEndpoints = sources.renderEndpoints ?? undefined;
       this.processAudioExclusion = sources.processAudioExclusion;

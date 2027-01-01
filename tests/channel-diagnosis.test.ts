@@ -180,6 +180,7 @@ describe("diagnosis using the current operation", () => {
     [["microphone_not_found"], "voice.error.microphoneNotFound", "permissions"],
     [["permission", "denied", "NotAllowedError", "permission_denied_request_timeout"], "channel.error.deviceAccessDenied", "permissions"],
     [["capture_worker_executable_missing"], "channel.error.captureWorkerExecutableMissing", "capture"],
+    [["capture_windows_unavailable"], "channel.error.captureWindowsUnavailable", "capture"],
     [["capture_failed"], "channel.error.captureFailed", "shareStart"],
     [["capture_encoder_configuration_failed"], "channel.error.captureEncoderConfigurationFailed", "shareStart"],
     [["capture_quality_rollback_failed"], "channel.error.captureRollbackFailed", "shareStart"],

@@ -3,6 +3,7 @@ import { afterEach, expect, it, vi } from "vitest";
 import {
   applyVideoCodecPreference,
   automaticVideoCodecPreference,
+  canRequestBrowserCodec,
   lockedCodecPreferences,
   switchableCodecPreferences,
   supportsH264Receive,
@@ -15,6 +16,14 @@ import { changeSenderCodec } from "../src/client/webrtc/sender-codec";
 import { preferredVideoCodecForTrack, verifyManualVideoCodec } from "../src/client/webrtc/video-codec-preflight";
 
 afterEach(() => { vi.unstubAllGlobals(); vi.useRealTimers(); });
+
+it("only offers supported manual formats for browser capture", () => {
+  vi.stubGlobal("RTCRtpSender", { getCapabilities: () => ({ codecs: [{ mimeType: "video/AV1" }] }) });
+  expect(canRequestBrowserCodec("auto")).toBe(true);
+  expect(canRequestBrowserCodec("vp8")).toBe(true);
+  expect(canRequestBrowserCodec("av1")).toBe(true);
+  expect(canRequestBrowserCodec("h265")).toBe(false);
+});
 
 it.each(["deadline", "cancel"] as const)("releases the probe clone and both PCs when setup never completes (%s)", async reason => {
   vi.useFakeTimers();

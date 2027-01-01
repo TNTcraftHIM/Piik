@@ -66,6 +66,30 @@ test.each([[1, 1], [3, 2]] as const)("App advertising %i preview slots uses %i a
   } finally { app.close(); }
 });
 
+test("Windows capture unavailability belongs to one successful App catalog", async () => {
+  const { app, socket } = await setup();
+  try {
+    const catalog = { sources: [], codecs: ["vp8"], softwareEncodingCodecs: ["vp8"], activationURL: "piik://app",
+      videoAdaptation: true, processAudio: true, processAudioExclusion: true, systemAudio: true, captureBorderControl: false };
+    const target = { kind: "display" as const, sourceId: "1", title: "Fixture" };
+    for (const result of [{ ...catalog, windowsCaptureUnavailable: true }, { ...catalog, sources: [target] }]) {
+      const index = socket.sent.length;
+      const pending = app.sources();
+      await vi.waitFor(() => expect(socket.sent[index]?.type).toBe("targets"));
+      socket.reply(result);
+      expect(await pending).toEqual(result);
+      const preview = app.preview(target);
+      if (result.sources.length) {
+        expect(socket.sent.at(-1)?.type).toBe("preview");
+        socket.reply(null);
+      } else {
+        expect(socket.sent.at(-1)?.type).toBe("targets");
+      }
+      await expect(preview).resolves.toBeNull();
+    }
+  } finally { app.close(); }
+});
+
 test("a picker crash stops new work but keeps an in-flight image from the current catalog", async () => {
   const { app, socket } = await setup();
   const catalog = async () => {

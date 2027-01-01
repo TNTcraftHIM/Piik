@@ -86,7 +86,9 @@ export function ShareSettings({ share, id, tab, source, connection }: {
   const encoderLocked = sharing ? t("host.advanced.lockedWhileSharing") : undefined;
   const native = !externalInput && (sharing ? selectedNative?.current : source?.native);
   const canChooseExecution = sources.kind === "ready" && sources.codecs.length > 0 && (!!sharing || sources.sources.length > 0);
-  const showExecution = native && source?.native !== false && codecMode !== "auto" && (canChooseExecution || encodingExecution !== "auto");
+  const showExecution = native && source?.native !== false && codecMode !== "auto"
+    && (sharing || sources.kind !== "ready" || !sources.windowsCaptureUnavailable)
+    && (canChooseExecution || encodingExecution !== "auto");
   // Without the App's list, nothing can be said about what it supports.
   const listFailure = sources.kind === "failed" && sources.error === "capture_worker_executable_missing"
     ? "channel.error.captureWorkerExecutableMissing" : "host.sourcePicker.failed";
@@ -162,7 +164,7 @@ export function ShareSettings({ share, id, tab, source, connection }: {
             disabled={!selectedNative.audio || disabled || busy || qualityPending || microphonePending || sharing.paused}
             onChange={id => run(() => startNativeScreen(roomId, target, { ...selectedNative, audio: true, excludeAudio: undefined, renderEndpointId: id }))} />}
           {!selectedNative.renderEndpointId && sources.processAudioExclusion && <AudioExclusionSelect sources={sources.sources} value={selectedNative.excludeAudio}
-            busy={sources.refresh === "running"} failed={sources.refresh === "failed"} onRefresh={refreshSources}
+            busy={sources.refresh === "running"} failed={sources.refresh === "failed" || sources.windowsCaptureUnavailable} onRefresh={refreshSources}
             disabled={!selectedNative.audio || disabled || busy || qualityPending || microphonePending || sharing.paused}
             onChange={excludeAudio => run(() => startNativeScreen(roomId, target, { ...selectedNative, audio: true, excludeAudio, renderEndpointId: undefined }))} />}
           </>}

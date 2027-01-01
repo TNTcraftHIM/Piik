@@ -539,6 +539,37 @@ describe("native capture source selection", () => {
     expect(html).not.toMatch(/class="lr-source-picker-close"[^>]*disabled=""/);
   });
 
+  it("offers refresh and only available Browser capture on Windows capture failure", () => {
+    const nativeSources = { kind: "ready" as const, sources: [], windowsCaptureUnavailable: true, processAudio: true, systemAudio: true,
+      captureCursorControl: true, captureBorderControl: true, renderEndpoints: [{ id: "fixture", label: "Fixture speakers" }] };
+    for (const lang of ["en", "zh", "zh-Hant", "ja", "ko"] as const) {
+      setCopy({ lang });
+      const alternative = t(lang, "host.sourcePicker.windowsBrowser");
+      const retry = t(lang, "host.sourcePicker.windowsRetry");
+      expect(alternative).toContain(t(lang, "host.sourcePicker.tab.browser"));
+      expect(alternative).toContain(t(lang, "host.sourcePicker.browser"));
+      for (const initialTab of ["window", "display"] as const) {
+        const html = renderWideSourcePicker({ nativeSources, initialTab, switching: true });
+        expect(html).toContain(alternative);
+        expect(html).not.toContain(t(lang, "host.sourcePicker.showCursor"));
+        expect(html).not.toContain("Fixture speakers");
+        expect(html).toContain("lr-source-picker-refresh");
+        expect(html).not.toContain(t(lang, "host.sourcePicker.empty"));
+        expect(renderSourcePicker({ nativeSources, initialTab, switching: true, browserSupported: false })).toContain(retry);
+        expect(renderSourcePicker({ nativeSources: { ...nativeSources, browserFallback: false }, initialTab })).toContain(retry);
+        expect(renderSourcePicker({ nativeSources, initialTab, selectionDisabled: true })).toContain(retry);
+      }
+      for (const initialTab of ["browser", "camera", "picker", "external"] as const) {
+        const external = { steps: null, status: null, ready: false, onOpen() {}, onLeave() {}, onStart() {} };
+        const html = renderSourcePicker({ nativeSources, initialTab, external, systemPicker: initialTab === "picker" });
+        expect(html).not.toContain(alternative);
+        expect(html).not.toContain(retry);
+      }
+      expect(renderSourcePicker({ nativeSources: { ...nativeSources, windowsCaptureUnavailable: undefined } }))
+        .toContain(t(lang, "host.sourcePicker.empty"));
+    }
+  });
+
   it("shows source refresh on its own tab and retains retry after native sources disappear", () => {
     const props = {
       external: { steps: null, status: null, ready: false, onOpen() {}, onLeave() {}, onStart() {} },
@@ -750,11 +781,12 @@ describe("native capture source selection", () => {
       .find(s => s.getAttribute("role") === "status")?.textContent ?? "";
     const isDisabled = (el: Element) => el.hasAttribute("disabled") || Boolean((el as unknown as { disabled?: boolean }).disabled);
     try {
-      await act(() => root.render(createElement(ShareSourcePicker, {
+      const renderPicker = (share: ShareState) => act(() => root.render(createElement(ShareSourcePicker, {
         share, id: "switch-picker", anchor: createRef<HTMLDivElement>(), panel: createRef<HTMLDivElement>(), open: true,
         onOpenChange: () => {}, returnFocus: () => null, roomName: "Room", title: "Switch source", switching: true,
         onStart: op => { void op(); }, onStartExternal: () => {}, onWatch: () => {}, onClose,
       })));
+      await renderPicker(share);
       // Opens on the active source's tab ("display") and marks only Display A.
       const displayTab = buttons().find(b => b.getAttribute("data-source-tab") === "display")!;
       expect(displayTab.getAttribute("aria-selected")).toBe("true");
@@ -805,6 +837,15 @@ describe("native capture source selection", () => {
       expect(startNativeScreen).toHaveBeenLastCalledWith("room", { kind: "screen", id: sharing.id }, expect.objectContaining({
         target: displayB, audio: true,
       }));
+
+      // A failed probe supersedes even an unsupported codec. Reappearing IDs require a new choice.
+      await renderPicker({ ...share, sources: { ...sources, sources: [], codecs: [], windowsCaptureUnavailable: true } });
+      expect(container.textContent).toContain(t("en", "host.sourcePicker.windowsRetry"));
+      expect(isDisabled(switchButton())).toBe(true);
+      await renderPicker(share);
+      expect(findCard(nativeCaptureTargetKey(displayB)).getAttribute("aria-pressed")).toBe("false");
+      expect(isDisabled(switchButton())).toBe(true);
+      expect(startNativeScreen).toHaveBeenCalledTimes(2);
     } finally {
       await act(() => root.unmount());
       if (prevDefaultView) Object.defineProperty(document, "defaultView", prevDefaultView);

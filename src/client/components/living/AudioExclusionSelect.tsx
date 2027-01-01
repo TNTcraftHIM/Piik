@@ -23,7 +23,7 @@ export function AudioExclusionSelect({ sources, value, onChange, disabled, busy,
         aria-describedby={status ? `${id}-hint` : undefined}
         onChange={event => onChange(applications.find(target => audioApplicationKey(target) === event.target.value))}>
         <option value="">{t("host.sourcePicker.excludeNone")}</option>
-        {missing && <option value={key} disabled>{value.title} ({t("host.sourcePicker.excludeMissing")})</option>}
+        {missing && <option value={key} disabled>{value.title}{!failed && ` (${t("host.sourcePicker.excludeMissing")})`}</option>}
         {applications.map(target => <option key={audioApplicationKey(target)} value={audioApplicationKey(target)}>{target.title}</option>)}
       </select>
       {!status && <HelpButton label={label} text={t("host.sourcePicker.excludeAudioChoose")} />}

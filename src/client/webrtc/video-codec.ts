@@ -43,6 +43,11 @@ export function sendableBetterVideoCodecs(): BetterVideoCodec[] {
   return BETTER_VIDEO_CODECS.filter(family => all.some(codec => matchesVideoCodec(codec, family)));
 }
 
+/** A manual advanced choice must be available before offering browser capture as a fallback. */
+export function canRequestBrowserCodec(mode: BrowserVideoCodecMode): boolean {
+  return !isBetterVideoCodec(mode) || sendableBetterVideoCodecs().includes(mode);
+}
+
 const REPAIR_CODEC_MIME_TYPES = new Set([
   "video/rtx",
   "video/red",
