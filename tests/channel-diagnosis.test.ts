@@ -741,7 +741,7 @@ describe("diagnosis using the current operation", () => {
 
   it("keeps picture help and the waiting game through capacity retries until the first picture", async () => {
     const { root, container, page, dispatch, present } = picturePage();
-    Object.assign(window, { matchMedia: () => new EventTarget(), clearInterval });
+    Object.assign(window, { matchMedia: () => new EventTarget(), clearInterval, __piikWaitingGame: { lend: vi.fn() } });
     vi.stubGlobal("IntersectionObserver", window.IntersectionObserver);
     const picture = Object.assign(new EventTarget(), { id: "screen", getAudioTracks: () => [] }) as unknown as MediaStream;
     const render = (step: "routing" | "connecting" | "connected" | "ready") => act(() => root.render(

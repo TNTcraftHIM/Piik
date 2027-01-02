@@ -1,9 +1,10 @@
 import { execFileSync, spawnSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { readFileSync, readdirSync, rmSync, writeFileSync } from 'node:fs';
-import { dirname, join, resolve } from 'node:path';
+import { basename, dirname, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { brotliCompressSync, constants } from 'node:zlib';
+import { buildSync } from 'esbuild';
 import { writeChannelWebLicenseNotices } from './package-licenses.mjs';
 import { buildVersion } from './release-version.mjs';
 import { recordChannelWeb, verifyChannelWeb } from './channel-web-artifact.mjs';
@@ -13,6 +14,25 @@ import { assertCleanRevision } from './build-workspace.mjs';
 export function verifyCheckoutWeb(root, directory) {
   const revision = assertCleanRevision(root);
   return verifyChannelWeb(directory, { version: buildVersion(root, revision), revision });
+}
+
+// The optional game can run while the entry is still missing. Keep it on the
+// page's own origin, independent of the main module graph and the mirror.
+export function buildWaitingGame(root, output) {
+  const index = join(output, 'index.html');
+  const html = readFileSync(index, 'utf8');
+  const source = '/src/client/waiting-game/shell.ts';
+  if (html.split(source).length !== 2) throw new Error('Expected one waiting game entry');
+  const { outputFiles } = buildSync({
+    entryPoints: [join(root, source)], outdir: join(output, 'assets'), entryNames: 'waiting-game-[hash]',
+    bundle: true, format: 'esm', target: 'es2022', charset: 'utf8', minify: true, write: false,
+  });
+  if (outputFiles.length !== 1) throw new Error('The waiting game must be a single module');
+  const [game] = outputFiles;
+  const file = 'assets/' + basename(game.path);
+  writeFileSync(game.path, game.contents);
+  writeFileSync(index, html.replace(source, '/' + file));
+  return file;
 }
 
 /** Writes build/channel-web/asset-integrity.json with SHA-384 SRI digests for hashed /assets/* files. */
@@ -78,11 +98,13 @@ export function buildWeb(root, { version, revision, cargoTarget }) {
     if (result.error) throw result.error;
     if (result.status !== 0) throw new Error(`Shared frontend build failed with exit code ${result.status}`);
   }
+  const game = buildWaitingGame(root, output);
   const manifest = writeAssetIntegrity(output, version);
-  // Vite omits some ?worker&url outputs. Include those hashed files in the
+  // Include the independent game and Vite's unlisted ?worker&url outputs in the
   // cache list used by both the App and Server, without changing import edges.
   const cacheList = join(output, 'vite-manifest.json');
   const chunks = JSON.parse(readFileSync(cacheList, 'utf8'));
+  chunks[game] = { file: game };
   const listed = new Set(Object.values(chunks).flatMap(chunk => [chunk.file, ...(chunk.assets ?? [])]));
   for (const path of Object.keys(manifest.integrity)) {
     if (!/^\/assets\/[\w.-]+-worklet-[\w-]{8}\.js$/.test(path)) continue;

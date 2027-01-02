@@ -17,7 +17,7 @@ declare global {
     /** The first page, or its failure, has rendered. */
     __piikBootReady?: () => void;
     /** index.html's failure panel, for a page that cannot start. */
-    __piikShowEntryFailure?: () => void;
+    __piikShowEntryFailure?: (wait?: "loading" | "slow") => void;
   }
 }
 

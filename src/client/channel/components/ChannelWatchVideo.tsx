@@ -1,5 +1,5 @@
 import { isComposingOrAltGraph } from "../../ui/shortcut-key";
-import { WaitingGame, WaitingGameInvite } from "./WaitingGame";
+import { WaitingGame, WaitingGameInvite } from "../../components/living/WaitingGame";
 import { playbackOutput } from "../../media/playback-output";
 import { PlaybackDeviceSelect } from "./PlaybackDeviceSelect";
 import { useWatchPageSlot } from "./use-watch-page-slot";
@@ -373,7 +373,7 @@ export function ChannelWatchVideo({ player, activityId, owned, paused, sharerBuf
     <RoomChatOverlay session={overlaySession} visible={presentation === "full" && player.hasUsablePicture
       && !player.blocked && !player.error && !showOutputRecovery} />
     {surface.kind !== "external" && (waiting || showOutputRecovery) && <div className="c3-mini-message">
-      {emptyWait && <WaitingGame key={player.presentationKey} canStart={peerWaitGame} />}
+      {emptyWait && <WaitingGame picture key={player.presentationKey} canStart={peerWaitGame} />}
       {showOutputRecovery ? <div className="c3-frame-wait c3-watch-output">
         {thumbnail ? <span role="status">{t("voice.output.failed")}</span> : <PlaybackDeviceSelect />}
       </div> : <span className="c3-frame-wait" role="status">{!emptyWait && <BrandMark size={thumbnail ? 24 : 32} motion="loop" />}

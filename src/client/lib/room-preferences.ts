@@ -81,7 +81,6 @@ const roomPreferencesSchema = z.object({
   remoteStopKey: remoteShortcutKeySchema.default(10),
   remotePad: remotePadSchema.default(REMOTE_PAD_DEFAULTS),
   remoteTouchMode: z.enum(["direct", "trackpad"]).default("direct"),
-  couchJumpBest: z.number().int().min(0).default(0),
 });
 export type RoomPreferences = z.infer<typeof roomPreferencesSchema>;
 

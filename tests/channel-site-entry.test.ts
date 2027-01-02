@@ -67,6 +67,8 @@ it("says a first connection is taking long and offers the site check and a new a
   expect(waiting).not.toContain(reconnect);
   expect(waiting).toContain('class="lr-waiting-caption"');
   longWait.reached = true;
+  expect(render("connecting")).not.toContain(t("en", "waitingGame.invite"));
+  vi.stubGlobal("window", { __piikWaitingGame: { lend: vi.fn() } });
   const long = render("connecting");
   expect(long).toMatch(new RegExp(`<p role="status">${slow}<span[^>]*>${t("en", "waitingGame.invite")}</span></p>`));
   expect(long).not.toContain('class="lr-waiting-caption"');

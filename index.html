@@ -47,15 +47,23 @@
         @media (prefers-color-scheme: dark) {
           :root:not([data-theme]) body { background: #171e2b; color: #f0f4fc; }
         }
+        [hidden] { display: none !important; }
         noscript main { display: grid; align-content: center; gap: 1rem; box-sizing: border-box; min-height: 100vh; padding: 1rem; text-align: center; font: 1rem/1.5 system-ui; }
         noscript p { margin: 0; }
-        #entry-failure { position: fixed; inset: 0; margin: auto; width: fit-content; height: fit-content; padding: 1rem; text-align: center; font: 1rem/1.5 system-ui; }
-        #entry-failure p { margin: 0; font-weight: 700; }
+        /* The place and the size of the page's own loading state (.lr-page-status), which takes over from here. */
+        #entry-failure { position: fixed; inset: max(108px, 50vh - 88px) 0 auto; margin: auto; width: fit-content; padding: 0 1rem; text-align: center; font: .875rem/1.43 system-ui; }
+        #entry-failure p { margin: 0; font-size: 1.25rem; font-weight: 700; line-height: 1.4; }
+        #entry-piika:not([hidden]) { display: grid; justify-content: center; margin-bottom: 12px; --paper: #fffffd; --ink: #202e46; --muted: #536580; --line: #d3ddeb; --live: #2fa66a; --action: #3268da; }
+        [data-theme="dark"] #entry-piika { --paper: #232e41; --ink: #f0f4fc; --muted: #b4c2d8; --line: #3c4b61; --live: #3fb97a; --action: #90b6ff; }
+        #entry-piika > span { padding: 12px; }
+        #entry-piika > [role] { cursor: pointer; }
         #entry-failure div { display: flex; flex-wrap: wrap; align-items: center; justify-content: center; gap: .5rem; margin-top: 1rem; }
         #entry-failure :is(button, a) { padding: .6em 1em; border: 0; background: none; color: inherit; font: inherit; }
         #entry-failure :is(button, #entry-browser) { border: 1px solid #7587a3; border-radius: 99px; text-decoration: none; cursor: pointer; }
       </style>
+      <span id="entry-piika"><span><svg width="64" height="64" viewBox="0 0 32 32" fill="none" stroke="currentColor" stroke-width="2.45" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" style="display: block"><rect x="3.6" y="7.8" width="24.8" height="18.2" rx="5.4"/><path d="M10.4 3.6 16 7.8 21.6 3.6M9.8 29.2 12 26m10.2 3.2L20 26M18.4 17.9c1.3-1.85 3.5-1.85 4.8 0"/><circle cx="11.4" cy="17.5" r="1.85" fill="currentColor" stroke="none"/></svg></span></span>
       <p></p>
+      <span id="entry-invite" hidden></span>
       <div>
         <button type="button"></button>
         <button type="button" id="entry-home" hidden></button>
@@ -66,6 +74,17 @@
     <script>
       // The deferred entry removes this panel only when it can render a styled page. Until then it is all a
       // slow or broken start can show: a wait as "loading", a long one as "slow" with a way out, then a failure.
+      // Share one optional download between the independent loading panel and subsequent waits.
+      window.__piikLoadWaitingGame = function () {
+        if (!window.HTMLElement || !window.HTMLElement.prototype.showPopover) return;
+        delete window.__piikLoadWaitingGame;
+        var script = document.createElement("script");
+        script.type = "module";
+        script.src = "/src/client/waiting-game/shell.ts";
+        script.fetchPriority = "low";
+        script.referrerPolicy = "no-referrer";
+        document.head.appendChild(script);
+      };
       var entryFailed = false;
       window.__piikShowEntryFailure = function (wait) {
         var panel = document.getElementById("entry-failure");
@@ -83,6 +102,8 @@
         message.setAttribute("role", wait ? "status" : "alert");
         message.textContent = copy[wait === "loading" ? 6 : wait ? 7 : 1];
         panel.querySelector("div").style.display = wait === "loading" ? "none" : "";
+        panel.querySelector("#entry-piika").hidden = !wait;
+        panel.querySelector("#entry-invite").hidden = wait !== "slow";
         var retry = panel.querySelector("button");
         retry.textContent = copy[2];
         retry.onclick = function () {
@@ -111,6 +132,8 @@
           home.hidden = false;
         }
         panel.hidden = false;
+        if (wait && window.__piikLoadWaitingGame) window.__piikLoadWaitingGame();
+        if (!wait && window.__piikEndEntryGame) window.__piikEndEntryGame();
       };
       // Count from navigation, including time waiting for this HTML. Match LONG_WAIT_MS in ui/long-wait.ts.
       var elapsed = performance.now();

@@ -1,11 +1,10 @@
-import { MASCOT } from "./BrandMark";
+import { MASCOT, MASCOT_STROKE } from "./mascot";
 
 /** The construction drawing under the launcher's Piika, on the mascot's own 32-unit square. */
 type Point = readonly [x: number, y: number];
 export type PencilStroke = { d: string; begin: number; weight: number };
 
 /** The mascot's stroke, whose two edges the drawing outlines. */
-export const MASCOT_STROKE = 2.45;
 const HALF = MASCOT_STROKE / 2;
 const { frame } = MASCOT;
 const LEFT = frame.x, RIGHT = frame.x + frame.width, TOP = frame.y, BOTTOM = frame.y + frame.height, CORNER = frame.rx;

@@ -1,4 +1,4 @@
-import { WaitingGame, WaitingGameInvite } from "./WaitingGame";
+import { WaitingGame, WaitingGameInvite } from "../../components/living/WaitingGame";
 import { receivePreparationLabel, receiveRouteLabel, type ScreenStageStatus } from "../presentation";
 import { useCallback, useEffect, useEffectEvent, useId, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore, type ReactNode } from "react";
 import { Btn, RangeSlider } from "../../components/living/primitives";
@@ -537,7 +537,7 @@ export function ChannelVideo({ stream, returning, waitingStatus, owned, localSou
       : previewSuspended ? <div className="c3-mini-message" data-preview-paused>
         <span className="c3-frame-wait" role="status"><Glyph name="eyeOff" size={18} />{t("host.previewPausedInBackground")}</span>
       </div> : (sourcePaused || !blocked && (waitingForFrame || failure)) && <div className="c3-mini-message" data-source-paused={sourcePaused || undefined}>
-      {game && <WaitingGame canStart={screenStageHoldsGame(stage)}>{comic && <PictureComic kind={comic} />}</WaitingGame>}
+      {game && <WaitingGame picture canStart={screenStageHoldsGame(stage)}>{comic && <PictureComic kind={comic} />}</WaitingGame>}
       {waitingForFrame && !sourcePaused && unavailableMessage
         ? <div className="c3-picture-failure"><span className="c3-settings-error" role="status">{unavailableMessage}</span></div>
         : (sourcePaused || waitingForFrame) && <span className="c3-frame-wait" role="status">

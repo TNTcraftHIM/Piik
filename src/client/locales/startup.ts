@@ -1,10 +1,12 @@
 import type { Lang } from "./meta";
+import { waitingGameCopy } from "./waiting-game";
 
 // Startup, loading and link-unavailable copy stays bundled in the entry so
 // StartupFailure and PageNotFound render in every language without fetching a
 // locale chunk (for example offline or when a chunk fails to load).
 export const startupCopy = {
   zh: {
+    ...waitingGameCopy.zh,
     "startup.failed": "页面加载失败",
     "startup.retry": "请刷新页面后重试。",
     "startup.updateBrowser": "请更新浏览器后重新打开。使用 iPhone 或 iPad 时，请先更新系统。",
@@ -24,6 +26,7 @@ export const startupCopy = {
     "help.troubleshooting": "问题排查",
   },
   en: {
+    ...waitingGameCopy.en,
     "startup.failed": "Page couldn’t load",
     "startup.retry": "Reload the page to try again.",
     "startup.updateBrowser": "Update your browser and try again. On iPhone or iPad, update iOS or iPadOS.",
@@ -43,6 +46,7 @@ export const startupCopy = {
     "help.troubleshooting": "Troubleshooting",
   },
   "zh-Hant": {
+    ...waitingGameCopy["zh-Hant"],
     "startup.failed": "頁面無法載入",
     "startup.retry": "請重新整理頁面後重試。",
     "startup.updateBrowser": "請更新瀏覽器後重新開啟。使用 iPhone 或 iPad 時，請先更新系統。",
@@ -62,6 +66,7 @@ export const startupCopy = {
     "help.troubleshooting": "疑難排解",
   },
   ja: {
+    ...waitingGameCopy.ja,
     "startup.failed": "ページを読み込めませんでした",
     "startup.retry": "ページを再読み込みしてやり直してください。",
     "startup.updateBrowser": "ブラウザーを更新してから開き直してください。iPhone や iPad では OS を更新してください。",
@@ -81,6 +86,7 @@ export const startupCopy = {
     "help.troubleshooting": "トラブルシューティング",
   },
   ko: {
+    ...waitingGameCopy.ko,
     "startup.failed": "페이지를 불러오지 못했어요",
     "startup.retry": "페이지를 새로고침한 뒤 다시 시도하세요.",
     "startup.updateBrowser": "브라우저를 업데이트한 후 다시 여세요. iPhone이나 iPad에서는 운영 체제를 업데이트하세요.",

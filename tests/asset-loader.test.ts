@@ -1,10 +1,11 @@
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { loadAssets, type AssetConfig } from "../src/client/asset-loader";
 import { leaveMirror, MIRROR_FAILED_KEY } from "../src/client/lib/verified-asset";
 import { CONFIG_PLACEHOLDER, IMPORT_MAP_PLACEHOLDER, writeEntryShells } from "../scripts/build-external-shell.mjs";
+import { buildWaitingGame } from "../scripts/build-web.mjs";
 
 const MIRROR = "https://assets.piik.tv/v3.2.0";
 const config: AssetConfig = {
@@ -267,6 +268,28 @@ describe("the external shell's asset loader", () => {
 });
 
 describe("the external shell", () => {
+  it("keeps the game a separate, on-demand local module in both entry pages", () => {
+    const output = mkdtempSync(join(tmpdir(), "piik-waiting-module-"));
+    try {
+      mkdirSync(join(output, "assets"));
+      const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+      writeFileSync(join(output, "index.html"), html.replace("</head>",
+        '<script type="module" src="/assets/index-a.js"></script><link rel="stylesheet" href="/assets/index-b.css"></head>'));
+      const game = buildWaitingGame(process.cwd(), output);
+      expect(game).toMatch(/^assets\/waiting-game-[\w-]+\.js$/);
+      expect(readFileSync(join(output, game), "utf8")).toContain("piik:waiting-game-ready");
+      writeEntryShells(output, { ...config, preloads: [] });
+      for (const file of ["index.html", "index.external.html"]) {
+        const shell = readFileSync(join(output, file), "utf8");
+        expect(shell).toContain(`script.src = "/${game}"`);
+        expect(shell.split(game)).toHaveLength(2);
+        expect(shell).not.toContain("/waiting-game/shell.ts");
+      }
+    } finally {
+      rmSync(output, { recursive: true, force: true });
+    }
+  });
+
   it("replaces the built entry tags with the import map, configuration and loader,", () => {
     const output = mkdtempSync(join(tmpdir(), "piik-external-shell-"));
     try {

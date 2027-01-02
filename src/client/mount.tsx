@@ -1,4 +1,5 @@
 import { Component, StrictMode, Suspense, type ComponentType, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { PageNotFound, StartupFailure, type StartupRequirement } from "./components/living/StartupFailure";
 import { StartupLoading } from "./components/living/WaitingStatus";
@@ -45,8 +46,12 @@ export async function mountApp(
     <Suspense fallback={loading}>{content}</Suspense>
   </StartupBoundary></StrictMode>);
 
-  render(loading);
+  // Hand a live game to the next wait before its next frame. A quick entry keeps React's normal scheduling.
+  const handoff = window.__piikEndEntryGame;
+  handoff?.();
   document.getElementById("entry-failure")?.remove();
+  if (handoff) flushSync(() => render(loading));
+  else render(loading);
   try {
     const pageOrPromise = loadPage();
     if (typeof pageOrPromise === "string") {

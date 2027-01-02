@@ -1549,14 +1549,13 @@ At compact player sizes, omit the optional caption before shrinking the comic
 or the actual status into illegibility. The existing visibility policy suspends
 hidden captions; viewport size does not become product state.
 
-A visible connection wait may offer an optional, silent Piika game. Pressing
-Piika, or Space while no other control holds the keyboard, starts a round in
-the figure's place. Status and connection actions stay in place and in reach.
-Escape or Close returns the figure to rest. Leaving that visible wait retires
-the game and its input listeners. It owns no connection, retry or media policy.
-The figure names the game and its key under the pointer, and the slow line of a
-wait that holds the game invites a round. A miss shows the longest streak since
-the page opened.
+Only a wait that fills a page or picture and has space for the game offers
+a silent round of stacking cushions. Press Piika or hit Space with the
+keyboard free to play in place. The game loads independently.
+Its controls appear only when ready and keep the status and recovery actions
+in reach. Escape or Close returns focus. An active round can carry from page
+loading into connection. Leaving that wait retires the round and its input
+listeners. The best height lasts until the page closes.
 
 ### Playful Copy Lifecycle
 

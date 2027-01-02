@@ -1,0 +1,55 @@
+import type { Lang } from "./meta";
+
+/** Both the independent game and the application can render before the full locale loads. */
+export const waitingGameCopy = {
+  zh: {
+    "waitingGame.play": "叠抱枕",
+    "waitingGame.invite": "点击上方的图开始游戏。",
+    "waitingGame.hint": "点一下跳，按住跳更高",
+    "waitingGame.stay": "别跳",
+    "waitingGame.again": "点一下再来",
+    "waitingGame.best": "最高 {count} 层",
+    "waitingGame.record": "新纪录",
+    "waitingGame.close": "结束游戏",
+  },
+  en: {
+    "waitingGame.play": "Cushion stack",
+    "waitingGame.invite": "Tap the picture to play.",
+    "waitingGame.hint": "Tap to jump, hold to jump higher",
+    "waitingGame.stay": "Don’t jump",
+    "waitingGame.again": "Tap to play again",
+    "waitingGame.best": "Best {count}",
+    "waitingGame.record": "New best",
+    "waitingGame.close": "End game",
+  },
+  "zh-Hant": {
+    "waitingGame.play": "疊抱枕",
+    "waitingGame.invite": "點上面的圖，玩一局。",
+    "waitingGame.hint": "點一下跳，按住跳更高",
+    "waitingGame.stay": "別跳",
+    "waitingGame.again": "點一下再來",
+    "waitingGame.best": "最高 {count} 層",
+    "waitingGame.record": "新紀錄",
+    "waitingGame.close": "結束遊戲",
+  },
+  ja: {
+    "waitingGame.play": "クッションタワー",
+    "waitingGame.invite": "上の絵を押すと遊べます。",
+    "waitingGame.hint": "タップでジャンプ、長押しで高く",
+    "waitingGame.stay": "跳ばないで",
+    "waitingGame.again": "タップでもう一度",
+    "waitingGame.best": "最高 {count} 段",
+    "waitingGame.record": "新記録",
+    "waitingGame.close": "ゲームを終了",
+  },
+  ko: {
+    "waitingGame.play": "쿠션 쌓기",
+    "waitingGame.invite": "위 그림을 누르면 놀 수 있어요.",
+    "waitingGame.hint": "누르면 점프, 길게 누르면 더 높이",
+    "waitingGame.stay": "뛰지 마세요",
+    "waitingGame.again": "누르면 다시 시작",
+    "waitingGame.best": "최고 {count}층",
+    "waitingGame.record": "신기록",
+    "waitingGame.close": "게임 종료",
+  },
+} satisfies Record<Lang, Record<string, string>>;

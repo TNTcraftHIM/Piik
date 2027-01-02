@@ -1,7 +1,8 @@
 import { useId, useLayoutEffect, useRef, useState, type CSSProperties, type PointerEvent, type RefObject } from "react";
 import { replaySvgAnimations } from "../../ui/animation";
-import { BrandMark, MASCOT } from "./BrandMark";
-import { ANTENNA, FEET, FIGURE, FRAME_FROM_SOCKET, GUIDE, HATCH, MASCOT_STROKE, PENCIL } from "./launcher-sketch";
+import { BrandMark } from "./BrandMark";
+import { MASCOT, MASCOT_STROKE } from "./mascot";
+import { ANTENNA, FEET, FIGURE, FRAME_FROM_SOCKET, GUIDE, HATCH, PENCIL } from "./launcher-sketch";
 import "./launcher-figure.css";
 
 /** This device's channel: not running, on its way, just ready, or running. */

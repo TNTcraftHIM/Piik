@@ -12,7 +12,7 @@ import { GuideLink } from "../../components/GuideLink";
 import { currentSiteHealth, serviceMessages, type SiteHealth } from "../site-health";
 import { launcherReturn } from "../../native/activation";
 import { Btn } from "../../components/living/primitives";
-import { WaitingGame, WaitingGameInvite } from "./WaitingGame";
+import { WaitingGame, WaitingGameInvite } from "../../components/living/WaitingGame";
 import "./channel-room-controls.css";
 
 // This is a recovery hint for direct LAN and virtual LAN invitations, not a trust decision.

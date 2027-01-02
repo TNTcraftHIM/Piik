@@ -7,7 +7,7 @@
 // informative static pose. SSR-safe: pure static markup, no hooks.
 
 import { memo, type CSSProperties, type ReactNode } from "react";
-import { MASCOT } from "./BrandMark";
+import { MASCOT } from "./mascot";
 import { PersonShape } from "./Pawn";
 import { comicStyle, getComicPresentation, type ComicMotion, type ComicTone } from "./comic-presentation";
 import type { ComicKind, ComicTheme } from "../../ui/visual-kinds";

@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useId, useMemo, useRef, useState, type CSSProperties, type RefObject } from "react";
 import { createPortal } from "react-dom";
-import { useTouchOnly } from "../../channel/use-voice-shortcuts";
+import { useTouchOnly } from "../../ui/touch-only";
 import type { RemoteInputEvent } from "../../remote-control/input-session";
 import { remoteTextFits, type RemoteInputState } from "../../remote-control/protocol";
 import { RemoteKeyboardPresses } from "../../remote-control/keyboard";

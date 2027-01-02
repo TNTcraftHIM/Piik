@@ -17,6 +17,21 @@ describe("startup failure fallback and diagnostics", () => {
   const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
   const fallback = html.split('id="entry-failure"')[1]!.match(/<script>([\s\S]*?)<\/script>/)![1]!;
 
+  it("fetches one optional game for a slow entry without coupling recovery to that download", () => {
+    const node = entryPart(), appendChild = vi.fn();
+    const panel = { querySelector: () => node };
+    const window: Partial<Window> & { HTMLElement: object } = { HTMLElement: { prototype: { showPopover() {} } } };
+    runInNewContext(fallback, { window, navigator: { language: "en" }, location: { hostname: "channel.example" },
+      document: { getElementById: () => panel, addEventListener: vi.fn(), createElement: () => ({}), head: { appendChild } },
+      performance: { now: () => LONG_WAIT_MS + 1 }, setTimeout: vi.fn() });
+    window.__piikShowEntryFailure?.("slow");
+    expect(appendChild).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      type: "module", fetchPriority: "low", referrerPolicy: "no-referrer",
+    }));
+    window.__piikShowEntryFailure?.();
+    expect(node.role).toBe("alert");
+  });
+
   function entryPart() {
     return {
       hidden: true, style: {} as { display?: string }, role: "", textContent: "", href: "", onclick: undefined as undefined | (() => void),
