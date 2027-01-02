@@ -177,8 +177,9 @@ pub(crate) async fn restore(
     headers: &HeaderMap,
     body: Body,
 ) -> ApiResult {
-    let (staged, directory, scratch) = stage(headers, body, scratch, tasks, scratch_root).await?;
-    let StagedBackup::Room { snapshot: room, .. } = staged else {
+    // Keep the upload intact on rejection so the directory drops before the permit.
+    let upload = stage(headers, body, scratch, tasks, scratch_root).await?;
+    let (StagedBackup::Room { snapshot: room }, directory, scratch) = upload else {
         return Err(error(StatusCode::BAD_REQUEST, "expected_room_backup"));
     };
     let staged = RoomSnapshot { room, directory };
@@ -376,9 +377,57 @@ fn copy_bounded(input: &mut impl Read, output: &mut impl io::Write, budget: u64)
     Ok(())
 }
 
+// Poll a real waiter once to observe cleanup at admission, before the request returns.
+#[cfg(test)]
+pub(crate) fn observe_scratch_release(
+    root: &std::path::Path,
+    slots: &std::sync::Arc<tokio::sync::Semaphore>,
+) -> impl FnOnce() {
+    use std::{future::Future, sync::{Arc, atomic::{AtomicBool, Ordering}}, task::{Context, Wake, Waker}};
+
+    struct Probe { root: PathBuf, clean: AtomicBool }
+    impl Wake for Probe {
+        fn wake(self: Arc<Self>) {
+            self.clean.store(self.root.read_dir().is_ok_and(|mut files| files.next().is_none()), Ordering::Relaxed);
+        }
+    }
+
+    let probe = Arc::new(Probe { root: root.to_owned(), clean: AtomicBool::new(false) });
+    let waker = Waker::from(probe.clone());
+    let mut next = Box::pin(slots.clone().acquire_owned());
+    assert!(next.as_mut().poll(&mut Context::from_waker(&waker)).is_pending());
+    move || {
+        drop(next);
+        assert!(probe.clean.load(Ordering::Relaxed), "scratch permit released before cleanup");
+    }
+}
+
 #[cfg(test)]
 mod upload_tests {
     use super::*;
+
+    #[tokio::test]
+    async fn wrong_backup_kind_cleans_up_before_readmitting_uploads() {
+        let mut authority = piik_core::Authority::new("owner".into(), vec![]).unwrap();
+        let join = json!({"type":"join","name":"Owner","ownerKey":"owner",
+            "major":piik_core::PRODUCT_VERSION.major,"minor":piik_core::PRODUCT_VERSION.minor});
+        authority.handle(uuid::Uuid::new_v4(), piik_core::wire::Request::parse(&join.to_string()).unwrap(), 0);
+        let mut archive = Vec::new();
+        backup::write_domain(&authority.export_backup(), &mut archive).unwrap();
+
+        let root = tempfile::tempdir().unwrap();
+        let slots = std::sync::Arc::new(tokio::sync::Semaphore::new(1));
+        let scratch = slots.clone().try_acquire_owned().unwrap();
+        let check = observe_scratch_release(root.path(), &slots);
+        let mut headers = HeaderMap::new();
+        headers.insert(header::CONTENT_TYPE, "application/zip".parse().unwrap());
+        let (commands, _) = mpsc::channel(1);
+        let (status, body) = restore(commands, None, None, Some(scratch), None, root.path().to_owned(),
+            &headers, Body::from(archive)).await.unwrap_err();
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(body.0["error"], "expected_room_backup");
+        check();
+    }
 
     #[tokio::test]
     async fn disconnected_request_releases_its_slot_with_the_body_still_open() {

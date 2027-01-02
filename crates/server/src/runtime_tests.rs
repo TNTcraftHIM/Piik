@@ -4239,7 +4239,7 @@ async fn staged_copy_waits_for_writer_or_releases_scratch_on_leave() {
     let archive = copy_archive(&json!({"kind":"room_copy","version":2,"authors":{},"retainedFiles":[]}), "",
         &json!({"type":"create_room","room":{"name":"Queued copy","icon":"couch","access":"public","hidden":false}}));
 
-    for leave in [true, false] {
+    for outcome in ["leave", "created", "shutdown"] {
         let (creator, headers) = copy_creator(&domain);
         let occupied = writer.reserve().await.unwrap();
         let handles = writer.strong_count();
@@ -4252,7 +4252,8 @@ async fn staged_copy_waits_for_writer_or_releases_scratch_on_leave() {
             }
         }).await.unwrap();
         assert_eq!(domain.room_restore.available_permits(), 0);
-        if leave {
+        let check = crate::backup::observe_scratch_release(&domain.tmp_dir, &domain.room_restore);
+        if outcome == "leave" {
             creator.request(&mut domain.hub.lock().unwrap(), json!({"type":"leave"}));
             let (status, error) = tokio::time::timeout(Duration::from_secs(5), request).await.unwrap().unwrap().unwrap_err();
             assert_eq!(status, StatusCode::CONFLICT);
@@ -4267,9 +4268,20 @@ async fn staged_copy_waits_for_writer_or_releases_scratch_on_leave() {
             assert_eq!(room.name, "Queued copy");
             assert!(!room.creator_id.is_nil());
             drop((snapshot, scratch));
-            assert!(result.send(Ok(room)).is_ok());
-            assert_eq!(request.await.unwrap().unwrap().status(), StatusCode::CREATED);
+            if outcome == "shutdown" {
+                // Hold the writer reply open so shutdown wins after handoff.
+                domain.close_clients().await;
+                let (status, error) = tokio::time::timeout(Duration::from_secs(5), request).await.unwrap().unwrap().unwrap_err();
+                assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+                assert_eq!(error.0["error"], "room_creation_unconfirmed");
+                assert_eq!(error.0["roomId"], room.id);
+                assert!(result.is_closed());
+            } else {
+                assert!(result.send(Ok(room)).is_ok());
+                assert_eq!(request.await.unwrap().unwrap().status(), StatusCode::CREATED);
+            }
         }
+        check();
         assert_eq!(domain.room_restore.available_permits(), 1);
     }
 }
