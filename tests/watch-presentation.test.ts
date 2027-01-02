@@ -17,6 +17,7 @@ import { setCopy, t, type Lang } from "../src/client/ui/copy";
 import { ChannelSettingsError } from "../src/client/channel/components/ChannelSettingsDialog";
 import { channelErrorPresentation } from "../src/client/ui/error-presentation";
 import { locales } from "../src/client/locales";
+import { MAX_WATCH_URL_BYTES } from "../src/shared/core-limits";
 import { WatchSourceDialog } from "../src/client/channel/components/WatchSourceDialog";
 import { completeWatchURL, hasUnsupportedWatchScheme, snapshotSchema, watchEntryURL, watchMediaSource } from "../src/client/channel/protocol";
 import { channelErrorCopy } from "../src/client/ui/error-presentation";
@@ -525,6 +526,18 @@ describe("Webpage watch presentation", () => {
     expect(entered).toMatchObject({ action: "Start watching together", ready: false, invalid: true });
     expect(entered.text).toContain(t("en", "client.bookmarks.invalidAddress"));
     expect(entered.text).not.toContain(t("en", "watch.pageNeedsApp"));
+  });
+
+  it("keeps the entire watch address until the canonical URL is checked", () => {
+    const channel = { pending: new Set(), watchPage: () => undefined, watchPreview: () => undefined,
+      sourceSelectionCommitting: () => false } as unknown as ChannelController;
+    const html = renderToStaticMarkup(createElement(WatchSourceDialog, { channel, roomId: "room", target: shareTarget, onClose: vi.fn() }));
+    const input = html.match(/<input[^>]*inputMode="url"[^>]*>/i)?.[0];
+    expect(input).toBeDefined();
+    expect(input).not.toMatch(/maxlength=/i);
+    const address = "https://media.test/movie.mp4?q=".padEnd(MAX_WATCH_URL_BYTES, "a");
+    expect(watchMediaSource(" " + address).url).toBe(address);
+    expect(() => watchMediaSource(address + "b")).toThrow("invalid_watch_url");
   });
 
   it("defaults bare watch addresses to HTTPS while preserving paths, queries, hashes and explicit HTTP", () => {

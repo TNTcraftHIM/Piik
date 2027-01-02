@@ -16,7 +16,6 @@ import { OpenedPageAddress, PageVideoChoice } from "./OpenedWatchPage";
 import { dismissWatchSource } from "./use-watch-source-dialog";
 import { useSettingsAction, type SettingsAction } from "../../ui/use-settings-action";
 import { completeWatchURL, hasUnsupportedWatchScheme, readableRoom, watchEntryURL } from "../protocol";
-import { MAX_WATCH_URL_BYTES } from "../../../shared/core-limits";
 import "./channel-share-control.css";
 import { CaptureSourceCard } from "../../components/living/CaptureSourceCard";
 
@@ -301,7 +300,7 @@ export function WatchSourceDialog({ channel, roomId, target, address = "", opera
           void run(() => channel.chooseCurrentWatchPage(roomId, currentWatch.id));
         }} />}
       <label className="c3-external-input-field">{t("watch.url")}<span className="lr-input">
-        <input ref={addressInput} inputMode="url" dir="ltr" autoCapitalize="none" spellCheck={false} required maxLength={MAX_WATCH_URL_BYTES} value={url} placeholder="https://example.com/video.mp4" disabled={busy}
+        <input ref={addressInput} inputMode="url" dir="ltr" autoCapitalize="none" spellCheck={false} required value={url} placeholder="https://example.com/video.mp4" disabled={busy}
           aria-invalid={invalidURL || unplayable || undefined} aria-describedby={invalidURL || pageHint ? `${addressForm}-url-note` : undefined}
           onBlur={() => { const completed = completeWatchURL(url); if (completed !== url) setURL(completed); }}
           onChange={event => { clearError(); setURL(event.target.value); }} autoComplete="off" />
