@@ -52,12 +52,16 @@ describe("Hinted control activation", () => {
 
 describe("Busy control activation", () => {
   // The browser takes focus from a disabled button, so a disabled busy control is disabled for presses alone.
-  it("keeps a busy control focusable while it ignores presses", () => {
+  it.each([0, 1, 2])("keeps a busy control focusable and consumes a press with click count %i", detail => {
     const activate = vi.fn();
     const busy = button(Btn({ icon: "refresh", title: "common.retry", busy: true, disabled: true, onClick: activate }))!;
     expect(busy.disabled).toBe(false);
     expect(busy["aria-disabled"]).toBe(true);
-    busy.onClick!({ detail: 0, preventDefault: vi.fn(), stopPropagation: vi.fn() } as unknown as MouseEvent<HTMLButtonElement>);
+    expect(busy["aria-busy"]).toBe(true);
+    const preventDefault = vi.fn(), stopPropagation = vi.fn();
+    busy.onClick!({ detail, preventDefault, stopPropagation } as unknown as MouseEvent<HTMLButtonElement>);
+    expect(preventDefault).toHaveBeenCalledOnce();
+    expect(stopPropagation).toHaveBeenCalledOnce();
     expect(activate).not.toHaveBeenCalled();
     expect(button(Btn({ icon: "refresh", title: "common.retry", disabled: true, onClick: activate }))!.disabled).toBe(true);
   });
