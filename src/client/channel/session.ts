@@ -198,6 +198,7 @@ export class ChannelSession {
       this.beginRecovery();
     },
     replaced: () => {
+      this.appLink.retireDefaultAdoption(false);
       this.rejectRequests("disconnected");
       this.beginRecovery();
     },

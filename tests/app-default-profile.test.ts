@@ -219,7 +219,7 @@ describe("App-default visible profile", () => {
     }
   });
 
-  test.each(["manual", "summary", "omitted"])("a %s profile change during the App default read prevents adoption", async change => {
+  test.each(["manual", "summary", "omitted", "reconnect"])("a %s during the App default read prevents adoption", async change => {
     stubStorage();
     vi.spyOn(appLaunch, "clientRuntimePort").mockReturnValue(null);
     let resolveProfile!: (value: appLink.AppDefaultProfile | null) => void;
@@ -268,6 +268,25 @@ describe("App-default visible profile", () => {
       appSocket.receive({ id: appSocket.sent.at(-1)!.id, result: { sessionId: crypto.randomUUID() } });
       await activate;
       await vi.waitFor(() => expect(adoptionSignal).toBeDefined());
+
+      if (change === "reconnect") {
+        session.reconnect();
+        const replacement = FakeSocket.current;
+        await replacement.onopen?.();
+        expect(replacement.sent[0]).toMatchObject({ type: "join", credential: "fresh-cred", sessionId });
+        replacement.receive({
+          type: "welcome", ...PRODUCT_VERSION, credential: "fresh-cred", sessionId,
+          selfProfile: { id: userId, name: "", avatar: null, version: profileVersion },
+          state,
+        });
+        expect(session.getSnapshot().connection).toBe("connected");
+        resolveProfile({ name: "Ada", avatar: samplePng });
+        await Promise.resolve();
+        await Promise.resolve();
+        expect(replacement.sent.some(cmd => cmd.type === "set_profile")).toBe(false);
+        expect(adoptionSignal?.aborted).toBe(true);
+        return;
+      }
 
       if (change !== "manual") {
         // Another session changed only the picture while the default read was in flight.

@@ -2167,7 +2167,8 @@ test.each([
   } finally { session.close(); }
 });
 
-test.each([false, true])("a slow App profile delays Join timing until sent (first socket closed: %s)", async closed => {
+test.each(["ready", "closed", "replaced"] as const)("a slow App profile delays Join timing until sent (%s)", async outcome => {
+  const closed = outcome !== "ready";
   const fixture = await setup(3, false, "", true, [], "ignores-write");
   const state = fixture.session.getSnapshot().state!;
   fixture.session.close();
@@ -2207,7 +2208,8 @@ test.each([false, true])("a slow App profile delays Join timing until sent (firs
       expect(joins()).toEqual([["channel", "connection-join-sent", { waitedMs: 2_000 }]]);
       return;
     }
-    first.close(); // Domain's first-frame deadline.
+    if (outcome === "replaced") session.reconnect();
+    else first.close(); // Domain's first-frame deadline.
     expect(fetcher.mock.calls.at(-1)![1].signal.aborted).toBe(true);
     await vi.advanceTimersByTimeAsync(1_000);
     const site = ChannelSocket.current;
@@ -21491,6 +21493,40 @@ test("an uncertain browse keeps the selected room, ignores unrelated updates and
   } finally { random.mockRestore(); session.close(); vi.useRealTimers(); }
 });
 
+test.each(["timeout", "refused"])("a retained latest page offers a manual read after browse %s", async outcome => {
+  const { session, socket, peer } = await setup();
+  const state = structuredClone(session.getSnapshot().state!);
+  await peer.history([message(1)]);
+  vi.useFakeTimers();
+  try {
+    state.channel.rooms[0].lastMessageSeq = 2;
+    state.channel.rooms[0].delivery!.bindingId = "next";
+    socket.receive({ type: "state", state });
+    const browse = () => socket.sent.filter(c => c.type === "browse" && c.active && c.roomId === "first");
+    const interrupted = browse().at(-1)!;
+    if (outcome === "timeout") await vi.advanceTimersByTimeAsync(10_000);
+    else {
+      socket.receive({ type: "reply", requestId: interrupted.requestId, result: { type: "error", code: "room_access_required" } });
+      await vi.advanceTimersByTimeAsync(0);
+    }
+    expect(session.getSnapshot().messagesByRoom.first).toEqual([message(1)]);
+    expect(session.getSnapshot().historyByRoom.first.refreshFailed).toBe(true);
+    const attempts = browse().length;
+    const retry = session.loadLatestHistory("first", "page");
+    expect(browse()).toHaveLength(attempts + 1);
+    socket.receive({ type: "reply", requestId: browse().at(-1)!.requestId, result: { type: "done" } });
+    await vi.advanceTimersByTimeAsync(0);
+    const page = peer.sent.at(-1)!;
+    expect(page.type).toBe("history");
+    peer.page(page, [message(1), message(2)], false, null, "next");
+    await retry;
+    await vi.advanceTimersByTimeAsync(90_000);
+    expect(browse()).toHaveLength(attempts + 1);
+    expect(session.getSnapshot().historyByRoom.first.refreshFailed).toBeUndefined();
+    expect(session.getSnapshot().messagesByRoom.first).toEqual([message(1), message(2)]);
+  } finally { session.close(); vi.useRealTimers(); }
+});
+
 test("manual history retry takes over a timed out browse without a second read or a delayed retry", async () => {
   const { session, socket, peer } = await setup();
   vi.useFakeTimers();
@@ -33050,7 +33086,7 @@ test.each(['indexed', 'mpd'] as const)('opaque webpage forwarding does not requi
 test('an App viewer follows a locator-free successor through its byte grant and is joined again to a renewed grant', async () => {
   vi.stubGlobal("RTCPeerConnection", RoomPeerConnection);
   vi.spyOn(watchMedia, "canReceivePeerWatch").mockReturnValue(true);
-  const { session, socket } = await setup(1000, false);
+  const { session, socket } = await setup();
   vi.stubGlobal('document', { createElement: () => new WatchTestVideo() });
   const app = { pagePlayer: true, connected: true, preparePage: vi.fn(), close() {}, stopCaptures() {} } as unknown as appLink.ChannelApp;
   (session as unknown as { appLink: AppSession }).appLink.current = app;

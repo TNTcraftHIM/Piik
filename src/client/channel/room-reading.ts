@@ -391,9 +391,13 @@ export class RoomReading {
           current.reader.close(); this.readings.delete(id);
           const retrying = this.defer(id, current.reader.bindingId, error, id === retryId ? retryDelay : roomRequestTimeout);
           this.retire();
+          const paging = current.reader.history.paging;
+          if (this.browseRetries.has(id) && paging && !paging.refreshFailed) {
+            current.reader.history.unconfirmed();
+            this.session.patch(this.session.historyView([id]));
+          } else if (retrying && this.session.roomId() === id) this.session.patch({});
           // A read that is tried again on its own is still on its way, not a failure to report.
           if (!retrying) this.session.background(`history:${id}`, Promise.reject(error));
-          else if (this.session.roomId() === id) this.session.patch({});
         }
       });
     }
