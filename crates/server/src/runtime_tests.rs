@@ -4983,6 +4983,54 @@ async fn empty_profile_probe_survives_a_busy_domain_after_welcome() {
 }
 
 #[tokio::test]
+async fn channel_turn_blocks_welcome_but_not_upgrade_or_static_files() {
+    let folder = tempfile::tempdir().unwrap();
+    let domain = Domain::open(folder.path(), Some("owner"), "http://localhost".into(), None, vec![]).unwrap();
+    let web = tempfile::tempdir().unwrap();
+    let files = [("index.html", "<link rel=stylesheet href=/assets/site.css>"), ("assets/site.css", "body{}")];
+    std::fs::create_dir(web.path().join("assets")).unwrap();
+    for (path, body) in files {
+        std::fs::write(web.path().join(path), body).unwrap();
+    }
+    // Only Join can queue a turn here. Serve the production routes without the expiry timer.
+    let routes = domain.channel_router(crate::web::frontend(web.path()).unwrap());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (stop, stopped) = oneshot::channel();
+    let service = tokio::spawn(crate::web::serve_http(listener, routes, crate::web::HttpEntry::Channel, async {
+        let _ = stopped.await;
+    }));
+
+    let held = domain.turns.acquire().await.unwrap();
+    let mut guest = tokio::time::timeout(Duration::from_secs(3), open_socket(address)).await.expect("HTTP 101");
+    let idle = Arc::strong_count(&domain.turns);
+    send_request(&mut guest, json!({"type":"join","name":"Guest"})).await;
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while Arc::strong_count(&domain.turns) == idle { tokio::task::yield_now().await; }
+    }).await.expect("Join must queue on the writer");
+
+    let client = loopback_client();
+    for (path, body) in [("", files[0].1), files[1]] {
+        let response = client.get(format!("http://{address}/{path}")).send().await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.text().await.unwrap(), body);
+    }
+    {
+        let welcome = event(&mut guest);
+        tokio::pin!(welcome);
+        assert!(futures_util::poll!(&mut welcome).is_pending());
+        drop(held);
+        assert!(matches!(tokio::time::timeout(Duration::from_secs(3), welcome).await.unwrap(), Event::Welcome { .. }));
+    }
+
+    drop((client, guest));
+    stop.send(()).unwrap();
+    service.await.unwrap().unwrap();
+    domain.tasks.close();
+    tokio::time::timeout(Duration::from_secs(3), domain.tasks.wait()).await.unwrap();
+}
+
+#[tokio::test]
 async fn queued_create_and_probe_do_not_block_another_join() {
     let folder = tempfile::tempdir().unwrap();
     let domain = Domain::open_with_options(
@@ -5656,6 +5704,45 @@ fn pending_payload_budget_closes_only_the_recipient_that_stops_draining() {
     assert_eq!(slow.output.budget.available_permits(), 0);
     drop(in_flight);
     assert_eq!(slow.output.budget.available_permits(), 2 * size);
+}
+
+#[tokio::test]
+async fn oversized_welcome_closes_without_a_wire_error_and_reports_only_the_reason() {
+    use piik_native::diagnostics;
+
+    diagnostics::install().unwrap();
+    let recorded = |baseline, frame: &str, reason: &str| {
+        let expected = json!({"event":"channel_frame_rejected","frame":frame,"reason":reason});
+        diagnostics::session_tail_after(baseline, baseline).unwrap_or_default().iter().any(|entry| {
+            let event = serde_json::to_value(entry).unwrap();
+            event["detail"]["message"].as_str().and_then(|s| serde_json::from_str::<Value>(s).ok())
+                .as_ref() == Some(&expected)
+        })
+    };
+    let folder = tempfile::tempdir().unwrap();
+    let domain = Domain::open(folder.path(), Some("owner"), "http://localhost".into(), None, vec![]).unwrap();
+    let mut socket = in_memory_socket(&domain).await;
+    // Pad only the outgoing snapshot, after the HTTP origin check. No large inbound frame.
+    domain.hub.lock().unwrap().invitation.send_replace(super::Invitation::Available(
+        "x".repeat(piik_core::wire::CHANNEL_MESSAGE_BYTES),
+    ));
+    let baseline = diagnostics::current_sequence();
+    send_request(&mut socket, json!({"type":"join","ownerKey":"owner","name":"Owner","canPatchState":true})).await;
+    let next = tokio::time::timeout(Duration::from_secs(5), socket.next()).await.unwrap();
+    assert!(matches!(next, Some(Ok(Message::Close(_)))));
+    domain.tasks.close();
+    tokio::time::timeout(Duration::from_secs(5), domain.tasks.wait()).await.unwrap();
+    assert!(domain.hub.lock().unwrap().clients.is_empty());
+    assert!(recorded(baseline, "welcome", "oversize"));
+
+    // A non-serializable event follows the same close path but has no encoded size.
+    let (events, mut queue) = mpsc::unbounded_channel();
+    let (close, _closing) = watch::channel(false);
+    let mut client = Client::new(events, close);
+    let baseline = diagnostics::current_sequence();
+    client.enqueue(vec![Event::Unknown], None, None);
+    assert!(!client.is_open() && queue.try_recv().is_err());
+    assert!(recorded(baseline, "other", "encode_failed"));
 }
 
 #[test]

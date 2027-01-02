@@ -155,10 +155,16 @@ impl Client {
                 }
             }
             let is_state = matches!(event, Event::State { .. } | Event::ConversationState { .. });
+            let is_welcome = matches!(event, Event::Welcome { .. } | Event::ConversationWelcome { .. });
             let encoded = match self.encoder.encode(event) {
                 Ok(None) => continue,
                 Ok(Some(text)) if text.len() <= piik_core::wire::CHANNEL_MESSAGE_BYTES => text,
-                _ => {
+                rejected => {
+                    let frame = if is_welcome { "welcome" } else if is_state { "state" } else { "other" };
+                    let reason = if rejected.is_err() { "encode_failed" } else { "oversize" };
+                    log::warn!(target: "piik.domain", "{}", serde_json::json!({
+                        "event": "channel_frame_rejected", "frame": frame, "reason": reason,
+                    }));
                     // Continuing after a lost frame would desynchronize this socket.
                     self.output.close.send_replace(true);
                     return;
