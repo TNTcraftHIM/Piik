@@ -15,7 +15,13 @@ const reconnectFloorMs = 500;
 const reconnectCeilingMs = 4_000;
 
 type LocalSignal = Extract<ChannelCommand, { type: "signal" }>;
-interface WelcomeWait { readonly since: number; sentAt?: number; woken: boolean }
+/** Measure the opening socket first, then give the actual Join its own reply time. */
+interface WelcomeWait {
+  readonly since: number;
+  sent?: { at: number; identified: boolean };
+  woken: boolean;
+}
+const waitingForWelcome = (wait: WelcomeWait) => performance.now() - (wait.sent?.at ?? wait.since);
 type ConnectionLoss = "closed" | "unanswered" | "stalled";
 
 /** One socket's join, which the session builds from the identity it holds as the socket is created. */
@@ -33,7 +39,7 @@ export interface ChannelConnectionPort {
   media(): Pick<ChannelMedia, "currentLocalCandidate" | "resync" | "replayIce">;
   /** The session's one entry for requests, which the liveness read goes through like every other owner's. */
   request: ChannelRequest;
-  canRetryJoin(sent: boolean, woken: boolean): boolean;
+  canRetryJoin(wait: Readonly<WelcomeWait>): boolean;
   /** Starts the next attempt through the session's page-lifetime entry. */
   connect(): void;
   /** The socket closed under the session, which fails what waited on it, shows the wait and begins recovery. */
@@ -166,7 +172,10 @@ export class ChannelConnection {
     this.session.lost();
   }
 
-  get joinSentAt(): number | undefined { return this.awaitingWelcome?.sentAt; }
+  get anonymousJoinSentAt(): number | undefined {
+    const sent = this.awaitingWelcome?.sent;
+    return sent?.identified ? undefined : sent?.at;
+  }
 
   /** For the report: how long this attempt has waited for its Welcome, and whether its socket has opened. */
   diagnosticState(): { waitedMs: number; opened: boolean } | null {
@@ -198,7 +207,9 @@ export class ChannelConnection {
     // A new send can conceal progress between heartbeats. Compare before adding it, then include its bytes.
     if (this.queued && this.socket.bufferedAmount < this.queued.bytes) this.clearQueueWait();
     this.socket.send(encodeChannelCommand(command));
-    if (command.type === "join" && this.awaitingWelcome) this.awaitingWelcome.sentAt = performance.now();
+    if (command.type === "join" && this.awaitingWelcome) {
+      this.awaitingWelcome.sent = { at: performance.now(), identified: command.credential !== undefined };
+    }
     if (this.queued) this.queued.bytes = this.socket.bufferedAmount;
     if (command.type === "flow_state") {
       const { pairId, flowId, state } = command;
@@ -333,11 +344,10 @@ export class ChannelConnection {
     }
     const pending = this.awaitingWelcome;
     if (pending && !document.hidden) {
-      if (performance.now() - pending.since >= LONG_WAIT_MS && this.session.canRetryJoin(pending.sentAt !== undefined, true)) {
+      pending.woken = true;
+      if (waitingForWelcome(pending) >= LONG_WAIT_MS && this.session.canRetryJoin(pending)) {
         this.retriedWelcome = true;
         this.reconnect();
-      } else {
-        pending.woken = true;
       }
       return;
     }
@@ -358,9 +368,9 @@ export class ChannelConnection {
     if (!socket || document.hidden) return;
     const pending = this.awaitingWelcome;
     // A wake keeps its own recovery path. Otherwise only replace a safe attempt once.
-    if (pending && performance.now() - (pending.sentAt ?? pending.since) >= channelReplyTimeout
+    if (pending && waitingForWelcome(pending) >= channelReplyTimeout
       && (pending.woken || !this.retriedWelcome)
-      && this.session.canRetryJoin(pending.sentAt !== undefined, pending.woken)) {
+      && this.session.canRetryJoin(pending)) {
       this.retriedWelcome = true;
       this.lose("unanswered");
       socket.close();

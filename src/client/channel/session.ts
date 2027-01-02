@@ -183,11 +183,11 @@ export class ChannelSession {
     closed: () => this.closed,
     media: () => this.media,
     request: this.request,
-    canRetryJoin: (sent, woken) => {
+    canRetryJoin: ({ sent, woken }) => {
       // A restore keeps its admission across a wake. A spent launch cannot be repeated.
       if (this.ownerBootstrap || this.admission || this.provisionalCreator) return woken && this.canReplaceAttempt();
-      // Even a wake before send can be followed by a heartbeat after an anonymous Join.
-      return !sent || !!(this.credential && this.view.sessionId);
+      // An anonymous Join may have made an identity that only its Welcome would name.
+      return !sent || sent.identified;
     },
     connect: () => this.connect(),
     lost: () => {
@@ -550,8 +550,7 @@ export class ChannelSession {
 
   // Only a fresh guest may create another member by repeating an unanswered Join.
   private get guestJoinSentAt(): number | undefined {
-    if (this.credential === undefined && !this.view.sessionId && !this.ownerBootstrap && !this.admission && !this.provisionalCreator)
-      return this.connection.joinSentAt;
+    if (!this.ownerBootstrap && !this.admission && !this.provisionalCreator) return this.connection.anonymousJoinSentAt;
   }
 
   private patch(patch: Partial<Omit<ChannelView, keyof VoicePreferences>>, failedWork?: string): void {

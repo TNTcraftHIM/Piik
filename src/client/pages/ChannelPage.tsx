@@ -41,7 +41,7 @@ import "../channel/components/channel-room-controls.css";
 import { ChannelUnlistedRoomEntry } from "../channel/components/ChannelRoomEntry";
 import { ChannelSiteSettings } from "../channel/components/ChannelSiteSettings";
 import { BRIEF_LOSS_MS, useLongWait } from "../ui/long-wait";
-import { ChannelSiteEntry, SiteConnectionHelp } from "../channel/components/ChannelSiteEntry";
+import { ChannelSiteEntry, ReconnectButton, SiteConnectionHelp } from "../channel/components/ChannelSiteEntry";
 import { isSpeakerOverlay } from "../channel/components/voice-overlay";
 import { RoomComposersProvider } from "../channel/components/ChannelConversation";
 import { ChannelRoomTool, type RoomToolSurface } from "../channel/components/ChannelRoomTool";
@@ -332,7 +332,8 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
   const lostAt = useMemo(() => reconnectingInRoom ? performance.now() : undefined, [reconnectingInRoom]);
   const lastingLoss = useLongWait(lostAt, BRIEF_LOSS_MS), slowReconnect = useLongWait(lostAt);
   const connectionState = connection === "connected" || reconnectingInRoom && !lastingLoss ? null : connectionPresentation(connection);
-  const connectionNotice = state && connectionState && <Notice bar tone={connectionState.tone} icon="bars">
+  const connectionNotice = state && connectionState && <Notice bar tone={connectionState.tone} icon="bars"
+    action={slowReconnect ? <ReconnectButton channel={channel} /> : undefined}>
     <div className="lr-notice-message">
       {slowReconnect ? <><strong>{t(connectionState.label)}</strong><p>{t("common.waitingLong")}</p></> : t(connectionState.label)}
       {slowReconnect && <SiteConnectionHelp checkSite />}

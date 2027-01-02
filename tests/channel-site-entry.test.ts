@@ -232,6 +232,36 @@ it("keeps the share trigger mounted and blocks it until the room and channel are
   } finally { await act(() => root.unmount()); }
 });
 
+it("releases the retry button when a slow connection ends in a refusal", async () => {
+  setCopy({ lang: "en" });
+  const { root, container, dispatch } = mountReactDOM();
+  vi.stubGlobal("location", new URL("https://site.invalid/"));
+  vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("piik-channel")));
+  const reconnect = vi.fn();
+  const render = (connection: "connecting" | "closed") => act(() => {
+    root.render(createElement(ChannelSiteEntry, {
+      channel: { connection, error: connection === "closed" ? "disconnected" : null, reconnect, canReplaceAttempt: () => true },
+      failure: { message: "Connection failed", connectionHelp: true },
+    }));
+  });
+  const button = () => Array.from(container.getElementsByTagName("button"))
+    .find(element => element.getAttribute("aria-label") === t("en", "channel.siteEntry.reconnect"))!;
+  try {
+    longWait.reached = true;
+    await render("connecting");
+    const now = vi.spyOn(performance, "now").mockReturnValue(42);
+    longWait.recent = 42;
+    await act(() => dispatch("click", button()));
+    expect(reconnect).toHaveBeenCalledOnce();
+    expect(button().getAttribute("aria-busy")).toBe("true");
+    await render("closed");
+    expect(button().hasAttribute("aria-busy")).toBe(false);
+    expect(button().hasAttribute("aria-disabled")).toBe(false);
+    now.mockRestore();
+  } finally { await act(() => root.unmount()); }
+});
+
 it("keeps a single report available from a slow join through failure without a live App link", async () => {
   setCopy({ lang: "en" });
   const { root, container, dispatch } = mountReactDOM();

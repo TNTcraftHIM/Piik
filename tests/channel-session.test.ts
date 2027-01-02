@@ -35257,16 +35257,46 @@ test("an exception during local event receive or acceptWelcome logs message-rece
   } finally { admission?.close(); session.close(); vi.useRealTimers(); }
 });
 
-test.each(["not open", "anonymous", "saved", "resume"] as const)("a heartbeat before Welcome retries only an unsent or resumable Join once (%s)", async mode => {
+test("a wake gives an identified Join its own reply time after a slow socket opening", async () => {
+  const { session } = await setup(1000, false, "");
+  const current = new ChannelSession({ roomId: "", credential: "credential" });
+  vi.stubGlobal("document", Object.assign(new EventTarget(), { hidden: false }));
+  vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"] });
+  try {
+    current.start();
+    const first = ChannelSocket.current;
+    first.readyState = 0;
+    await vi.advanceTimersByTimeAsync(LONG_WAIT_MS);
+    first.readyState = ChannelSocket.OPEN;
+    await first.onopen?.();
+    expect(first.sent[0].credential).toBe("credential");
+    current.wake();
+    expect(ChannelSocket.current).toBe(first);
+    await vi.advanceTimersByTimeAsync(LONG_WAIT_MS);
+    current.wake();
+    expect(ChannelSocket.current).not.toBe(first);
+    expect(first.readyState).toBe(3);
+  } finally { current.close(); session.close(); vi.useRealTimers(); }
+});
+
+test.each(["not open", "anonymous", "refused", "saved", "resume"] as const)("a heartbeat before Welcome repeats a Join once, unless that Join may have made an identity (%s)", async mode => {
   const { session } = await setup(1000, false, "");
   const state = structuredClone(session.getSnapshot().state!);
   const page = Object.assign(new EventTarget(), { hidden: false });
   vi.stubGlobal("document", page);
   vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "setInterval", "clearInterval", "performance"] });
-  const current = mode === "resume" ? session : new ChannelSession({ roomId: "", credential: mode === "saved" ? "credential" : undefined });
+  const current = mode === "resume" ? session : new ChannelSession({ roomId: "", credential: mode === "saved" || mode === "refused" ? "credential" : undefined });
   try {
     if (mode === "resume") session.reconnect();
     else current.start();
+    if (mode === "refused") {
+      // The page goes on without the identity the site no longer knows, so its next Join is anonymous.
+      const refusing = ChannelSocket.current;
+      await refusing.onopen?.();
+      expect(refusing.sent[0].credential).toBe("credential");
+      refusing.receive({ type: "error", code: "invalid_credential" });
+      expect(ChannelSocket.current).not.toBe(refusing);
+    }
     const first = ChannelSocket.current;
     first.readyState = 0;
     await vi.advanceTimersByTimeAsync(channelReplyTimeout - 1);
@@ -35276,7 +35306,7 @@ test.each(["not open", "anonymous", "saved", "resume"] as const)("a heartbeat be
       first.readyState = ChannelSocket.OPEN;
       await first.onopen?.();
     }
-    expect(current.getSnapshot().guestJoinSentAt).toBe(mode === "anonymous" ? sentAt : undefined);
+    expect(current.getSnapshot().guestJoinSentAt).toBe(mode === "anonymous" || mode === "refused" ? sentAt : undefined);
     await vi.advanceTimersByTimeAsync(1);
     if (mode !== "not open") {
       current.checkLiveness();
@@ -35288,10 +35318,10 @@ test.each(["not open", "anonymous", "saved", "resume"] as const)("a heartbeat be
     expect(first.readyState).not.toBe(3);
     page.hidden = false;
     current.checkLiveness();
-    if (mode === "anonymous" || mode === "saved") {
+    if (mode === "anonymous" || mode === "refused") {
       expect(first.readyState).toBe(ChannelSocket.OPEN);
       expect(first.sent).toHaveLength(1);
-      expect(first.sent[0].credential).toBe(mode === "saved" ? "credential" : undefined);
+      expect(first.sent[0].credential).toBeUndefined();
       first.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint", state });
       expect(current.getSnapshot().guestJoinSentAt).toBeUndefined();
       return;
@@ -35301,8 +35331,11 @@ test.each(["not open", "anonymous", "saved", "resume"] as const)("a heartbeat be
     const replacement = ChannelSocket.current;
     expect(replacement).not.toBe(first);
     await replacement.onopen?.();
-    if (mode === "resume") expect(replacement.sent[0]).toMatchObject({ credential: "credential", sessionId: "endpoint" });
-    else expect(first.sent).toEqual([]);
+    if (mode === "not open") expect(first.sent).toEqual([]);
+    else {
+      expect(replacement.sent[0].credential).toBe("credential");
+      expect(replacement.sent[0].sessionId).toBe(mode === "resume" ? "endpoint" : undefined);
+    }
     await vi.advanceTimersByTimeAsync(channelReplyTimeout * 2);
     current.checkLiveness();
     expect(replacement.readyState).toBe(ChannelSocket.OPEN);

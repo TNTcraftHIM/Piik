@@ -62,6 +62,16 @@ export function SiteConnectionHelp({ checkSite, defaultOpen = false }: { checkSi
   </details>;
 }
 
+/** Starts another attempt. A refusal ends the wait even before the next retry would be due. */
+export function ReconnectButton({ channel, primary = false }: { channel: Pick<ChannelController, "connection" | "reconnect">; primary?: boolean }) {
+  const [asked, setAsked] = useState<number>();
+  const waiting = channel.connection === "closed" ? undefined : asked;
+  const late = useLongWait(waiting), busy = waiting !== undefined && !late;
+  return <Btn icon="refresh" tone={primary ? "primary" : undefined} size={primary ? undefined : "compact"} busy={busy} disabled={busy}
+    title="channel.siteEntry.reconnect" cap="channel.siteEntry.reconnect"
+    onClick={() => { setAsked(performance.now()); channel.reconnect(); }} />;
+}
+
 /** Site connection precedes Welcome; room access stays with the room entry. */
 export function ChannelSiteEntry({ channel, failure, fromRoom, restoring = false }: {
   restoring?: boolean;
@@ -110,10 +120,9 @@ export function ChannelSiteEntry({ channel, failure, fromRoom, restoring = false
       {/* A pending attempt can be replaced only before a one-time Join could have been spent. */}
       {(!connecting || slow && channel.canReplaceAttempt()) && !browserBlocked && !reopen && <>
         {updateRequired && <GuideLink topic="appVersion" />}
-        <Btn icon="refresh" tone={connecting ? undefined : "primary"} size={connecting ? "compact" : undefined}
-          title={reloadRequired ? "common.refresh" : "channel.siteEntry.reconnect"}
-          cap={reloadRequired ? "common.refresh" : "channel.siteEntry.reconnect"}
-          onClick={reloadRequired ? () => window.location.reload() : channel.reconnect} />
+        {reloadRequired
+          ? <Btn icon="refresh" tone="primary" title="common.refresh" cap="common.refresh" onClick={() => window.location.reload()} />
+          : <ReconnectButton channel={channel} primary={!connecting} />}
       </>}
     </PageStatus>
   </main>;
