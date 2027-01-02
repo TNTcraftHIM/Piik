@@ -2,9 +2,12 @@ use super::{encode, error, parse};
 use piik_core::{
     byte_delivery::{self, ByteEffect, BytePlan, ByteReply},
     conversation::{self, ConversationPacket},
+    file_room::FilePlan,
+    forwarding::{PendingScreenCopy, PendingScreenReference},
     input::{InputBinding, InputFrame},
+    wire::{Command, PairInfo, Request, WatchBytePlan},
 };
-use serde::Deserialize;
+use serde::{Deserialize, Serialize};
 use uuid::Uuid;
 use wasm_bindgen::prelude::*;
 
@@ -271,17 +274,33 @@ impl ForwardingBudget {
                 .apply_linked_retained(session, limit, local_app.as_ref(), &mut snapshot);
             (Vec::new(), Vec::new())
         };
-        encode(&serde_json::json!({
-            "snapshot": {
-                "pairs": snapshot.pairs,
-                "files": snapshot.files,
-                "watchBytes": snapshot.watch_bytes,
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct Plan<'a> {
+            pairs: &'a [PairInfo],
+            files: &'a [FilePlan],
+            watch_bytes: &'a [WatchBytePlan],
+        }
+        #[derive(Serialize)]
+        #[serde(rename_all = "camelCase")]
+        struct ResultView<'a> {
+            snapshot: Plan<'a>,
+            commands: &'a [Command],
+            capacity: &'a [Request],
+            pending: Option<PendingScreenCopy>,
+            pending_reference: Option<PendingScreenReference>,
+        }
+        encode(&ResultView {
+            snapshot: Plan {
+                pairs: &snapshot.pairs,
+                files: &snapshot.files,
+                watch_bytes: &snapshot.watch_bytes,
             },
-            "commands": commands,
-            "capacity": capacity,
-            "pending": self.0.pending_screen_copy(),
-            "pendingReference": self.0.pending_screen_reference(),
-        }))
+            commands: &commands,
+            capacity: &capacity,
+            pending: self.0.pending_screen_copy(),
+            pending_reference: self.0.pending_screen_reference(),
+        })
     }
 }
 
