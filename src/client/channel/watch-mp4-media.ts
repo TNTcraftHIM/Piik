@@ -121,7 +121,7 @@ export class WatchMp4Media {
     const time = this.video.currentTime;
     for (let i = 0; i < this.video.buffered.length; i++)
       if (time >= this.video.buffered.start(i) && time <= this.video.buffered.end(i)) return;
-    if (this.buffer) this.start(time);
+    if (this.buffer) this.start("seek");
   };
   private mediaError = () => this.fail(new Error(watchElementFailure(this.video.error) ?? "watch_media_failed"));
   private retire = () => this.close();
@@ -163,7 +163,7 @@ export class WatchMp4Media {
     };
     this.video.addEventListener("seeking", this.seek);
     this.video.addEventListener("error", this.mediaError);
-    await new Promise<void>((resolve, reject) => { this.opening = { resolve, reject }; this.start(); });
+    await new Promise<void>((resolve, reject) => { this.opening = { resolve, reject }; this.start("open"); });
   }
 
   private metadata(info: Movie, allowPartial: boolean): void {
@@ -204,7 +204,7 @@ export class WatchMp4Media {
     parser.start();
   }
 
-  private start(position?: number): void {
+  private start(action: "open" | "seek"): void {
     const previous = this.work;
     this.operation.abort();
     const operation = this.operation = new AbortController();
@@ -214,7 +214,7 @@ export class WatchMp4Media {
       signal.throwIfAborted();
       const parser = this.parser!;
       let offset = 0;
-      if (position !== undefined) {
+      if (action === "seek") {
         parser.stop(); this.appends = []; this.appendBytes = 0;
         const buffer = this.buffer!;
         if (buffer.updating) await updateBuffer(buffer, signal);
@@ -223,6 +223,8 @@ export class WatchMp4Media {
         if (buffer.buffered.length) {
           await updateBuffer(buffer, signal, () => buffer.remove(0, Infinity));
         }
+        // Another seek can land inside the old buffered range while removal is pending.
+        const position = this.video.currentTime;
         if (this.recording) {
           offset = this.recording.before(position).offset;
         } else {
@@ -230,7 +232,7 @@ export class WatchMp4Media {
           parser.start();
         }
       }
-      await this.pump(offset, signal, position === undefined);
+      await this.pump(offset, signal, action === "open");
     })().catch(error => { if (!signal.aborted) this.fail(error); });
   }
 

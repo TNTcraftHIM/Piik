@@ -160,6 +160,29 @@ test("backward seek releases old partial samples and resets only the adapter's r
   media.close();
 });
 
+test("a second seek into the range being removed replaces the first seek", async () => {
+  const video = setup(), failed = vi.fn();
+  const file = { ...first, totalSize: first.bytes.length, eof: true };
+  const read = vi.fn(async (_id: string, offset: number) => ({ ...file, bytes: file.bytes.subarray(offset) }));
+  const media = new WatchMp4Media(video as unknown as HTMLVideoElement, id, read, file, new AbortController().signal, failed);
+  try {
+    await media.open();
+    await vi.waitFor(() => expect(Source.last.endOfStream).toHaveBeenCalledOnce());
+    const buffer = Source.last.buffer;
+    buffer.remove.mockImplementationOnce(() => { buffer.updating = true; });
+    video.currentTime = 20;
+    await vi.waitFor(() => expect(buffer.remove).toHaveBeenCalledOnce());
+    // The old range still covers 1s until the asynchronous removal finishes.
+    video.currentTime = 1;
+    buffer.buffered.values = [];
+    buffer.updating = false;
+    buffer.dispatchEvent(new Event("updateend"));
+    await vi.waitFor(() => expect(Source.last.endOfStream).toHaveBeenCalledTimes(2));
+    expect(read.mock.calls.map(([, offset]) => offset)).toEqual([1000]);
+    expect(failed).not.toHaveBeenCalled();
+  } finally { media.close(); }
+});
+
 test("a stale updateend cannot finish a later seek's pending range removal", async () => {
   const video = setup(), failed = vi.fn();
   const file = { ...first, totalSize: first.bytes.length, eof: true };
