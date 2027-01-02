@@ -2483,10 +2483,11 @@ fn tunnel_rate_limit_collapses_ipv6_slash64_bounds_map_reclaims_and_caps_slash48
     assert!(reg
         .check_and_record(first_v6, &config, start)
         .is_ok());
-    let wait = reg
+    let limited = reg
         .check_and_record(sibling_v6, &config, start + Duration::from_secs(10))
         .unwrap_err();
-    assert_eq!(wait, Duration::from_secs(50));
+    assert_eq!(limited, RegistrationLimit::Rate(Duration::from_secs(50)));
+    assert_eq!(limited.into_response().status(), StatusCode::TOO_MANY_REQUESTS);
 
     // Fill the table to capacity at t=0 (all expire at t=60s).
     reg.registrations.entries.clear();
@@ -2508,9 +2509,14 @@ fn tunnel_rate_limit_collapses_ipv6_slash64_bounds_map_reclaims_and_caps_slash48
     }
 
     let fresh_ip: IpAddr = "198.51.100.88".parse().unwrap();
-    assert!(reg
+    let full = reg
         .check_and_record(fresh_ip, &config, start + MINUTE - Duration::from_secs(1))
-        .is_err());
+        .unwrap_err();
+    assert_eq!(full, RegistrationLimit::TableFull(Duration::from_secs(1)));
+    let response = full.into_response();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let delay = parse_retry_after(response.headers(), UNIX_EPOCH).unwrap();
+    assert!((Duration::from_secs(1)..=Duration::from_secs(2)).contains(&delay));
 
     // Exact expiry reclaims immediately.
     assert!(reg
@@ -2534,9 +2540,10 @@ fn tunnel_rate_limit_collapses_ipv6_slash64_bounds_map_reclaims_and_caps_slash48
     let excess_subnet: IpAddr = format!("2001:db8:cafe:{:x}::1", IPV6_PREFIX48_LIMIT_MULTIPLIER)
         .parse()
         .unwrap();
-    assert!(reg
-        .check_and_record(excess_subnet, &config, t_v6)
-        .is_err());
+    assert_eq!(
+        reg.check_and_record(excess_subnet, &config, t_v6),
+        Err(RegistrationLimit::Rate(MINUTE))
+    );
     assert_eq!(
         reg.registrations.entries.len(),
         entries_before_v6 + IPV6_PREFIX48_LIMIT_MULTIPLIER as usize
@@ -2546,6 +2553,31 @@ fn tunnel_rate_limit_collapses_ipv6_slash64_bounds_map_reclaims_and_caps_slash48
     assert!(reg
         .check_and_record(other_v6, &config, t_v6)
         .is_ok());
+}
+
+#[test]
+fn full_registration_tables_preserve_existing_budgets() {
+    let config = TunnelConfig::from_lookup(
+        |key| (key == "PIIK_TUNNEL_DOMAIN").then(|| "example.test".into()),
+        TunnelOverrides::default(),
+    ).unwrap();
+    let now = Instant::now();
+    let known: IpAddr = "2001:db8:1::1".parse().unwrap();
+    let fresh: IpAddr = "2001:db8:2::1".parse().unwrap();
+    for (primary, aggregate) in [(1, 2), (2, 1)] {
+        let mut reg = RegisterRateLimiter {
+            registrations: RateLimitTable::new(primary),
+            registrations_v6_48: RateLimitTable::new(aggregate),
+        };
+        reg.check_and_record(known, &config, now).unwrap();
+        assert_eq!(reg.check_and_record(fresh, &config, now), Err(RegistrationLimit::TableFull(MINUTE)));
+        assert_eq!(reg.registrations.entries.len(), 1);
+        assert_eq!(reg.registrations_v6_48.entries.len(), 1);
+        reg.check_and_record(known, &config, now).unwrap();
+        assert_eq!(reg.registrations.entries[&normalize_rate_limit_key(known)].used, 2);
+        assert_eq!(reg.registrations_v6_48.entries[&ipv6_prefix_48(known).unwrap()].used, 2);
+        reg.check_and_record(fresh, &config, now + MINUTE).unwrap();
+    }
 }
 
 #[tokio::test]
@@ -2807,6 +2839,7 @@ async fn tunnel_slow_streaming_upload_exceeds_header_timeout_and_stalled_upload_
         TestHooks {
             visitor_permits: Some(slot.clone()),
             upstream_header_timeout: Some(Duration::from_millis(250)),
+            writer_reply_timeout: Some(Duration::from_secs(1)),
             upload_idle_timeout: Some(Duration::from_millis(350)),
             ..Default::default()
         },
@@ -2826,6 +2859,10 @@ async fn tunnel_slow_streaming_upload_exceeds_header_timeout_and_stalled_upload_
     let upload_router = Router::new()
         .route("/channel/backup", get(delayed_reply).put(delayed_reply))
         .route("/channel/rooms/copy", post(delayed_reply))
+        .route("/channel/rooms/backup", axum::routing::put(|body: Body| async move {
+            axum::body::to_bytes(body, 1024).await.unwrap();
+            std::future::pending::<StatusCode>().await
+        }))
         .route("/healthz", get(|| async { crate::domain::HEALTH_MARKER }))
         .route("/whoami", get(|| async { "ok" }))
         .route(
@@ -2929,15 +2966,14 @@ async fn tunnel_slow_streaming_upload_exceeds_header_timeout_and_stalled_upload_
         assert_eq!(status, expected);
     }
 
-    // A slow writer cannot exempt every other submission from its deadline.
+    // A writer that never answers must release the upstream stream and body budget.
     let budget = slot.get().unwrap();
-    let writing = budget.backup_reply.try_lock().unwrap();
     let (status, _, _) = time::timeout(
         Duration::from_secs(3),
-        visitor_http_request(server_addr, &host_header, Method::PUT, "/channel/backup", &[], vec![1]),
+        visitor_http_request(server_addr, &host_header, Method::PUT, "/channel/rooms/backup", &[], vec![1]),
     ).await.unwrap();
     assert_eq!(status, StatusCode::GATEWAY_TIMEOUT);
-    drop(writing);
+    drop(time::timeout(Duration::from_secs(3), budget.bodies.acquire_many(H2_BODY_STREAMS)).await.unwrap().unwrap());
 
     // 3. Subsequent visitor requests remain healthy.
     let (st, _, body) = visitor_http_get(server_addr, &host_header, "/whoami", &[]).await;
@@ -3403,6 +3439,11 @@ async fn hosted_web_mode_serves_official_ui_and_hardens_tunnel() {
     assert!(!off_body.contains("official-ui"));
     assert!(!off_body.contains("class=\"about\""));
     assert_eq!(off_hdr.get(header::REFERRER_POLICY).unwrap(), "no-referrer");
+    assert!(!off_hdr.contains_key("piik-tunnel-status"));
+    let (status, headers, body) = visitor_http_get(server_addr, &host, "/healthz", &[]).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(headers["piik-tunnel-status"], "offline");
+    assert!(body.is_empty());
 
     // 2. Connect a hostile App trying to serve phishing HTML/SVG/JS/3xx/malicious headers on every route.
     let hostile_static_hits = Arc::new(AtomicUsize::new(0));
@@ -4718,6 +4759,12 @@ async fn tunnel_local_html_pages_and_5_locale_default_404_work_end_to_end() {
     let reg = register_channel(&control_origin, &key, None).await.unwrap();
     let host = origin_host_port(&reg.origin);
 
+    for (path, expected) in [("/healthz", Some("offline")), ("/channel/identity", None)] {
+        let (status, headers, body) = visitor_http_get(server_addr, &host, path, &[]).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(headers.get("piik-tunnel-status").map(|v| v.to_str().unwrap()), expected);
+        assert!(body.is_empty());
+    }
     let (sub_st, _, sub_body) =
         visitor_http_get(server_addr, &host, "/_pages/0", &[("accept", "text/html")]).await;
     assert_eq!(sub_st, StatusCode::NOT_FOUND);

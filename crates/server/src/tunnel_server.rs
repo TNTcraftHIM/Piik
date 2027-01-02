@@ -471,6 +471,22 @@ struct Window {
     used: u32,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum RegistrationLimit {
+    Rate(Duration),
+    TableFull(Duration),
+}
+
+impl IntoResponse for RegistrationLimit {
+    fn into_response(self) -> Response {
+        let (status, title, wait) = match self {
+            Self::Rate(wait) => (StatusCode::TOO_MANY_REQUESTS, "Too Many Requests", wait),
+            Self::TableFull(wait) => (StatusCode::SERVICE_UNAVAILABLE, "Service Unavailable", wait),
+        };
+        problem_response(status, PROBLEM_ABOUT_BLANK, title, Some(jittered_retry_after_secs(wait)))
+    }
+}
+
 struct RateLimitTable {
     entries: HashMap<IpAddr, Window>,
     next_expiry: Option<Instant>,
@@ -496,14 +512,15 @@ impl RateLimitTable {
             .min();
     }
 
-    fn check(&mut self, key: IpAddr, now: Instant, limit: u32) -> Result<(), Duration> {
+    fn check(&mut self, key: IpAddr, now: Instant, limit: u32) -> Result<(), RegistrationLimit> {
         if limit == 0 {
-            return Err(MINUTE);
+            return Err(RegistrationLimit::Rate(MINUTE));
         }
         if let Some(window) = self.entries.get(&key) {
             if let Some(end) = window.until.filter(|end| *end > now) {
                 if window.used >= limit {
-                    return Err(end.saturating_duration_since(now).max(Duration::from_secs(1)));
+                    let wait = end.saturating_duration_since(now).max(Duration::from_secs(1));
+                    return Err(RegistrationLimit::Rate(wait));
                 }
             }
             return Ok(());
@@ -518,7 +535,7 @@ impl RateLimitTable {
                     .map(|earliest| earliest.saturating_duration_since(now))
                     .unwrap_or(MINUTE)
                     .max(Duration::from_secs(1));
-                return Err(wait);
+                return Err(RegistrationLimit::TableFull(wait));
             }
         }
         Ok(())
@@ -655,7 +672,7 @@ impl RegisterRateLimiter {
         source: IpAddr,
         config: &TunnelConfig,
         now: Instant,
-    ) -> Result<(), Duration> {
+    ) -> Result<(), RegistrationLimit> {
         let Some(limit) = config.register_rate_per_minute else {
             return Ok(());
         };
@@ -1000,9 +1017,6 @@ struct ActiveTunnel {
 struct VisitorBudget {
     peer: Option<Arc<Semaphore>>,
     bodies: Arc<Semaphore>,
-    // The Domain commits one restore or copy at a time. Only that many
-    // replies may outlive the ordinary upstream header deadline.
-    backup_reply: Mutex<()>,
 }
 
 struct VisitorPermit {
@@ -1023,7 +1037,6 @@ impl VisitorBudget {
             peer: (peer_limit != usize::MAX)
                 .then(|| Arc::new(Semaphore::new(peer_limit.min(Semaphore::MAX_PERMITS)))),
             bodies: Arc::new(Semaphore::new(H2_BODY_STREAMS as usize)),
-            backup_reply: Mutex::new(()),
         }
     }
 
@@ -1087,6 +1100,16 @@ impl Shared {
         UPSTREAM_HEADER_TIMEOUT
     }
 
+    // Upload completion hands a restore or copy to a writer. Allow the usual
+    // room reply budget without holding an HTTP stream indefinitely.
+    fn writer_reply_timeout(&self) -> Duration {
+        #[cfg(test)]
+        if let Some(timeout) = self.test_hooks.writer_reply_timeout {
+            return timeout;
+        }
+        Duration::from_millis(piik_core::ROOM_REQUEST_WAIT_MS)
+    }
+
     fn upload_idle_timeout(&self) -> Duration {
         #[cfg(test)]
         if let Some(timeout) = self.test_hooks.upload_idle_timeout {
@@ -1113,6 +1136,7 @@ struct TestHooks {
     in_blocking: Option<Arc<SyncTestBarrier>>,
     in_publish_blocking: Option<Arc<StdMutex<Option<Arc<SyncTestBarrier>>>>>,
     upstream_header_timeout: Option<Duration>,
+    writer_reply_timeout: Option<Duration>,
     upload_idle_timeout: Option<Duration>,
     control_timeout: Option<Duration>,
     skip_operator_ipc: bool,
@@ -1363,13 +1387,8 @@ async fn handle_register(state: Shared, peer: SocketAddr, req: Request) -> Respo
         .lock()
         .unwrap()
         .check_and_record(source_ip, &config, Instant::now());
-    if let Err(remaining) = rate_check {
-        return problem_response(
-            StatusCode::TOO_MANY_REQUESTS,
-            PROBLEM_ABOUT_BLANK,
-            "Too Many Requests",
-            Some(jittered_retry_after_secs(remaining)),
-        );
+    if let Err(limit) = rate_check {
+        return limit.into_response();
     }
 
     let Some(key_bytes) = bearer_key(&parts.headers) else {
@@ -2416,7 +2435,11 @@ async fn handle_visitor(state: Shared, id: String, mut req: Request) -> Response
     }
     let active = { state.live.lock().unwrap().get(&id).cloned() };
     let Some(active) = active else {
-        return state.pages.offline_response(req.method(), req.headers());
+        let mut response = state.pages.offline_response(req.method(), req.headers());
+        if matches!(*req.method(), Method::GET | Method::HEAD) && req.uri().path() == "/healthz" {
+            response.headers_mut().insert("piik-tunnel-status", HeaderValue::from_static("offline"));
+        }
+        return response;
     };
     let tunnel_kind = if let Some(frontend) = state.web_frontend.as_ref() {
         match classify_hosted_visitor_request(req.method(), req.uri().path(), req.headers()) {
@@ -2525,7 +2548,11 @@ async fn handle_visitor(state: Shared, id: String, mut req: Request) -> Response
         out_builder = out_builder.header(name, value);
     }
 
-    let submitting_backup = !ws_upgrade && backup_submission(req.method(), req.uri().path());
+    let reply_timeout = if backup_submission(req.method(), req.uri().path()) {
+        state.writer_reply_timeout()
+    } else {
+        upstream_header_timeout
+    };
     let (observed_body, mut upload_progress, waiting_on_visitor, body_done) = if ws_upgrade {
         ObservedUploadBody::new(Body::empty())
     } else {
@@ -2553,14 +2580,7 @@ async fn handle_visitor(state: Shared, id: String, mut req: Request) -> Response
                 }
             }
         }
-        time::sleep(upstream_header_timeout).await;
-        // An uploaded restore can still commit. Wait for its result or tunnel
-        // cancellation without allowing unanswered uploads to pin every stream.
-        if submitting_backup {
-            if let Ok(_writing) = active.permits.backup_reply.try_lock() {
-                return std::future::pending().await;
-            }
-        }
+        time::sleep(reply_timeout).await;
         ResponseWaitTimeout::UpstreamHeader
     };
     let upstream_result = tokio::select! {

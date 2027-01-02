@@ -421,6 +421,11 @@ Upgrade both ends to remove that constraint. An HTTP 503 from a visitor
 origin carries `Piik-Tunnel-Status: busy` only when the node could not
 obtain a stream under the publishing endpoint’s advertised limit.
 
+On a visitor subdomain, a `GET` or `HEAD` request to `/healthz` returns
+`404` with `Piik-Tunnel-Status: offline` when no App is connected for that
+address. The address may also be unknown or retired. Older nodes may omit
+the status header. A bare `404` or `503` cannot establish the cause.
+
 Configure `piik-server tunnel` with environment variables (and optional CLI flags):
 
 - `PIIK_TUNNEL_DOMAIN` (required): base DNS domain for visitor channel
@@ -549,13 +554,12 @@ Cloudflare DNS-01):
   (`piik-server tunnel` reads only `X-Forwarded-For`, not `CF-Connecting-IP`
   directly—for example, copy `CF-Connecting-IP` or enable strict
   `trusted_proxies_strict` in the proxy).
-- Visitor traffic terminates TLS at the tunnel/proxy and flows over HTTP/2 to the
-  host App (`20 s` control requests and tunnel setup, `15 s` upstream response
-  headers, `30 s` upload idle timeout, `25 s` / `15 s` ping/pong, `2 s` graceful
-  close). With or without `--web-dir`, the standalone tunnel closes a visitor
-  HTTP/1 connection when a pending write to the client or reverse proxy makes
-  no progress for 30 s. A progressing download has no total time limit. This
-  write timer ends on WebSocket upgrade.
+- The tunnel or its proxy terminates visitor TLS. The node forwards channel
+  requests to the host App over HTTP/2. With `--web-dir`, it serves static
+  files locally. Downloads can continue while they make progress. See
+  [runtime lifecycles](../../docs/standards/engineering.md#runtime-lifecycles)
+  for blocked writes before and after WebSocket upgrade and the reply
+  deadline after a backup restore or room copy upload.
   `VisitorGuard` checks exact `:scheme`, `:authority`, optional `Host`,
   and optional `Origin` against the channel’s visitor origin, rejects
   `Connection`-nominated `Origin`/`Host`, and strips `Cookie`/`Set-Cookie`,
@@ -569,8 +573,8 @@ Cloudflare DNS-01):
   content types with `502`, normalize backup `Content-Disposition` filenames
   (`piik-channel-backup.zip` / `piik-room-backup.zip`), and never replay failed
   restore requests.
-- Unknown, offline or retired subdomains return an HTML `404` offline page in
-  place (`Cache-Control: no-store`, `Referrer-Policy: no-referrer`,
+- HTML navigation to an unknown, offline or retired subdomain returns a
+  `404` offline page (`Cache-Control: no-store`, `Referrer-Policy: no-referrer`,
   `X-Robots-Tag: noindex, nofollow`): by default a five-language page matched to
   `Accept-Language` (`Vary: Accept-Language`) with a strict SHA-256 style and
   reload-button script CSP (preserving any `?query#fragment` invitation link),
