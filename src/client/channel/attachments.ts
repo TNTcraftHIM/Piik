@@ -833,7 +833,7 @@ export class ChannelAttachments implements FileOwner {
       entry = undefined;
     }
     if (!entry) {
-      if (!room.available) throw new Error("room_unavailable");
+      if (!room.available) throw new Error("room_host_offline");
       const consumers = new Set<symbol>();
       const plan = this.filePlan(key);
       entry = { key, attachment, consumers, ready: this.createSink(key, consumers),
