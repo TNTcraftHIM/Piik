@@ -19,7 +19,7 @@ import { useLongWait } from "../../ui/long-wait";
 import "./launcher-form.css";
 
 /** Copies one address. The button says what the last press did, and a screen reader hears the same. */
-function CopyAction({ value }: { value: string }) {
+export function CopyAction({ value }: { value: string }) {
   const { t } = useCopy();
   const clipboard = useClipboardResult(value);
   const label = clipboard.status === "copied" ? "common.copied" : clipboard.status === "failed" ? "common.copyFailed" : "common.copy";

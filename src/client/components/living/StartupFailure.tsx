@@ -1,6 +1,6 @@
 import { useCopy } from "../../ui/copy";
 import { browserOpening, hasAndroidPickerHandoff, launcherReturn } from "../../native/activation";
-import { isLoopbackPage } from "../../native/discovery";
+import { isLauncherPage } from "../../native/discovery";
 import { PageStatus } from "./PageStatus";
 import { Btn, Cap, DisclosureSummary } from "./primitives";
 
@@ -17,7 +17,7 @@ export function PageNotFound() {
 function FailurePanel({ missing, requirement, detail: technicalDetail }: { missing: boolean; requirement?: StartupRequirement; detail?: string }) {
   const { t } = useCopy();
   const detail = missing ? t("navigation.askInvitation") : t(`startup.${requirement ?? "retry"}`);
-  const appLauncher = isLoopbackPage() && (location.pathname === "/app" || location.pathname === "/app/");
+  const appLauncher = isLauncherPage();
   // An App from before `piikOpenInBrowser` opens only its own launcher there.
   const browserFallback = !missing && (browserOpening() || appLauncher && window.top === window &&
     (window.piikNativeWindow === "integrated" || hasAndroidPickerHandoff()));

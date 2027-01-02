@@ -441,6 +441,8 @@ When the screen stays on **Reconnecting to the channel** or says **Couldn’t co
 
 1. Expand **Connection help** on the connection screen; if **Reconnect** appears, try it once. To check connection status and look for network addresses, select **More options → Report a problem → Connection check → Check**.
 2. Follow the exact message shown in **Connection help**:
+   - **“This channel has reached its connection limit.”** or **“The channel service is temporarily unavailable.”** → Try again later. If this continues, contact the channel administrator.
+   - **“The channel may not be open yet, or the link has changed.”** → Ask the host to start the channel or send you the current link.
    - **“Couldn’t confirm a Piik channel at this address.”** → Check the complete current link with whoever sent it (for a temporary link, check that their App is running).
    - **“The channel address responded, but you’re not connected yet.”** → Try a phone hotspot or another browser once; if it still fails, contact the channel administrator.
    - **You can already chat in the room, and only picture or voice fails** → The channel itself is connected; go straight to [If you can’t watch a shared picture](#if-you-cant-watch-a-shared-picture).

@@ -271,6 +271,42 @@ describe("diagnosis using the current operation", () => {
     }
   });
 
+  it.each([
+    ["android", "https://192.168.1.2:8787", true],
+    ["windows", "https://10.0.0.1", true],
+    ["android", "https://172.31.0.1", true],
+    ["windows", "https://100.64.0.1", true],
+    ["android", "https://[fd12::1]", true],
+    ["browser", "https://192.168.1.2", false],
+    ["windows", "https://10.0.0.1.example.org", false],
+    ["android", "https://172.32.0.1", false],
+    ["windows", "https://127.0.0.1", false],
+    ["android", "http://10.0.0.1", false],
+  ] as const)("offers a launcher retry only for an unreachable LAN address in the App (%s %s)", async (app, address, expected) => {
+    setCopy({ lang: "zh" });
+    const navigate = vi.fn();
+    const fetch = vi.fn().mockRejectedValueOnce(new Error("network"))
+      .mockResolvedValueOnce(new Response("piik-channel"));
+    vi.stubGlobal("fetch", fetch);
+    vi.stubGlobal("location", new URL(address));
+    const { root, container } = mountReactDOM();
+    Object.assign(window, { top: window, location: { assign: navigate },
+      piikAndroidLauncher: app === "android" ? {} : undefined,
+      piikReturnToLauncher: app === "windows", ipc: { postMessage: navigate } });
+    try {
+      const help = (key: string) => createElement(SiteConnectionHelp, { key, checkSite: true, defaultOpen: true });
+      await act(async () => root.render(help("lost")));
+      const hint = t("zh", "channel.siteEntry.lanReopen");
+      expect(container.textContent?.includes(hint)).toBe(expected);
+      expect(container.textContent).toContain(t("zh", "channel.siteEntry.siteUnconfirmed"));
+      await act(async () => root.render(help("back")));
+      expect(container.textContent).not.toContain(hint);
+      expect(container.textContent).toContain(t("zh", "channel.siteEntry.siteResponded"));
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(navigate).not.toHaveBeenCalled();
+    } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+  });
+
   it("checks on demand and ignores a busy result from a closed check", async () => {
     setCopy({ lang: "en" });
     vi.stubGlobal("location", new URL("https://site.invalid/"));

@@ -158,6 +158,7 @@ it.each([
   [503, null, "unavailable"], [503, "unknown", "unavailable"], [503, "busy, busy", "unavailable"],
   [503, "busy", "busy"], [502, "busy", "unavailable"], [429, null, "unavailable"],
   [403, "busy", "unreachable"], [200, "busy", "unreachable"],
+  [404, "offline", "offline"], [404, null, "unreachable"], [503, "offline", "unavailable"],
 ] as const)("checks an empty HTTP %i response with a tunnel status of %s", async (status, marker, expected) => {
   vi.stubGlobal("location", new URL("https://site.invalid"));
   vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status, headers: marker ? { "piik-tunnel-status": marker } : undefined })));

@@ -15,6 +15,17 @@ import { Btn } from "../../components/living/primitives";
 import { WaitingGame, WaitingGameInvite } from "./WaitingGame";
 import "./channel-room-controls.css";
 
+// This is a recovery hint for direct LAN and virtual LAN invitations, not a trust decision.
+function canReopenLanChannel(): boolean {
+  if (!launcherReturn() || location.protocol !== "https:") return false;
+  const host = location.hostname;
+  if (/^\[f[cd][\da-f]{2}:/.test(host)) return true;
+  if (!/^\d+\.\d+\.\d+\.\d+$/.test(host)) return false;
+  const [first, second] = host.split(".").map(Number);
+  return first === 10 || first === 192 && second === 168 || first === 172 && second >= 16 && second <= 31
+    || first === 100 && second >= 64 && second <= 127;
+}
+
 export function SiteConnectionHelp({ checkSite, defaultOpen = false }: { checkSite: boolean; defaultOpen?: boolean }) {
   const { t } = useCopy();
   const [health, setHealth] = useState<SiteHealth | null>(null);
@@ -43,7 +54,7 @@ export function SiteConnectionHelp({ checkSite, defaultOpen = false }: { checkSi
   }}>
     <DisclosureSummary>{t("channel.siteEntry.connectionHelp")}</DisclosureSummary>
     {!checkSite ? <p>{t("channel.siteEntry.connectionAdvice")}</p> : health === "unreachable" ? <>
-      <p role="status">{t("channel.siteEntry.temporaryLinkAdvice")}</p>
+      <p role="status">{t(canReopenLanChannel() ? "channel.siteEntry.lanReopen" : "channel.siteEntry.temporaryLinkAdvice")}</p>
       <p>{t("channel.siteEntry.siteUnconfirmed")}</p>
     </> : <p role="status">{t(!health ? "channel.siteEntry.checkingSite"
       : health === "responded" ? "channel.siteEntry.siteResponded" : serviceMessages[health])}</p>}

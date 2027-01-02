@@ -3,6 +3,7 @@ import { anySignal } from "../lib/abort-signal";
 export const serviceMessages = {
   busy: "channel.siteEntry.tunnelBusy",
   unavailable: "client.bookmarks.serviceUnavailable",
+  offline: "client.bookmarks.channelOffline",
 } as const;
 export type SiteHealth = "responded" | "unreachable" | keyof typeof serviceMessages;
 
@@ -15,7 +16,10 @@ export async function currentSiteHealth(signal: AbortSignal): Promise<SiteHealth
     });
     if (response.status !== 200) {
       void response.body?.cancel().catch(() => {});
-      if (response.status === 503 && response.headers.get("Piik-Tunnel-Status") === "busy") return "busy";
+      const tunnel = response.headers.get("Piik-Tunnel-Status");
+      if (response.status === 503 && tunnel === "busy") return "busy";
+      // The node has the address, and no App serves it now.
+      if (response.status === 404 && tunnel === "offline") return "offline";
       return response.status === 429 || response.status >= 500 ? "unavailable" : "unreachable";
     }
     if (!response.body) return "unreachable";

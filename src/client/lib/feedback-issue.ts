@@ -229,6 +229,7 @@ export const siteFindings: Record<SiteCheckStatus, Finding> = {
   unreachable: { copy: "report.check.siteUnreachable", tone: "warn" },
   busy: { copy: serviceMessages.busy, tone: "warn" },
   unavailable: { copy: serviceMessages.unavailable, tone: "warn" },
+  offline: { copy: serviceMessages.offline, tone: "warn" },
 };
 export const appFindings: Record<AppCheckStatus, Finding> = {
   "reused-connected": { copy: "report.check.connected", tone: "live" },
