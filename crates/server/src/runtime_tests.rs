@@ -5399,6 +5399,21 @@ async fn in_memory_owner(domain: &Domain) -> WebSocketStream<tokio::io::DuplexSt
 }
 
 #[tokio::test]
+async fn peer_close_receives_its_websocket_acknowledgement() {
+    use tokio_tungstenite::tungstenite::protocol::{frame::coding::CloseCode, CloseFrame};
+    let folder = tempfile::tempdir().unwrap();
+    let domain = Domain::open(folder.path(), Some("owner"), "http://localhost".into(), None, vec![]).unwrap();
+    for mut socket in [in_memory_owner(&domain).await, in_memory_socket(&domain).await] {
+        let frame = CloseFrame { code: CloseCode::Normal, reason: "leaving".into() };
+        socket.close(Some(frame.clone())).await.unwrap();
+        let reply = tokio::time::timeout(WS_SHUTDOWN_DRAIN, socket.next()).await.unwrap();
+        assert_eq!(reply.unwrap().unwrap(), Message::Close(Some(frame)));
+    }
+    domain.tasks.close();
+    tokio::time::timeout(WS_SHUTDOWN_DRAIN, domain.tasks.wait()).await.unwrap();
+}
+
+#[tokio::test]
 async fn a_probe_cannot_replace_admission_or_bypass_leave() {
     let folder = tempfile::tempdir().unwrap();
     let domain = Domain::open(folder.path(), Some("owner"), "http://localhost".into(), None, vec![]).unwrap();
@@ -5917,7 +5932,6 @@ async fn ws_writer_interleaves_due_ping_within_and_across_batches_without_pingin
             let tag = match &item {
                 axum::extract::ws::Message::Text(_) => "text",
                 axum::extract::ws::Message::Ping(_) => "ping",
-                axum::extract::ws::Message::Close(_) => "close",
                 _ => "other",
             };
             self.frames.lock().unwrap().push((tag, self.start.elapsed()));
@@ -5942,6 +5956,7 @@ async fn ws_writer_interleaves_due_ping_within_and_across_batches_without_pingin
         }
 
         fn poll_close(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+            self.frames.lock().unwrap().push(("close", self.start.elapsed()));
             self.poll_flush(cx)
         }
     }

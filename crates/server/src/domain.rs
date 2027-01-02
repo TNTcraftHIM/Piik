@@ -704,7 +704,15 @@ async fn drive_ws_writer(
     }
     // A failed write must release the binding without waiting on another write.
     let deadline = close_deadline.unwrap_or_else(|| tokio::time::Instant::now() + WS_SHUTDOWN_DRAIN);
-    send_frame_timeout(&mut writer, Message::Close(None), deadline).await;
+    close_socket(&mut writer, deadline).await;
+}
+
+// A peer Close has already queued its reply. Closing the sink flushes that reply
+// or starts a local close, whereas sending another frame can fail before flushing.
+async fn close_socket(socket: &mut (impl Sink<Message, Error = axum::Error> + Unpin), deadline: tokio::time::Instant) {
+    if tokio::time::timeout_at(deadline, socket.close()).await.is_err() {
+        log_write_timeout("close");
+    }
 }
 
 async fn send_frame(
@@ -1113,6 +1121,10 @@ async fn session(mut socket: WebSocket, state: Domain, local_entry: bool) {
     };
     let text = match first {
         Ok(Some(Ok(Message::Text(text)))) => text,
+        Ok(Some(Ok(Message::Close(_)))) => {
+            close_socket(&mut socket, tokio::time::Instant::now() + WS_SHUTDOWN_DRAIN).await;
+            return;
+        }
         _ => return,
     };
     let parsed = Request::parse_first(&text);
