@@ -1,3 +1,4 @@
+import { LONG_WAIT_MS } from "../src/client/ui/long-wait";
 import { PRODUCT_VERSION } from "../src/client/channel/product-version";
 import { exportBrowserDebug } from "../src/client/lib/debug";
 import { act, createElement } from "react";
@@ -1368,9 +1369,65 @@ describe("two-layer connection details", () => {
     }
   });
 
+  it("times voice help from the current speaker's wait, not an earlier speaker", async () => {
+    vi.useFakeTimers({ toFake: ["performance", "setTimeout", "clearTimeout"] });
+    const { root, container } = mountReactDOM();
+    Object.defineProperty(document, "visibilityState", { value: "visible", configurable: true });
+    const { state, sessionId, roomId, topology } = channelConnectionPreview("voice");
+    const room = state.channel.rooms.find(value => value.id === roomId)!;
+    room.available = true;
+    room.can = ["read"];
+    room.delivery = { bindingId: "binding", hostSessionId: "host" };
+    const channel = {
+      state, sessionId, connection: "connected", appConnected: false,
+      screenInputs: new Map(), ownedScreens: new Set(), watchPlayers: new Map(), nativePreparation: [],
+      roomTopology: async () => topology, connectionMetrics: async () => ({ unavailable: false, samples: [] }),
+      receiveStage: () => undefined, screenPlaybackError: () => undefined,
+    } as unknown as ChannelController;
+    const draw = async (ids: string[], since?: number, currentRoom = roomId) => {
+      state.subscriptions = ids;
+      room.id = currentRoom;
+      for (const member of state.voice) member.roomId = currentRoom;
+      for (const publication of state.publications) publication.roomId = currentRoom;
+      const current = { ...channel, receiveStage: () => since === undefined ? undefined : { step: "connecting" as const, since, peerId: "host" } };
+      await act(() => root.render(createElement(ChannelConnections, { roomId: currentRoom, channel: current, initialSelection: "voice" })));
+    };
+    const advance = (ms: number) => act(() => vi.advanceTimersByTimeAsync(ms));
+    const help = () => container.textContent?.includes(say("diagnosis.guide.voiceAudio"));
+    try {
+      await draw(["voice-host"]);
+      await advance(LONG_WAIT_MS - 1);
+      expect(help()).toBe(false);
+      await advance(1);
+      expect(help()).toBe(true);
+      await draw(["voice-friend"], performance.now());
+      expect(help()).toBe(false);
+      await advance(4000);
+      await draw(["voice-host", "voice-friend"]);
+      await advance(6000);
+      expect(help()).toBe(true);
+      await draw(["voice-host"]);
+      expect(help()).toBe(false);
+      await advance(4000);
+      expect(help()).toBe(true);
+      await draw(["voice-host"], undefined, "next-room");
+      expect(help()).toBe(false);
+      await advance(LONG_WAIT_MS);
+      expect(help()).toBe(true);
+      await draw([]);
+      expect(help()).toBe(false);
+    } finally {
+      await act(() => root.unmount());
+      vi.useRealTimers();
+      vi.restoreAllMocks();
+      vi.unstubAllGlobals();
+    }
+  });
+
   it("shows reference hints on single voice hop and omits them on mixed multi-speaker, stale, and empty samples", async () => {
     const renderVoice = async (mode: "voice-single" | "voice" | "stale", empty = false, unavailable = false,
-      listener: "live" | "absent" | "deafened" | "blocked" | "pending" | "sibling" | "quiet" | "reconnecting" | "interrupted" | "waiting" = "live", later = "friend") => {
+      listener: "live" | "absent" | "deafened" | "blocked" | "pending" | "sibling" | "quiet" | "reconnecting" | "interrupted" | "waiting" | "late" = "live", later = "friend") => {
+      const waiting = listener === "waiting" || listener === "late";
       const fixture = channelConnectionPreview(mode);
       const { state, sessionId, roomId } = fixture;
       const playing = state.publications.filter(item => item.kind === "voice" && item.sessionId !== sessionId
@@ -1379,7 +1436,7 @@ describe("two-layer connection details", () => {
       if (listener === "absent") state.voice = state.voice.filter(member => member.sessionId !== sessionId);
       if (listener === "deafened") state.voice.find(member => member.sessionId === sessionId)!.deafened = true;
       if (listener === "quiet") state.voice.forEach(member => member.muted = true);
-      if (listener === "waiting") {
+      if (waiting) {
         state.publications.push({ ...playing[0], id: "later", sessionId: "friend", userId: "friend-user" });
         state.voice.push({ ...state.voice.find(member => member.sessionId === playing[0].sessionId)!, sessionId: "friend" });
         state.subscriptions.push("later");
@@ -1397,7 +1454,7 @@ describe("two-layer connection details", () => {
       const channel = {
         state: fixture.state, sessionId: fixture.sessionId, connection: listener === "reconnecting" ? listener : "connected", appConnected: false,
         screenInputs: new Map(), ownedScreens: new Set(), watchPlayers: new Map(), nativePreparation: [],
-        receiveStage: () => listener === "waiting" ? { step: "connecting" as const, peerId: later }
+        receiveStage: () => waiting ? { step: "connecting" as const, peerId: later, since: performance.now() - (listener === "late" ? LONG_WAIT_MS : 0) }
           : { step: "ready" as const, peerId: "host", ...(listener === "interrupted" && { interrupted: true as const }) },
         screenPlaybackError: () => undefined,
         pendingVoiceReadmission: () => listener === "pending" ? [fixture.roomId] : [],
@@ -1448,6 +1505,11 @@ describe("two-layer connection details", () => {
     expect(await renderVoice("voice-single", false, false, "waiting", "host"))
       .toContain(`Kiki ${say("screen.stage.connectingThrough", { name: "Momo" })}`);
     expect(single).not.toContain("Kiki");
+    // A voice that stays away is explained as a picture is, where its connection is looked up.
+    expect(waiting).not.toContain(say("common.waitingLong"));
+    const late = await renderVoice("voice-single", false, false, "late");
+    expect(late).toContain(say("common.waitingLong"));
+    expect(late).toContain(say("diagnosis.guide.voiceAudio"));
 
     const voiceFixture = channelConnectionPreview("voice");
     const [hostVoice, friendVoice] = ["voice-host", "voice-friend"].map(id => {
