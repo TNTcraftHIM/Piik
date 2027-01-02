@@ -46,11 +46,12 @@ export async function mountApp(
     <Suspense fallback={loading}>{content}</Suspense>
   </StartupBoundary></StrictMode>);
 
-  // Hand a live game to the next wait before its next frame. A quick entry keeps React's normal scheduling.
-  const handoff = window.__piikEndEntryGame;
-  handoff?.();
-  document.getElementById("entry-failure")?.remove();
-  if (handoff) flushSync(() => render(loading));
+  // A panel in sight gives way within one frame, and so does the game it holds. A quick entry, which never showed the
+  // panel, keeps React's normal scheduling.
+  const panel = document.getElementById("entry-failure"), shown = !!panel && !panel.hidden;
+  window.__piikEndEntryGame?.();
+  panel?.remove();
+  if (shown) flushSync(() => render(loading));
   else render(loading);
   try {
     const pageOrPromise = loadPage();
