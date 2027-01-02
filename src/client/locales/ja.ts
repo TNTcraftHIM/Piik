@@ -585,6 +585,7 @@ export const ja = {
   "channel.siteEntry.siteUnconfirmed": "このアドレスで Piik チャンネルを確認できませんでした。送ってきた人にリンクを確認してください。",
   "channel.siteEntry.lanReopen": "相手が Piik を再起動した直後なら、起動ページに戻ってチャンネルを開き直してください。",
   "channel.siteEntry.temporaryLinkAdvice": "一時リンクの場合は、送信者に App が起動しているか確認してもらうか、新しいリンクを送ってもらってください。",
+  "channel.siteEntry.guestJoinWait": "チャンネルへの参加確認を待っています。再接続すると、別のゲストとして登録されることがあります。",
   "channel.siteEntry.connecting": "チャンネルに接続中",
   "channel.siteEntry.connectionFailed": "このチャンネルに接続できませんでした",
   "channel.siteEntry.reconnect": "再接続",

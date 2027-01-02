@@ -166,6 +166,8 @@ export class ChannelConnection {
     this.session.lost();
   }
 
+  get joinSentAt(): number | undefined { return this.awaitingWelcome?.sentAt; }
+
   /** For the report: how long this attempt has waited for its Welcome, and whether its socket has opened. */
   diagnosticState(): { waitedMs: number; opened: boolean } | null {
     return this.awaitingWelcome

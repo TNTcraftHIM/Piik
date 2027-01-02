@@ -548,6 +548,12 @@ export class ChannelSession {
     if (videoCodecMode !== this.view.videoCodecMode) this.patch({ videoCodecMode, encodingExecution: "auto" });
   };
 
+  // Only a fresh guest may create another member by repeating an unanswered Join.
+  private get guestJoinSentAt(): number | undefined {
+    if (this.credential === undefined && !this.view.sessionId && !this.ownerBootstrap && !this.admission && !this.provisionalCreator)
+      return this.connection.joinSentAt;
+  }
+
   private patch(patch: Partial<Omit<ChannelView, keyof VoicePreferences>>, failedWork?: string): void {
     if ("error" in patch) this.failedWork = failedWork;
     const { browserScreenActive, recoveringShares, endedShareRooms, ownedScreens: stageScreens, pending: stagePending } = this.stages.viewSlice();
@@ -574,7 +580,7 @@ export class ChannelSession {
     const previousRemoteControls = this.view.remoteControls;
     const remoteControls = new Map([...(patch.remoteControls ?? this.view.remoteControls)].filter(([id]) => ownedScreens.has(id)));
     const state = "state" in patch ? patch.state : this.view.state;
-    this.view = { ...this.view, ...patch, ...this.voice.preferences(),
+    this.view = { ...this.view, ...patch, ...this.voice.preferences(), guestJoinSentAt: this.guestJoinSentAt,
       ...this.screens.viewSlice(),
       ...this.viewing.viewSlice(state),
       hostingRestoreFailure: this.hosting.restoreFailure, pending, ...this.chat.viewSlice(), watchPlayers: new Map(this.stages.players()), pendingOwnedWatches: this.watchSharing.pendingOwned(),
@@ -701,6 +707,7 @@ export class ChannelSession {
           if (sent && sentBootstrap?.parameter === "launch") sentBootstrap.launch = "sent";
           const waiting = sent && current() && this.connection.diagnosticState();
           if (waiting) debugEvent("channel", "connection-join-sent", { waitedMs: waiting.waitedMs });
+          if (waiting && this.guestJoinSentAt !== undefined) this.patch({});
         } catch (error) {
           if (current()) {
             debugError("channel", "join-initialization-failed", error);

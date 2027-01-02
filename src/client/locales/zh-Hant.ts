@@ -585,6 +585,7 @@ export const zhHant = {
   "channel.siteEntry.siteUnconfirmed": "無法確認此網址是否為 Piik 頻道，請與傳送連結的人核對。",
   "channel.siteEntry.lanReopen": "如果對方剛重新啟動 Piik，請返回啟動頁，重新開啟頻道。",
   "channel.siteEntry.temporaryLinkAdvice": "如果是臨時連結，請確認對方的 App 仍在執行，或請對方傳送新連結。",
+  "channel.siteEntry.guestJoinWait": "尚未收到加入頻道的確認。重新連線可能會建立另一個訪客身分。",
   "channel.siteEntry.connecting": "正在連線至頻道",
   "channel.siteEntry.connectionFailed": "無法連線至此頻道",
   "channel.siteEntry.reconnect": "重新連線",

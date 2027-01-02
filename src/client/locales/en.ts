@@ -599,6 +599,7 @@ export const en: Record<CopyKey, string> = {
   "channel.siteEntry.lanReopen": "If the host just restarted Piik, return to the launcher and reopen the channel.",
   "channel.siteEntry.temporaryLinkAdvice": "For a temporary link, ask the sender to check that their App is running or send a new link.",
   "channel.siteEntry.connectionAdvice": "Try this link in another browser or on another network. If it still fails, note the exact error shown here.",
+  "channel.siteEntry.guestJoinWait": "Still waiting for the channel to confirm you joined. Reconnecting may create a second guest profile.",
   "channel.siteEntry.connecting": "Connecting to the channel",
   "channel.siteEntry.connectionFailed": "Couldn’t connect to this channel",
   "channel.siteEntry.reconnect": "Reconnect",

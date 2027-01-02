@@ -35270,10 +35270,13 @@ test.each(["not open", "anonymous", "saved", "resume"] as const)("a heartbeat be
     const first = ChannelSocket.current;
     first.readyState = 0;
     await vi.advanceTimersByTimeAsync(channelReplyTimeout - 1);
+    expect(current.getSnapshot().guestJoinSentAt).toBeUndefined();
+    const sentAt = performance.now();
     if (mode !== "not open") {
       first.readyState = ChannelSocket.OPEN;
       await first.onopen?.();
     }
+    expect(current.getSnapshot().guestJoinSentAt).toBe(mode === "anonymous" ? sentAt : undefined);
     await vi.advanceTimersByTimeAsync(1);
     if (mode !== "not open") {
       current.checkLiveness();
@@ -35289,6 +35292,8 @@ test.each(["not open", "anonymous", "saved", "resume"] as const)("a heartbeat be
       expect(first.readyState).toBe(ChannelSocket.OPEN);
       expect(first.sent).toHaveLength(1);
       expect(first.sent[0].credential).toBe(mode === "saved" ? "credential" : undefined);
+      first.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint", state });
+      expect(current.getSnapshot().guestJoinSentAt).toBeUndefined();
       return;
     }
     expect(first.readyState).toBe(3);
@@ -35332,7 +35337,9 @@ test.each(["before open", "after send", "long wait"])("a wake on the replacement
     guest.checkLiveness();
     expect(replacement.readyState).toBe(ChannelSocket.OPEN);
     expect(ChannelSocket.current).toBe(replacement);
+    expect(guest.getSnapshot().guestJoinSentAt).toBeDefined();
     guest.reconnect();
+    expect(guest.getSnapshot().guestJoinSentAt).toBeUndefined();
     expect(ChannelSocket.current).not.toBe(replacement);
   } finally { guest.close(); session.close(); vi.useRealTimers(); }
 });
@@ -35464,6 +35471,7 @@ test.each(["socket loss", "page restore", "new session"] as const)("a one-time l
     const first = ChannelSocket.current;
     await first.onopen?.();
     expect(first.sent.find(command => command.type === "join")).toMatchObject({ ownerKey: "one-use" });
+    expect(launched.getSnapshot().guestJoinSentAt).toBeUndefined();
     if (loss === "socket loss") first.close();
     else {
       launched.close();

@@ -12,10 +12,10 @@ import { setCopy, t } from "../src/client/ui/copy";
 import { mountReactDOM } from "./fixtures/react-dom";
 
 // The hook's clock is held by the picture caption's test; here only what the entry shows on either side of it.
-const longWait = vi.hoisted(() => ({ reached: false }));
+const longWait = vi.hoisted(() => ({ reached: false, recent: undefined as number | undefined }));
 vi.mock("../src/client/ui/long-wait", async importOriginal => ({
   ...await importOriginal<typeof import("../src/client/ui/long-wait")>(),
-  useLongWait: (since: number | undefined) => since !== undefined && longWait.reached,
+  useLongWait: (since: number | undefined) => since !== undefined && since !== longWait.recent && longWait.reached,
 }));
 vi.mock("../src/client/channel/bootstrap", () => ({}));
 vi.mock("../src/client/channel/components/ChannelSettingsDialog", async importOriginal => ({
@@ -25,7 +25,7 @@ vi.mock("../src/client/channel/components/ChannelSettingsDialog", async importOr
 }));
 vi.mock("../src/client/components/living/use-anchored-popover", () => ({ useAnchoredPopover: () => undefined }));
 
-afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); longWait.reached = false; });
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); longWait.reached = false; longWait.recent = undefined; });
 
 it("offers the site check and the matching official guide after a failed first connection", () => {
   setCopy({ lang: "en" });
@@ -79,6 +79,27 @@ it("says a first connection is taking long and offers the site check and a new a
   const closed = render("closed");
   expect(closed).not.toContain(slow);
   expect(closed).not.toContain('class="lr-waiting-caption"');
+});
+
+it("only a long wait after sending a guest Join explains the risk of reconnecting", () => {
+  setCopy({ lang: "en" });
+  vi.stubGlobal("location", new URL("https://site.invalid"));
+  const render = (guestJoinSentAt?: number, restoring = false) => renderToStaticMarkup(createElement(ChannelSiteEntry, {
+    channel: { connection: "connecting", error: null, reconnect: vi.fn(), canReplaceAttempt: () => true, guestJoinSentAt },
+    failure: { message: "", connectionHelp: false }, restoring,
+  }));
+  const notice = t("en", "channel.siteEntry.guestJoinWait");
+  longWait.reached = true;
+  longWait.recent = 42;
+  expect(render()).not.toContain(notice);
+  expect(render(42)).toContain(t("en", "common.waitingLong"));
+  expect(render(42)).not.toContain(notice);
+  expect(render(0, true)).not.toContain(notice);
+  vi.stubGlobal("window", { __piikWaitingGame: { lend: vi.fn() } });
+  const guest = render(0);
+  expect(guest).toContain(notice);
+  expect(guest).toContain(t("en", "waitingGame.invite"));
+  expect(guest).toContain(t("en", "channel.siteEntry.reconnect"));
 });
 
 it.each(["launch_unconfirmed", "invalid_owner_key"])("a one-time link cannot be retried from the failed entry (%s)", error => {

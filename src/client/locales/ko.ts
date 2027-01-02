@@ -585,6 +585,7 @@ export const ko = {
   "channel.siteEntry.siteUnconfirmed": "이 주소에서 Piik 채널을 확인하지 못했어요. 링크를 보낸 사람에게 확인해 보세요.",
   "channel.siteEntry.lanReopen": "상대방이 방금 Piik을 다시 시작했다면 시작 페이지로 돌아가 채널을 다시 여세요.",
   "channel.siteEntry.temporaryLinkAdvice": "임시 링크라면 보낸 사람에게 App이 실행 중인지 확인하거나 새 링크를 보내 달라고 하세요.",
+  "channel.siteEntry.guestJoinWait": "채널 참여 확인을 기다리고 있어요. 다시 연결하면 새 게스트로 한 번 더 등록될 수 있어요.",
   "channel.siteEntry.connecting": "채널에 연결 중",
   "channel.siteEntry.connectionFailed": "이 채널에 연결하지 못했어요",
   "channel.siteEntry.reconnect": "재연결",

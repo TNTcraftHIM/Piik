@@ -148,6 +148,7 @@ export interface ChannelView {
   self: ChannelUser | null;
   profiles: ReadonlyMap<string, ChannelUser>;
   connection: "connecting" | "connected" | "reconnecting" | "closed";
+  guestJoinSentAt?: number;
   /** Previously readable rooms awaiting their next writer, after a new session or a lost writer. Grants come only from state. */
   recoveringRooms?: ReadonlySet<string>;
   messagesByRoom: Record<string, ChannelMessage[]>;

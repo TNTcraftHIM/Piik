@@ -597,6 +597,7 @@ export const zh = {
   "channel.siteEntry.lanReopen": "如果对方刚重启了 Piik，请返回启动页，重新打开频道。",
   "channel.siteEntry.temporaryLinkAdvice": "如果是临时链接，请确认对方的 App 仍在运行，或请对方发送新链接。",
   "channel.siteEntry.connectionAdvice": "请更换浏览器或网络后重新打开此链接。如仍无法连接，请记录页面上的完整错误。",
+  "channel.siteEntry.guestJoinWait": "还没收到加入频道的确认。重新连接可能会创建另一个访客身份。",
   "channel.siteEntry.connecting": "正在连接频道",
   "channel.siteEntry.connectionFailed": "无法连接此频道",
   "channel.siteEntry.reconnect": "重新连接",

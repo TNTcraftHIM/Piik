@@ -66,7 +66,7 @@ export function SiteConnectionHelp({ checkSite, defaultOpen = false }: { checkSi
 export function ChannelSiteEntry({ channel, failure, fromRoom, restoring = false }: {
   restoring?: boolean;
   fromRoom?: boolean;
-  channel: Pick<ChannelController, "connection" | "error" | "reconnect" | "canReplaceAttempt">;
+  channel: Pick<ChannelController, "connection" | "error" | "reconnect" | "canReplaceAttempt" | "guestJoinSentAt">;
   failure: ChannelErrorPresentation;
 }) {
   const { t } = useCopy();
@@ -77,6 +77,8 @@ export function ChannelSiteEntry({ channel, failure, fromRoom, restoring = false
   if (!retried && channel.connection === "reconnecting") setRetried(true);
   // Neither the socket nor the join has a deadline of its own: a wait that outlasts attention says so and offers the check.
   const slow = useLongWait(useMemo(() => connecting ? performance.now() : undefined, [connecting]));
+  // The page may already have been waiting when this socket sent its Join.
+  const guestWait = useLongWait(slow && !restoring ? channel.guestJoinSentAt : undefined);
   const unknownFailure = !channel.error || channel.error === "disconnected" || channel.error === "session_expired";
   const checkSite = unknownFailure && (retried || slow || channel.connection === "closed");
   const showConnectionHelp = checkSite || (!connecting && failure.connectionHelp);
@@ -102,7 +104,9 @@ export function ChannelSiteEntry({ channel, failure, fromRoom, restoring = false
       <p className="c3-site-entry-address">{location.host}</p>
       {connecting && !showFailure && !slow && <WaitingCaption />}
       {showFailure && failure.message && <p role="alert">{failure.message}</p>}
-      {connecting && <p role="status" className={slow ? undefined : "visually-hidden"}>{slow ? <>{t("common.waitingLong")}<WaitingGameInvite /></> : title}</p>}
+      {connecting && <p role="status" className={slow ? undefined : "visually-hidden"}>
+        {slow ? <>{t(guestWait ? "channel.siteEntry.guestJoinWait" : "common.waitingLong")}<WaitingGameInvite /></> : title}
+      </p>}
       {/* A pending attempt can be replaced only before a one-time Join could have been spent. */}
       {(!connecting || slow && channel.canReplaceAttempt()) && !browserBlocked && !reopen && <>
         {updateRequired && <GuideLink topic="appVersion" />}
