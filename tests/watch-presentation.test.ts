@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it, vi } from "vitest";
 import { PictureComic } from "../src/client/channel/components/ChannelMedia";
 import * as pictureHooks from "../src/client/components/living/use-picture-in-picture";
-import { ChannelWatchVideo, WatchPeerAction } from "../src/client/channel/components/ChannelWatchVideo";
+import { ChannelWatchVideo, WatchPeerAction, WatchPlaybackSettings } from "../src/client/channel/components/ChannelWatchVideo";
 import type { ComicKind } from "../src/client/components/living/Comic";
 import { ChannelStage, SourceAudience, type WatchStageSource } from "../src/client/channel/components/ChannelStage";
 import { watchAudience, type AudiencePerson } from "../src/client/channel/presentation";
@@ -726,12 +726,37 @@ describe("Webpage watch presentation", () => {
     const render = (connecting: boolean) => renderToStaticMarkup(createElement(ChannelWatchVideo, {
       player, owned: false, paused: false, label: "Video", presentation: "full", disabled: false, website: true, originalPageAvailable: false,
       theaterMode: false, onToggleTheater: vi.fn(), onPlayback: vi.fn(), onResume: vi.fn(), onFocusWindow: vi.fn(),
-      receiving: { peerAvailable: true, mode: "peer", browserSource: false, connecting, onPeer: vi.fn(), onDirect: vi.fn() },
+      receiving: { peerAvailable: true, mode: "peer", browserSource: false, connecting, onPeer: vi.fn(), onDirect: vi.fn() }, waitHelp: "HELP",
     }));
     expect(render(true)).toContain("Waiting for a video connection.");
     // With a connection in place the wait is the ordinary one for a picture.
     expect(render(false)).not.toContain("Waiting for a video connection.");
     expect(render(false)).toContain(t("en", "watch.waiting"));
+    // While no sender is found there is nothing to ask again, so a long wait brings its help.
+    expect(render(true)).not.toContain("HELP");
+    let now = 0;
+    const clock = vi.spyOn(performance, "now").mockImplementation(() => now += LONG_WAIT_MS);
+    try {
+      expect(render(true)).toContain("HELP");
+      expect(render(true)).not.toContain(t("en", "common.retry"));
+      expect(render(false)).not.toContain("HELP");
+    } finally { clock.mockRestore(); }
+  });
+
+  it("asks the sharer of a file that cannot be read to choose it again, not to check a web page", () => {
+    setCopy({ lang: "en" });
+    const element = { ownerDocument: { fullscreenEnabled: false, pictureInPictureEnabled: false, visibilityState: "visible" } };
+    const render = (error: string) => renderToStaticMarkup(createElement(ChannelWatchVideo, {
+      player: { video: element, presentation: { kind: "video", element }, media: { localFile: {} }, subscribeMedia: () => () => {},
+        blocked: false, error, mediaState: null, waitingForPicture: false } as unknown as WatchPlayer,
+      owned: true, paused: false, label: "Video", presentation: "full", disabled: false, website: false, addressed: false, originalPageAvailable: false,
+      theaterMode: false, onToggleTheater: vi.fn(), onPlayback: vi.fn(), onResume: vi.fn(), onFocusWindow: vi.fn(),
+    })).replaceAll("&#x27;", "'");
+    for (const error of ["watch_media_unavailable", "watch_media_failed"]) {
+      expect(render(error)).toContain(t("en", "watch.file.unavailable"));
+      expect(render(error)).not.toContain(t("en", "diagnosis.guide.webpage"));
+    }
+    expect(render("watch_media_decode_failed")).toContain(t("en", "watch.file.unsupported"));
   });
 
   it("shows whose video is buffering inside the main picture and clears it on resume or pause", () => {
@@ -766,6 +791,30 @@ describe("Webpage watch presentation", () => {
       theaterMode: false, onToggleTheater: vi.fn(), onPlayback: vi.fn(), onResume: vi.fn(), onFocusWindow: vi.fn(),
     }));
     expect(html).toContain(t("en", "watch.buffering"));
+  });
+
+  it.each(["direct", "peer"] as const)("lets a viewer stay with what plays while the other way is still loading (%s)", mode => {
+    setCopy({ lang: "en" });
+    vi.stubGlobal("window", {});
+    const onStay = vi.fn(), onPeer = vi.fn(), onDirect = vi.fn();
+    const render = (patch = {}) => {
+      watchButtonClicks.clear();
+      return renderToStaticMarkup(createElement(WatchPlaybackSettings, { originalPage: false, audioAvailable: true,
+        receiving: { peerAvailable: true, browserSource: true, mode, pending: true, onPeer, onDirect, ...patch } }));
+    };
+    const button = (html: string, key: "watch.forward.peer" | "watch.forward.direct") => new RegExp(`<button[^>]*aria-label="${t("en", key)}"[^>]*>`).exec(html)![0];
+    const current = mode === "peer" ? "watch.forward.peer" : "watch.forward.direct", other = mode === "peer" ? "watch.forward.direct" : "watch.forward.peer";
+    try {
+      for (const key of [current, other] as const) expect(button(render(), key)).toContain("disabled");
+      const html = render({ onStay });
+      expect(button(html, current)).not.toMatch(/disabled|aria-busy/);
+      expect(button(html, other)).toContain("disabled");
+      expect(button(html, other)).toContain('aria-busy="true"');
+      watchButtonClicks.get(current)!();
+      expect(onStay).toHaveBeenCalledOnce();
+      expect(onPeer).not.toHaveBeenCalled();
+      expect(onDirect).not.toHaveBeenCalled();
+    } finally { vi.unstubAllGlobals(); }
   });
 
   it("offers peer reception only for an enabled source and a supported browser", () => {

@@ -277,7 +277,7 @@ export function useChannel(initialSession?: ChannelSession, onInvitationRefused?
     inspectWatchMpdSource: session.inspectWatchMpdSource,
     watchMediaChoices: session.watchMediaChoices, setWatchByteSource: session.setWatchByteSource,
     watchPreview: session.watchPreview,
-    watchEmbedPreparation: session.watchEmbedPreparation,
+    watchEmbedPreparation: session.watchEmbedPreparation, watchSwitching: session.watchSwitching,
     watchTogether: session.watchTogether, watchFile: session.watchFile, startPageWatch: session.startPageWatch, confirmWatchPreview: session.confirmWatchPreview, discardWatchPreview: session.discardWatchPreview, joinWatch: session.joinWatch, leaveWatch: session.leaveWatch, cancelWatchPage: session.cancelWatchPage,
     stopWatch: session.stopWatch, setWatchPlayback: session.setWatchPlayback, resumeWatch: session.resumeWatch,
     setScreenBufferTarget: session.setScreenBufferTarget,

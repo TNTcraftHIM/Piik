@@ -25364,7 +25364,7 @@ test("a route chosen for a watch the room confirms before its player is ready st
     await vi.waitFor(() => expect(socket.sent.findLast(c => c.type === "join_watch")).toMatchObject({ id: next.id, mode: "peer" }));
   } finally { session.close(); }
 });
-test.each(["unavailable", "rejected", "cancelled", "confirmed"] as const)("a manual receiving switch commits its preference only on success (%s)", async outcome => {
+test.each(["unavailable", "rejected", "cancelled", "confirmed", "retried"] as const)("a manual receiving switch commits its preference only on success (%s)", async outcome => {
   const { session, socket } = await setup(1000, false);
   const first = new WatchTestVideo(), second = new WatchTestVideo();
   vi.stubGlobal("document", { createElement: vi.fn().mockReturnValueOnce(first).mockReturnValueOnce(second).mockImplementation(() => new WatchTestVideo()) });
@@ -25377,7 +25377,7 @@ test.each(["unavailable", "rejected", "cancelled", "confirmed"] as const)("a man
     playback: { timeline: "media" as const, position: 0, paused: true, rate: 1, anchorTime: 1000 } };
   try {
     socket.receive({ type: "state", state: { ...base, watchActivities: [old] } });
-    const joining = session.joinWatch(old.id);
+    const joining = session.joinWatch(old.id, outcome === "retried" ? "direct" : undefined);
     await vi.waitFor(() => expect(socket.sent.findLast(c => c.type === "join_watch")).toMatchObject({ id: old.id, mode: outcome === "unavailable" ? "peer" : "direct" }));
     confirmWatchJoinOrLeave(socket);
     await joining;
@@ -25385,6 +25385,24 @@ test.each(["unavailable", "rejected", "cancelled", "confirmed"] as const)("a man
     const active = session.getSnapshot().watchPlayers.get(old.id);
     if (outcome === "unavailable") {
       await expect(session.joinWatch(old.id, "direct")).rejects.toThrow("watch_page_required");
+    } else if (outcome === "retried") {
+      active!.failMedia(new Error("watch_media_failed"));
+      second.readyState = 0;
+      const switching = session.joinWatch(old.id, "peer");
+      confirmWatchJoinOrLeave(socket);
+      await switching;
+      const stalled = session.getSnapshot().watchPlayers.get(old.id)!;
+      expect(stalled.waitingForPicture).toBe(true);
+      await session.joinWatch(old.id, "peer");
+      expect(stalled.signal.aborted).toBe(true);
+      second.readyState = 4;
+      second.dispatchEvent(new Event("loadeddata"));
+      second.dispatchEvent(new Event("error"));
+      const replacement = session.getSnapshot().watchPlayers.get(old.id)!;
+      await replacement.ready();
+      await new Promise(resolve => setTimeout(resolve, 0));
+      expect(replacement.error).toBeNull();
+      expect(socket.sent.filter(c => c.type === "join_watch")).toHaveLength(2);
     } else {
       const switching = session.joinWatch(old.id, "peer");
       const result = switching.catch((error: Error) => error);
@@ -25412,10 +25430,11 @@ test.each(["unavailable", "rejected", "cancelled", "confirmed"] as const)("a man
         expect(session.getSnapshot().watchPlayers.get(old.id)?.mode).toBe("peer");
       }
     }
-    if (outcome !== "confirmed") expect(session.getSnapshot().watchPlayers.get(old.id)).toBe(active);
+    const preferred = outcome === "confirmed" || outcome === "retried";
+    if (!preferred) expect(session.getSnapshot().watchPlayers.get(old.id)).toBe(active);
     const next = { ...old, id: "next", predecessor: { kind: "watch", id: old.id }, source: { kind: "media", url: "https://fixture.test/new.mp4" } };
     socket.receive({ type: "state", state: { ...base, watchActivities: [next] } });
-    await vi.waitFor(() => expect(socket.sent.findLast(c => c.type === "join_watch")).toMatchObject({ id: next.id, mode: outcome === "confirmed" ? "peer" : "direct" }));
+    await vi.waitFor(() => expect(socket.sent.findLast(c => c.type === "join_watch")).toMatchObject({ id: next.id, mode: preferred ? "peer" : "direct" }));
     confirmWatchJoinOrLeave(socket);
   } finally { session.close(); }
 });
@@ -29427,7 +29446,9 @@ test.each(["failed", "refused", "leave"] as const)("manual direct watch retry se
       await rejected;
     } else {
       reply(ready);
-      await vi.advanceTimersByTimeAsync(0);
+      // The new video has yet to load, and nothing bounds that. The choice is over, so another can be made.
+      await joining;
+      expect(session.getSnapshot().pending.has("watch-video:" + activity.id)).toBe(false);
       session.browse("second");
       first.dispatchEvent(new Event("error"));
       await current.serialize(async () => {});
@@ -29435,7 +29456,7 @@ test.each(["failed", "refused", "leave"] as const)("manual direct watch retry se
       if (outcome === "failed") {
         Object.assign(retry, { error: { code: 3 } });
         retry.dispatchEvent(new Event("error"));
-        await joining;
+        await vi.advanceTimersByTimeAsync(0);
         expect(session.getSnapshot().watchPlayers.get(activity.id)).toBe(current);
         expect(current.error).toBe("watch_media_decode_failed");
         expect(retry.src).toBe("");
@@ -29447,7 +29468,6 @@ test.each(["failed", "refused", "leave"] as const)("manual direct watch retry se
       const leaving = session.leaveWatch(activity.id);
       reply({ type: "done" });
       await leaving;
-      await joining;
     }
     expect(current.signal.aborted).toBe(true);
     expect(session.getSnapshot().watchPlayers.has(activity.id)).toBe(false);
@@ -29738,6 +29758,35 @@ async function presentPeerFrame(next: WatchTestVideo) {
   next.dispatchEvent(new Event("loadeddata"));
   await vi.advanceTimersByTimeAsync(0);
 }
+
+firstFrame("stay before the earlier rejoin answers", async viewer => {
+  const { session, id, socket, current, old, joins, prior, refuse } = viewer;
+  const { switching } = await startPeerSwitch(viewer, false);
+  session.cancelWatchPage(id);
+  expect(await switching).toBe("AbortError");
+  expect(joins().map(command => command.mode)).toEqual(["direct", "peer", "direct"]);
+  refuse(prior);
+  await vi.advanceTimersByTimeAsync(0);
+  socket.receive({ type: "reply", roomId: "first", requestId: joins()[1].requestId, result: { type: "watch_ready", serverTime: 1000 } });
+  confirmWatchJoinOrLeave(socket);
+  await vi.advanceTimersByTimeAsync(0);
+  expect(current() === old).toBe(true);
+  expect(old.signal.aborted).toBe(false);
+});
+
+firstFrame("peer given up for what still plays", async viewer => {
+  const { session, id, socket, current, old, joins } = viewer;
+  const { switching } = await startPeerSwitch(viewer);
+  expect(session.watchSwitching(id)).toBe(true);
+  session.cancelWatchPage(id);
+  confirmWatchJoinOrLeave(socket);
+  expect(await switching).toBe("AbortError");
+  expect(current() === old).toBe(true);
+  expect(old.signal.aborted).toBe(false);
+  expect(joins().map(command => command.mode)).toEqual(["direct", "peer", "direct"]);
+  expect(session.watchSwitching(id)).toBe(false);
+  expect(session.getSnapshot().pending.has(`watch-video:${id}`)).toBe(false);
+});
 
 for (const [name, snapshot, success] of [
   ["peer late rejection", true, false],

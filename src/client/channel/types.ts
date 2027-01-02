@@ -279,6 +279,8 @@ export interface ChannelActions {
   inspectWatchMpdSource(roomId: string, target: SourceTarget, choiceId: string, signal: AbortSignal): Promise<void>;
   setWatchByteSource(id: string, choice: AppPageMediaSelection | null, signal?: AbortSignal): Promise<void>;
   watchEmbedPreparation(id: string): import("./watch-media").WatchMedia | undefined;
+  watchSwitching(id: string): boolean;
+  /** Gives up what is being prepared in this video's place, and goes on with what plays. */
   cancelWatchPage(id: string): void;
   leaveWatch(id: string): Promise<void>;
   stopWatch(id: string): Promise<void>;

@@ -1426,6 +1426,7 @@ export class ChannelSession {
   watchMediaChoices = this.watchSharing.mediaChoices;
   setWatchByteSource = this.watchSharing.setByteSource;
   cancelWatchPage = this.viewing.cancelWatchPage;
+  watchSwitching = this.viewing.watchSwitching;
   watchEmbedPreparation = this.viewing.watchEmbedPreparation;
   joinWatch = this.viewing.join;
   leaveWatch = this.viewing.leave;

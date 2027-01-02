@@ -821,6 +821,8 @@ function WatchStageTile({ ref, source, thumbnail, compactCaption, focused, focus
         {windowAction.error && <PictureFailure error={windowAction.error} onDismiss={windowAction.clearError} />}
       </> : undefined}
       website={source.website} addressed={source.addressed} originalPageAvailable={source.originalPageAvailable} originalPageUnavailable={source.originalPageUnavailable} onAppWatch={source.onAppWatch} onFocusWindow={() => { void windowAction.run(source.onFocusWindow); }}
+      waitHelp={<PictureDeliveryHelp diagnosis={{ message: "diagnosis.waitingForPicture", topic: "picture" }} admitted={undefined}
+        playbackFailed={false} routeFailed={false} needsAttention onOpenConnections={onOpenConnections} />}
       receiving={source.receiving} interaction={source.interaction} chatOverlay={chatOverlay} retryPending={source.retryPending} automaticPlayback={automaticPlayback} nativeStage={focused || !focusable && !thumbnail}
       disabled={source.available === false} presentation={source.hidden ? "background" : thumbnail ? "thumbnail" : "full"}
       theaterMode={theaterMode} onToggleTheater={onToggleTheater} onOpenConnections={onOpenConnections}

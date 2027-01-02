@@ -113,6 +113,7 @@ export class SourceViewing {
     (id, sessionId) => this.session.view().sessionId === sessionId || this.session.view().localScreens.has(id),
   );
   private readonly refreshing = new WeakMap<WatchPlayer, { foreground?: symbol; socket: WebSocket; id: string; mode: WatchMode }>();
+  private readonly choosingRoute = new WeakSet<WatchPlayer>();
   private readonly lastWatchViewing = new WeakMap<WatchPlayer, ParticipantViewing | null>();
   private readonly interruptedAt = new WeakMap<WatchPlayer, number>();
   /** The videos whose bytes the sharer offered anew since this page last tried them. */
@@ -623,13 +624,14 @@ export class SourceViewing {
     const candidate = this.retirePendingWatchPlayer(id);
     if (!candidate?.mode || this.session.view().connection !== "connected") return;
     const current = this.session.stages().player(id);
-    const mode = current?.mode ?? null;
-    void this.session.request({ type: "join_watch", roomId: candidate.roomId, id, mode }).then(() => {
-      if (current && this.session.stages().player(id) === current) {
-        this.lastWatchViewing.set(current, null);
-        this.reportWatchViewing(id, current);
-      }
-    }).catch(() => {});
+    // Supersede an earlier rejoin before its answer can retire the retained player.
+    if (current?.mode) void this.renewWatch(id, current, current.mode, "refresh").catch(() => {});
+    else void this.session.request({ type: "join_watch", roomId: candidate.roomId, id, mode: null }).catch(() => {});
+  };
+  /** Whether another way of receiving this video is still being prepared beside the one that plays. */
+  watchSwitching = (id: string): boolean => {
+    const player = this.session.stages().player(id), candidate = this.session.stages().pendingPlayer(id);
+    return !!player && !!candidate && candidate !== player;
   };
   watchEmbedPreparation = (id: string): WatchMedia | undefined => {
     const candidate = this.session.stages().pendingPlayer(id);
@@ -918,11 +920,8 @@ export class SourceViewing {
         player.failMedia(error);
       }
     });
-    if (retry) {
-      this.reportWatchViewing(id, player);
-      return player;
-    }
-    try {
+    if (retry) this.reportWatchViewing(id, player);
+    else try {
       await this.joinWatchAndSyncClock(id, player, mode);
       const waiting = this.following.waitingFor(id);
       if (waiting && !waiting.browser) {
@@ -930,18 +929,19 @@ export class SourceViewing {
         this.session.changed();
       }
       this.session.browseRooms();
-      if (manual) {
-        const selected = ready.then(() => {
-          if (this.session.stages().player(id) === player && !player.error) this.following.preferRoute(id, mode, player.roomId);
-        });
-        // The player shows its own playback failure; only a refused join takes it away.
-        const settled = selected.catch(() => {});
-        if (previous) await settled;
-      }
     }
     catch (error) {
       if (!player.signal.aborted && this.session.stages().player(id) === player) this.session.retirePlayer(id);
       this.session.changed(); throw error;
+    }
+    // A stalled download can be replaced before it confirms the viewer's choice.
+    // Retrying an automatic route must leave it automatic.
+    if (manual && (!retry || this.choosingRoute.has(previous))) {
+      this.choosingRoute.add(player);
+      void ready.then(() => {
+        this.choosingRoute.delete(player);
+        if (this.session.stages().player(id) === player && !player.error) this.following.preferRoute(id, mode, player.roomId);
+      }, () => this.choosingRoute.delete(player));
     }
     return player;
   }

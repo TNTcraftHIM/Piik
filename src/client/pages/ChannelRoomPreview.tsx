@@ -811,7 +811,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
       }
     },
     joinWatch: async (_id, mode = "direct") => { await watchFailure("watch-join"); setReceiveMode(mode); setWatchMode(watchActivity?.playback.timeline === "program" ? "live-viewer" : "viewer"); },
-    watchEmbedPreparation: () => undefined, cancelWatchPage: () => setPageSample(undefined),
+    watchEmbedPreparation: () => undefined, watchSwitching: () => false, cancelWatchPage: () => setPageSample(undefined),
     leaveWatch: async () => { setWatchPlayers(new Map()); await watchFailure("watch-leave"); setWatchMode("available"); setPageSample(undefined); },
     stopWatch: async () => { setWatchPlayers(new Map()); await watchFailure("watch-stop"); setWatchActivity(null); },
     resumeWatch: async id => {
