@@ -26,8 +26,8 @@ export interface RoomAdmissionPort {
   background(key: string, work: Promise<unknown>, stillWanted?: () => boolean): void;
   /** Whether the action with this key is still running. */
   pending(key: string): boolean;
-  /** Settles once ready() holds, and fails when the session closes or the wait runs out. */
-  until(ready: () => boolean): Promise<void>;
+  /** The entry request owns its deadline. Stop waiting when the address changes. */
+  until(ready: () => boolean, signal: AbortSignal): Promise<void>;
   /** begin runs as the command is sent, from when the room may act on it. */
   request: ChannelRequest;
   write(command: ChannelCommand): void;
@@ -47,6 +47,7 @@ export interface RoomAdmissionPort {
  * which outlives the connection until the page tries another invitation.
  */
 export class RoomAdmission {
+  private queued?: { current(): boolean; cancel: AbortController };
   // A definitive answer for the current link survives retirement of the site socket.
   private refusedInvite?: { roomId: string; key: string };
   private admittedInvite?: { roomId: string; key: string };
@@ -103,6 +104,9 @@ export class RoomAdmission {
   }
 
   accept = async (): Promise<string | null> => {
+    if (this.queued?.current()) return null;
+    this.queued?.cancel.abort();
+    this.queued = undefined;
     if (this.session.view().retryInvitation) this.session.patch({ retryInvitation: undefined });
     const { room: roomId, invite: key } = roomAddress(location.hash);
     if (!key || !roomId || this.session.view().connection !== "connected") return roomId || null;
@@ -121,7 +125,12 @@ export class RoomAdmission {
     const entry = `enter:${roomId}`;
     if (this.session.pending(entry)) {
       const checkSession = this.session.context();
-      await this.session.until(() => !this.session.pending(entry));
+      const socket = this.session.socket(), cancel = new AbortController();
+      this.queued = { current: () => this.session.socket() === socket && !!currentInvitation(), cancel };
+      try { await this.session.until(() => !this.session.pending(entry) || this.session.socket() !== socket, cancel.signal); }
+      catch (error) { if (cancel.signal.aborted) return null; throw error; }
+      finally { if (this.queued?.cancel === cancel) this.queued = undefined; }
+      if (cancel.signal.aborted) return null;
       checkSession();
     }
     const current = currentInvitation();

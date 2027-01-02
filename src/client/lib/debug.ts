@@ -579,6 +579,7 @@ function pageLoad(): DebugDetails {
     return asset ? [{ asset, fromMirror, file }] : [];
   });
   return {
+    debugStartedAtMs: started,
     opened: page?.type, lookupMs: page && page.domainLookupEnd - page.domainLookupStart,
     connectMs: page && page.connectEnd - page.connectStart, answeredAtMs: page?.responseStart,
     receivedAtMs: page?.responseEnd, domContentLoadedAtMs: page?.domContentLoadedEventEnd || undefined,

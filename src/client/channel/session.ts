@@ -183,7 +183,12 @@ export class ChannelSession {
     closed: () => this.closed,
     media: () => this.media,
     request: this.request,
-    canReplaceAttempt: () => this.canReplaceAttempt(),
+    canRetryJoin: (sent, woken) => {
+      // A restore keeps its admission across a wake. A spent launch cannot be repeated.
+      if (this.ownerBootstrap || this.admission || this.provisionalCreator) return woken && this.canReplaceAttempt();
+      // Even a wake before send can be followed by a heartbeat after an anonymous Join.
+      return !sent || !!(this.credential && this.view.sessionId);
+    },
     connect: () => this.connect(),
     lost: () => {
       this.appLink.retireDefaultAdoption(false);
@@ -313,7 +318,7 @@ export class ChannelSession {
     action: (key, work) => this.action(key, work),
     background: (key, work, stillWanted) => this.background(key, work, stillWanted),
     pending: key => this.pendingActions.has(key),
-    until: ready => this.waitForState(ready),
+    until: (ready, signal) => this.waitForState(ready, signal, null),
     request: this.request,
     write: command => this.connection.write(command),
     context: () => this.sessionContext(),
@@ -547,6 +552,9 @@ export class ChannelSession {
     const { browserScreenActive, recoveringShares, endedShareRooms, ownedScreens: stageScreens, pending: stagePending } = this.stages.viewSlice();
     const ownedScreens = new Set([...this.appLink.current?.screens ?? [], ...stageScreens]);
     const nextPending = new Set([...this.pendingActions, ...stagePending]);
+    // Browsing precedes the first page. It must not acquire the history action lock.
+    const browsing = this.reading.initialBrowse;
+    if (browsing && (patch.connection ?? this.view.connection) === "connected") nextPending.add(`browse:${browsing}`);
     if (this.restoringRooms?.current()) {
       const channel = this.roomSnapshot?.channel;
       if (channel?.hostingMode === "lightweight") for (const room of channel.rooms) {
@@ -1035,8 +1043,10 @@ export class ChannelSession {
   }
 
   browse = (roomId: string): void => {
+    const previous = this.roomId;
     this.roomId = roomId;
     this.reading.browse(roomId);
+    if (previous !== roomId && this.view.pending.has(`browse:${previous}`)) this.patch({});
     // The room that ended a share or a voice said so while it was away; back on screen, it speaks for itself.
     const room = listedRoom(this.view.state, roomId);
     if (room?.available && !room.unanswered && can(room, "read")) this.dismissEnded(roomId);
@@ -1166,7 +1176,7 @@ export class ChannelSession {
   exportRoomBackup = this.archives.exportRoomBackup;
   exportRoomCopy = this.archives.exportRoomCopy;
 
-  private waitForState(ready: () => boolean, signal?: AbortSignal, timeout = roomRequestTimeout): Promise<void> {
+  private waitForState(ready: () => boolean, signal?: AbortSignal, timeout: number | null = roomRequestTimeout): Promise<void> {
     if (signal?.aborted) return Promise.reject(signal.reason);
     if (ready()) return Promise.resolve();
     return new Promise((resolve, reject) => {
@@ -1180,7 +1190,7 @@ export class ChannelSession {
       const unsubscribe = this.subscribe(() => {
         if (ready()) finish(); else if (this.closed) finish(new Error("disconnected"));
       });
-      const timer = setTimeout(() => finish(new Error("request_timeout")), Math.ceil(timeout));
+      const timer = timeout === null ? undefined : setTimeout(() => finish(new Error("request_timeout")), Math.ceil(timeout));
       signal?.addEventListener("abort", abort, { once: true });
     });
   }

@@ -16,7 +16,10 @@
   background: var(--surface-floating); box-shadow: var(--control-shadow); font-size: var(--type-caption-size); line-height: var(--type-caption-line); text-align: center; }
 .c3-message-content { --chat-avatar-width: 2.5rem; --chat-author-gap: 10px; display: flow-root; min-height: 100%; }
 .c3-message-content[data-empty] { display: flex; flex-direction: column; }
-.c3-conversation-loading { display: flex; align-items: center; gap: 8px; color: var(--muted); font-size: var(--type-label-size); line-height: var(--type-label-line); }
+/* The loading line follows outgoing messages. Reserve its action height before Retry appears. */
+.c3-conversation-loading { display: flex; align-items: center; gap: 8px; min-block-size: var(--control-compact-size); color: var(--muted); font-size: var(--type-label-size); line-height: var(--type-label-line); }
+.c3-conversation-loading > :is(.lr-glyph, .lr-btn) { flex: none; }
+.c3-chat-search ~ .c3-message-log .c3-conversation-loading:only-child { margin-block-start: var(--chat-search-clear); }
 .c3-chat-empty { margin: auto; padding: 24px 12px; color: var(--muted); font-size: var(--type-label-size); line-height: var(--type-label-line); text-align: center; text-wrap: balance; }
 @media (max-width: 700px) {
   .c3-conversation { padding: 16px 14px; gap: 12px; }

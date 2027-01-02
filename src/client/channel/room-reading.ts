@@ -89,6 +89,14 @@ export class RoomReading {
   /** The room's reading on its current connection. */
   get(roomId: string): Reading | undefined { return this.readings.get(roomId); }
 
+  /** Admission still owes this visit its first page. A deferred retry has no current reading. */
+  get initialBrowse(): string | undefined {
+    const current = this.reading;
+    const id = this.session.roomId();
+    if (current?.refresh && current.socket === this.session.socket() && !current.reader.history.paging
+      && !this.session.pending(`history:${id}`)) return id;
+  }
+
   /** The room's history, as its reader holds it. */
   history(roomId: string): RoomHistory | undefined { return this.readers.get(roomId)?.history; }
 
@@ -385,10 +393,12 @@ export class RoomReading {
           this.retire();
           // A read that is tried again on its own is still on its way, not a failure to report.
           if (!retrying) this.session.background(`history:${id}`, Promise.reject(error));
+          else if (this.session.roomId() === id) this.session.patch({});
         }
       });
     }
     if (!this.reading) this.retire();
+    if (!!this.initialBrowse !== this.session.view().pending.has(`browse:${this.session.roomId()}`)) this.session.patch({});
   }
 
   /** A read of the latest page can serve admission. A jump can replace only the place it actually reached. */

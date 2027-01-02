@@ -1,5 +1,6 @@
 ﻿import { readFile } from "node:fs/promises";
 import { expect, test, vi } from "vitest";
+import { exportBrowserDebug } from "../src/client/lib/debug";
 import { initializeRuntime } from "../crates/browser/src/room-host";
 
 async function wasm(role: "browser" | "writer") {
@@ -22,6 +23,11 @@ test("concurrent callers share each WASM download and can retry a failed downloa
     await expect(first).rejects.toBe(error);
     expect(initializeRuntime()).toBe(retry);
     expect(fetch).toHaveBeenCalledTimes(2);
+    const { events } = JSON.parse(await exportBrowserDebug({ includeNetworkAddresses: true }));
+    const attempts = events.filter((row: { event: string }) => row.event.startsWith("participant-runtime-"));
+    expect(attempts).toHaveLength(2);
+    expect(attempts[1].details).toEqual({ operationId: attempts[0].details.operationId, durationMs: expect.any(Number),
+      outcome: "failed", restarts: 0, phase: "fetch-compile" });
   } finally { fetch.mockRestore(); }
 });
 
@@ -64,6 +70,13 @@ test.each(["", "#launch=one-use"])("a stalled WASM download starts again on requ
     await vi.waitFor(() => expect(session.runtimeRetry()).toBeUndefined());
     expect(sockets).toHaveLength(1);
     expect(send).toHaveBeenCalledOnce();
+    const debug = await import("../src/client/lib/debug");
+    const { events } = JSON.parse(await debug.exportBrowserDebug({ includeNetworkAddresses: true }));
+    const completed = events.filter((row: { event: string }) => row.event === "participant-runtime-completed");
+    expect(completed).toHaveLength(1);
+    expect(completed[0].details).toEqual({ operationId: expect.any(Number), durationMs: expect.any(Number),
+      outcome: "ready", restarts: 1, fetchAndCompileMs: expect.any(Number), initializeMs: expect.any(Number) });
+    expect(JSON.stringify(completed)).not.toMatch(/one-use|channel\.test|piik_browser/);
     const join = JSON.parse(send.mock.calls[0]![0]);
     expect(join.type).toBe("join");
     if (hash) {

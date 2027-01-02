@@ -5,6 +5,7 @@ import { historyProfileIds } from "./message-history";
 import { readableRoom, viewSourceKey, type ChannelCommand, type ChannelMessage, type ChannelRequest, type ChannelSnapshot, type ConversationReply, type MessageReactionSnapshot, type ReceivedRecord, type SourceReactionSnapshot, type ViewSource } from "./protocol";
 import type { CompletedPage, RoomHistory } from "./room-history";
 import type { RoomReading } from "./room-reading";
+import { listedRoom } from "./routing-snapshot";
 import { messageRemoved, type ChannelView, type ChatAttachmentPreparation, type ChatOptions, type ChatSubmission, type SendingMessage } from "./types";
 
 type ConfirmedRecord = Extract<ConversationReply["record"], { type: "confirmed" }>;
@@ -225,11 +226,22 @@ export class RoomConversation {
   discardRetry = (submissionId: string): void => { this.outgoing.delete(submissionId); };
   /** Another identity was admitted or the session closed: no attempt is tried again. */
   discardRetries(): void { this.outgoing.clear(); this.sending = {}; }
-  /** A room this page can no longer read, or whose history began again, keeps no attempt. */
+  /** A pending row belongs to its writer. A deliberate retry can outlive that writer on the same history. */
   update(state: ChannelSnapshot, canRead: (roomId: string) => boolean): void {
-    for (const [id, { historyLineage, command: { roomId } }] of this.outgoing) {
-      const lineage = state.channel.rooms.find(room => room.id === roomId)?.historyLineage;
-      if (!canRead(roomId) || lineage && lineage !== historyLineage) this.outgoing.delete(id);
+    for (const roomId of Object.keys(this.sending)) {
+      const before = listedRoom(this.session.view().state, roomId), room = listedRoom(state, roomId);
+      if (!canRead(roomId) || !room?.available || room.delivery?.bindingId !== before?.delivery?.bindingId
+        || before?.historyLineage && room.historyLineage !== before.historyLineage) this.retireSending(roomId);
+    }
+    for (const [id, attempt] of this.outgoing) {
+      const { roomId } = attempt.command, room = listedRoom(state, roomId);
+      // A public directory entry may name the writer before it names the history.
+      // Only that writer can establish which history owns an unanswered send.
+      const replaced = attempt.historyLineage
+        ? room?.historyLineage && room.historyLineage !== attempt.historyLineage
+        : room?.delivery?.bindingId !== attempt.bindingId;
+      if (!canRead(roomId) || replaced) this.outgoing.delete(id);
+      else attempt.historyLineage ??= room?.historyLineage;
     }
   }
   send = (roomId: string, submission: ChatSubmission, signal?: AbortSignal, preparation?: ChatAttachmentPreparation): Promise<void> => this.session.action(`chat:${roomId}:${submission.id}`, () => {
@@ -245,15 +257,15 @@ export class RoomConversation {
   private async sendChat(roomId: string, { id, files = [], view: _view, confirmedLate, ...message }: ChatSubmission, signal?: AbortSignal,
     preparation?: ChatAttachmentPreparation): Promise<void> {
     signal?.throwIfAborted();
-    const room = this.session.view().state?.channel.rooms.find(room => room.id === roomId);
+    const room = listedRoom(this.session.view().state, roomId);
     if (files.length && !room?.capabilities.attachments) throw new Error("attachments_unavailable");
     const sessionId = this.session.view().sessionId, bindingId = this.session.requests().binding(roomId);
     if (!sessionId || this.session.view().connection !== "connected") throw new Error("disconnected");
     if (!bindingId) throw new Error("room_unavailable");
-    const checkDestination = () => {
+    const checkDestination = (expectedLineage = room?.historyLineage) => {
       if (this.session.closed() || this.session.view().sessionId !== sessionId) throw new Error("disconnected");
-      const lineage = this.session.view().state?.channel.rooms.find(value => value.id === roomId)?.historyLineage;
-      if (this.session.requests().binding(roomId) !== bindingId || lineage !== room?.historyLineage) throw new Error("room_unavailable");
+      const lineage = listedRoom(this.session.view().state, roomId)?.historyLineage;
+      if (this.session.requests().binding(roomId) !== bindingId || lineage !== expectedLineage) throw new Error("room_unavailable");
     };
     const draft = structuredClone(message);
     const previous = this.outgoing.get(id);
@@ -294,7 +306,7 @@ export class RoomConversation {
       } }).catch(error => {
         // The original confirmation can precede the retry's timeout.
         if (!attempt.confirmed || this.outgoing.get(id) !== attempt || signal?.aborted) throw error;
-        checkDestination();
+        checkDestination(attempt.historyLineage);
         if (!messageRemoved(this.session.reading().history(roomId)?.changes, attempt.confirmed.seq)) {
           this.session.attachments().confirmed(roomId, attempt.confirmed, prepared);
         }
@@ -310,11 +322,12 @@ export class RoomConversation {
     this.session.changed();
   }
 
-  /** Does not patch: the confirmation's insert or the action's closing patch publishes the retirement with its outcome. */
-  private retireSending(roomId: string, id: string): void {
-    const { [roomId]: rows = [], ...others } = this.sending;
-    const rest = rows.filter(row => row.id !== id);
-    this.sending = rest.length ? { ...others, [roomId]: rest } : others;
+  /** The next patch publishes the retirement with the confirmation, failure or change of writer. */
+  private retireSending(roomId: string, id?: string): void {
+    if (!this.sending[roomId]) return;
+    const { [roomId]: rows, ...others } = this.sending;
+    const rest = id === undefined ? undefined : rows.filter(row => row.id !== id);
+    this.sending = rest?.length ? { ...others, [roomId]: rest } : others;
   }
   edit = (roomId: string, messageSeq: number, messageId: string, text: string, mentions: NonNullable<ChatOptions["mentions"]>): Promise<void> =>
     this.session.action(`edit-message:${roomId}:${messageId}`, () => this.session.request({ type: "edit_message", roomId, messageSeq, messageId, text, mentions }));

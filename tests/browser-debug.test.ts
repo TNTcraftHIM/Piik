@@ -264,6 +264,7 @@ describe("Browser diagnostics", () => {
 
   it("captures only startup timings from the site and the selected mirror, without names or addresses", async () => {
     const page = browser("");
+    const clock = vi.spyOn(performance, "now").mockReturnValue(8300);
     page.__PIIK_ASSETS__ = { base: "https://assets.example/release", entry: "entry",
       integrity: { "/assets/ChannelPage-b2.js": "digest" } };
     const timings = vi.spyOn(performance, "getEntriesByType").mockImplementation(type => (type === "navigation" ? [{
@@ -282,10 +283,14 @@ describe("Browser diagnostics", () => {
     const debug = await import("../src/client/lib/debug");
     const stop = debug.installBrowserDebug();
     try {
+      clock.mockReturnValue(9100);
       debug.recordPageLoad();
       timings.mockClear();
       const { events } = JSON.parse(await debug.exportBrowserDebug({ includeNetworkAddresses: true }));
-      expect(events.find((entry: { event: string }) => entry.event === "page-load").details).toEqual({
+      const load = events.find((entry: { event: string }) => entry.event === "page-load");
+      expect(load.elapsedMs + load.details.debugStartedAtMs).toBe(9100);
+      expect(load.details).toEqual({
+        debugStartedAtMs: 8300,
         opened: "navigate", lookupMs: 1200, connectMs: 100, answeredAtMs: 1400, receivedAtMs: 1410, domContentLoadedAtMs: 9000,
         files: 2, lastFileAtMs: 8900, slowest: [
           { asset: "js", fromMirror: false, startedAtMs: 1420, tookMs: 7000, bytes: 900 },

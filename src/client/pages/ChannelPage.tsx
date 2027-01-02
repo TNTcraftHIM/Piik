@@ -321,7 +321,7 @@ function RoomWorkspace({ channel, selected, onSelect, restoreRoom, incomingURL, 
   const conversationSlot = !connectionsAvailable ? entrySlot : mainChatOpen ? chatSlot : sideChatSlot;
   const nameOfRoom = (id: string) => roomName(id, state);
   const nameOfUser = (id: string) => memberName(id, state?.users.find(value => value.id === id)?.name);
-  useEffect(() => {
+  useLayoutEffect(() => {
     if (!state) return;
     channel.browse(roomId);
   }, [state?.channel.id, roomId, can(room, "read"), room?.available]);
