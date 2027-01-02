@@ -1158,6 +1158,7 @@ export const en: Record<CopyKey, string> = {
   "help.tunnelFrom": "From the {domain} tunnel",
 
   "common.copy": "Copy",
+  "common.copyLink": "Copy link",
   "common.show": "Show",
   "common.copied": "Copied",
   "common.copyFailed": "Copy failed",

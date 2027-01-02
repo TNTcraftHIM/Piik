@@ -126,7 +126,7 @@ test.each(["android", "integrated", "system", "browser"] as const)("failed entry
     })));
     const form = container.getElementsByTagName("form")[0];
     const field = form.getElementsByTagName("input")[0];
-    const copy = () => Array.from(container.getElementsByTagName("button")).find(el => el.getAttribute("aria-label") === "Copy");
+    const copy = () => Array.from(container.getElementsByTagName("button")).find(el => el.getAttribute("aria-label") === "Copy link");
     const link = () => Array.from(container.getElementsByTagName("a")).find(el => el.textContent?.includes("Open in browser"));
     const fail = async (value: string) => {
       await act(() => dispatch("change", Object.assign(field, { type: "text", value })));

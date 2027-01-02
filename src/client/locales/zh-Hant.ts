@@ -1143,6 +1143,7 @@ export const zhHant = {
   "help.website": "Piik 官方網站",
   "help.tunnelFrom": "來自 {domain} 隧道",
   "common.copy": "複製",
+  "common.copyLink": "複製連結",
   "common.show": "顯示",
   "common.copied": "已複製",
   "common.copyFailed": "複製失敗",

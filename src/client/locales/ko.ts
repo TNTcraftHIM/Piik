@@ -1144,6 +1144,7 @@ export const ko = {
   "help.tunnelFrom": "{domain} 터널 제공",
 
   "common.copy": "복사",
+  "common.copyLink": "링크 복사",
   "common.show": "보기",
   "common.copied": "복사됨",
   "common.copyFailed": "복사 실패",

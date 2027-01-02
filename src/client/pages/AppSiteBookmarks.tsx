@@ -32,7 +32,7 @@ function OpenFailureNote({ id, failure: { message, address } }: { id?: string; f
   const embedded = window.piikNativeWindow || window.piikAndroidLauncher;
   return <div id={id} className="lr-site-open-failure">
     <p className="c3-settings-error" role="alert">{t(message)}</p>
-    {target && (embedded ? <CopyAction value={target} /> :
+    {target && (embedded ? <CopyAction action="common.copyLink" value={target} /> :
       <a className="lr-btn is-dense is-quiet" href={target} target="_blank" rel="noopener noreferrer">
         <Glyph name="globe" size={16} /><Cap k="startup.openInBrowser" />
       </a>)}

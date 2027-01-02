@@ -1156,6 +1156,7 @@ export const zh = {
   "help.tunnelFrom": "来自 {domain} 隧道",
 
   "common.copy": "复制",
+  "common.copyLink": "复制链接",
   "common.show": "显示",
   "common.copied": "已复制",
   "common.copyFailed": "复制失败",

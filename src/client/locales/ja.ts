@@ -1143,6 +1143,7 @@ export const ja = {
   "help.website": "Piik 公式サイト",
   "help.tunnelFrom": "{domain} トンネルより",
   "common.copy": "コピー",
+  "common.copyLink": "リンクをコピー",
   "common.show": "表示",
   "common.copied": "コピーしました",
   "common.copyFailed": "コピーできませんでした",

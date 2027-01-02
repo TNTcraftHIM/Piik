@@ -19,13 +19,13 @@ import { useLongWait } from "../../ui/long-wait";
 import "./launcher-form.css";
 
 /** Copies one address. The button says what the last press did, and a screen reader hears the same. */
-export function CopyAction({ value }: { value: string }) {
+export function CopyAction({ value, action = "common.copy" }: { value: string; action?: "common.copy" | "common.copyLink" }) {
   const { t } = useCopy();
   const clipboard = useClipboardResult(value);
-  const label = clipboard.status === "copied" ? "common.copied" : clipboard.status === "failed" ? "common.copyFailed" : "common.copy";
+  const label = clipboard.status === "copied" ? "common.copied" : clipboard.status === "failed" ? "common.copyFailed" : action;
   return <>
     <Btn icon={clipboard.status === "copied" ? "check" : "copy"} size="dense" quiet title={label}
-      cap={{ text: t(label), captions: [t("common.copy"), t("common.copied"), t("common.copyFailed")] }} onClick={clipboard.copy} />
+      cap={{ text: t(label), captions: [t(action), t("common.copied"), t("common.copyFailed")] }} onClick={clipboard.copy} />
     <span role="status" aria-atomic="true" className="visually-hidden">{clipboard.status !== "idle" && t(label)}</span>
   </>;
 }
