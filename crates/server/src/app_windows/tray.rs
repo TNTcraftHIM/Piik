@@ -33,6 +33,7 @@ const HIDE: u32 = 0x1230;
 const OPEN: u32 = 1;
 const EXIT: u32 = 2;
 const OPEN_IN_BROWSER: u32 = 3;
+const RETURN_LAUNCHER: u32 = 4;
 const ICON: u32 = 1;
 const KEY_SELECT: u32 = NIN_SELECT | NINF_KEY;
 static TASKBAR_CREATED: OnceLock<u32> = OnceLock::new();
@@ -81,10 +82,38 @@ fn labels(language: Language) -> Labels {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum Menu {
+    Browser,
+    Workspace,
+    ErrorPage(u64),
+}
+
+impl Menu {
+    pub(super) fn workspace(document: u64, error_page: Option<u64>) -> Self {
+        if error_page == Some(document) { Self::ErrorPage(document) } else { Self::Workspace }
+    }
+
+    pub(super) fn can_return(self, current: Self) -> bool {
+        matches!(self, Self::ErrorPage(_)) && self == current
+    }
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) enum Choice {
     Open,
+    ReturnLauncher,
     OpenInBrowser,
     Exit,
+}
+
+fn return_launcher(language: Language) -> PCWSTR {
+    match language {
+        Language::En => w!("Return to launcher"),
+        Language::Zh => w!("返回启动页"),
+        Language::ZhHant => w!("返回啟動頁"),
+        Language::Ja => w!("起動ページに戻る"),
+        Language::Ko => w!("시작 페이지로 돌아가기"),
+    }
 }
 
 fn switch_to_browser(language: Language) -> PCWSTR {
@@ -100,14 +129,19 @@ fn switch_to_browser(language: Language) -> PCWSTR {
 fn menu_choice(command: u32) -> Option<Choice> {
     match command {
         OPEN => Some(Choice::Open),
+        RETURN_LAUNCHER => Some(Choice::ReturnLauncher),
         OPEN_IN_BROWSER => Some(Choice::OpenInBrowser),
         EXIT => Some(Choice::Exit),
         _ => None,
     }
 }
 
-fn menu_commands(has_workspace: bool) -> &'static [u32] {
-    if has_workspace { &[OPEN, OPEN_IN_BROWSER, EXIT] } else { &[OPEN_IN_BROWSER, EXIT] }
+fn menu_commands(mode: Menu) -> &'static [u32] {
+    match mode {
+        Menu::Browser => &[OPEN_IN_BROWSER, EXIT],
+        Menu::Workspace => &[OPEN, OPEN_IN_BROWSER, EXIT],
+        Menu::ErrorPage(_) => &[OPEN, RETURN_LAUNCHER, OPEN_IN_BROWSER, EXIT],
+    }
 }
 
 // Modify only the balloon. An empty message withdraws it without changing the tray icon.
@@ -268,7 +302,7 @@ impl Tray {
         };
     }
 
-    pub(super) fn menu(&self, language: Language, has_workspace: bool) -> Result<Option<Choice>> {
+    pub(super) fn menu(&self, language: Language, mode: Menu) -> Result<Option<Choice>> {
         let hwnd = self.data.hWnd;
         let identifier = NOTIFYICONIDENTIFIER {
             cbSize: size_of::<NOTIFYICONIDENTIFIER>() as u32,
@@ -290,10 +324,11 @@ impl Tray {
                 }
             };
             let menu = CreatePopupMenu()?;
-            let result = menu_commands(has_workspace).iter().try_for_each(|&command| {
+            let result = menu_commands(mode).iter().try_for_each(|&command| {
                 let label = match command {
                     OPEN => labels.open,
-                    OPEN_IN_BROWSER if has_workspace => switch_to_browser(language),
+                    RETURN_LAUNCHER => return_launcher(language),
+                    OPEN_IN_BROWSER if mode != Menu::Browser => switch_to_browser(language),
                     OPEN_IN_BROWSER => labels.open_in_browser,
                     EXIT => labels.exit,
                     _ => unreachable!(),
@@ -402,9 +437,23 @@ mod tests {
     }
 
     #[test]
+    fn only_the_same_error_document_can_return_from_the_tray() {
+        let menu = Menu::workspace(42, Some(42));
+        assert_eq!(Menu::workspace(43, Some(42)), Menu::Workspace);
+        assert_eq!(Menu::workspace(43, None), Menu::Workspace);
+        assert!(menu.can_return(menu));
+        assert!(!menu.can_return(Menu::ErrorPage(43)));
+        assert!(!menu.can_return(Menu::Workspace));
+        assert!(!Menu::Workspace.can_return(Menu::Workspace));
+        assert!(!Menu::Browser.can_return(Menu::Browser));
+    }
+
+    #[test]
     fn tray_menu_maps_open_browser_and_exit_choices_with_localized_labels() {
-        assert_eq!(menu_commands(true), &[OPEN, OPEN_IN_BROWSER, EXIT]);
-        assert_eq!(menu_commands(false), &[OPEN_IN_BROWSER, EXIT]);
+        assert_eq!(menu_commands(Menu::Workspace), &[OPEN, OPEN_IN_BROWSER, EXIT]);
+        assert_eq!(menu_commands(Menu::Browser), &[OPEN_IN_BROWSER, EXIT]);
+        assert_eq!(menu_commands(Menu::ErrorPage(1)), &[OPEN, RETURN_LAUNCHER, OPEN_IN_BROWSER, EXIT]);
+        assert_eq!(menu_choice(RETURN_LAUNCHER), Some(Choice::ReturnLauncher));
         assert_eq!(menu_choice(OPEN), Some(Choice::Open));
         assert_eq!(menu_choice(OPEN_IN_BROWSER), Some(Choice::OpenInBrowser));
         assert_eq!(menu_choice(EXIT), Some(Choice::Exit));

@@ -841,6 +841,29 @@ impl<T> WindowRequest<T> {
     fn take(self) -> Option<T> { self.0.lock().unwrap().take() }
 }
 
+impl WindowRequest<(String, bool, app::NavigationReply)> {
+    fn take_navigation(self) -> Option<(String, bool, app::NavigationReply)> {
+        // Open can be cancelled after dispatch while the window loop is busy.
+        self.take().filter(|(_, _, reply)| !reply.is_closed())
+    }
+}
+
+#[test]
+fn queued_navigation_skips_a_cancelled_open_and_preserves_the_next_one() {
+    let (cancelled, waiting) = oneshot::channel();
+    let first = WindowRequest::from(("first".to_owned(), false, cancelled));
+    let (live, mut result) = oneshot::channel();
+    let next = WindowRequest::from(("next".to_owned(), true, live));
+    drop(waiting);
+    assert!(first.take_navigation().is_none());
+    let (url, local, reply) = next.clone().take_navigation().unwrap();
+    assert_eq!(url, "next");
+    assert!(local);
+    reply.send(Ok(())).unwrap();
+    assert_eq!(result.try_recv().unwrap(), Ok(()));
+    assert!(next.take_navigation().is_none());
+}
+
 #[test]
 fn cloned_window_event_delivers_its_reply_channel_once() {
     let (send, mut receive) = oneshot::channel();
@@ -1321,7 +1344,10 @@ impl WorkspaceOrigins {
         let site = self.site.as_ref()?;
         let page = url::Url::parse(current).ok()?;
         let sender = url::Url::parse(source).ok()?;
-        if self.opening.is_some() || &page.origin() != site || &sender.origin() != site
+        // The current document can supersede a pending channel until it commits.
+        // A return already headed to the launcher needs no second navigation.
+        if self.opening.as_ref().is_some_and(|(pending, _)| pending == launcher)
+            || &page.origin() != site || &sender.origin() != site
             || (site == launcher && !self.local_channel_document(current))
             || !matches!(page.scheme(), "http" | "https") || !matches!(sender.scheme(), "http" | "https")
         {
@@ -1540,9 +1566,21 @@ fn return_to_launcher_requires_the_current_workspace_and_drops_site_parameters()
     assert!(origins.launcher_from_site(launcher.as_str(), site.as_str(), true).is_none());
     assert!(origins.launcher_from_site(launcher.as_str(), site.as_str(), false).is_none());
     assert!(origins.launcher_from_site(site.as_str(), launcher.as_str(), false).is_none());
+    let pending = url::Url::parse("https://next.example/#room=other").unwrap();
+    origins.opening = Some((pending.origin(), false));
+    assert!(origins.launcher_from_site(pending.as_str(), site.as_str(), false).is_none());
+    assert!(origins.launcher_from_site(site.as_str(), pending.as_str(), false).is_none());
+    assert!(origins.launcher_from_site(pending.as_str(), pending.as_str(), false).is_none());
+    assert_eq!(origins.launcher_from_site(site.as_str(), site.as_str(), false), target);
+    assert_eq!(origins.launcher_from_site(site.as_str(), site.as_str(), true).as_deref(),
+        Some("http://127.0.0.1:19883/app?settings=1#recent=https%3A%2F%2Fsite.example"));
+
     origins.opening = Some((launcher.origin(), false));
     assert!(origins.launcher_from_site(site.as_str(), site.as_str(), false).is_none());
+    assert!(!origins.commit_opening(Some(&pending.origin())));
+    assert_eq!(origins.site, Some(site.origin()));
     assert!(origins.commit_opening(Some(&launcher.origin())));
+    assert!(origins.launcher_from_site(site.as_str(), site.as_str(), false).is_none());
     assert!(origins.launcher_from_site(launcher.as_str(), launcher.as_str(), false).is_none());
     let local = "http://127.0.0.1:19883/?start=1";
     assert_eq!(origins.launcher_from_site(local, local, false).as_deref(), Some(launcher.as_str()));
@@ -2133,11 +2171,16 @@ struct MainWindow {
     navigation: app::WindowNavigation,
     receipts: Rc<download::ReceiptBook>,
     document: Rc<std::cell::Cell<u64>>,
+    error_page: Rc<std::cell::Cell<Option<u64>>>,
     caption: caption::Caption,
     content: WebView,
     window: Rc<Window>,
 }
 impl MainWindow {
+    fn tray_menu(&self) -> tray::Menu {
+        tray::Menu::workspace(self.document.get(), self.error_page.get())
+    }
+
     fn current_document(&self, source: &str, generation: u64) -> bool {
         if generation != self.document.get() || !self.navigation.available() { return false; }
         let origin = url::Url::parse(source).ok().map(|url| url.origin());
@@ -2294,6 +2337,26 @@ impl MainWindow {
         let navigation = app::WindowNavigation::new(move |url, local, reply| {
             target.send_event(ServiceEvent::Navigate((url, local, reply).into())).is_ok()
         });
+        // Only the current top-level error document gets a way out. A cancelled
+        // or superseded navigation can also report an unsuccessful completion.
+        // Wry registered its ContentLoading handler first. Its document change
+        // invalidates the previous error marker even before this callback runs.
+        let loaded_document = document.clone();
+        let error_page = Rc::new(std::cell::Cell::new(None));
+        let loading_error = error_page.clone();
+        unsafe {
+            if let Err(error) = content.webview().add_ContentLoading(
+                &webview2_com::ContentLoadingEventHandler::create(Box::new(move |_, args| {
+                    let mut error = Default::default();
+                    let failed = args.is_some_and(|args| args.IsErrorPage(&mut error).is_ok() && error.as_bool());
+                    loading_error.set(failed.then(|| loaded_document.get()));
+                    Ok(())
+                })),
+                &mut 0,
+            ) {
+                log::warn!(target: "piik.app", "Enable error page recovery: {error}");
+            }
+        }
         workspace_menu(&content);
         workspace_navigation(&content, origins.clone(), Some(events.clone()))?;
         install_site_trust(&content, trust).context("Register WebView2 certificate events")?;
@@ -2310,7 +2373,7 @@ impl MainWindow {
         let caption = caption::Caption::new(&window, &content, events, controls, false)
             .context("Create WebView2 window controls")?;
         let result = Self {
-            receipts, document, origins, navigation,
+            receipts, document, error_page, origins, navigation,
             caption,
             content,
             window,
@@ -2835,6 +2898,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str,
             }
             Event::UserEvent(ServiceEvent::Tray(action)) => {
                 if let Some(main) = &window {
+                    let menu = main.tray_menu();
                     match (action, tray.as_ref()) {
                         (tray::Event::Hide, Some(shell)) => {
                             if shell.can_hide() {
@@ -2845,8 +2909,17 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str,
                         }
                         (tray::Event::Open, Some(_)) => main.present(),
                         (tray::Event::ControlNotice, Some(_)) => control_notice.open(main, &core.quit),
-                        (tray::Event::Menu, Some(shell)) => match shell.menu(language, true) {
+                        (tray::Event::Menu, Some(shell)) => match shell.menu(language, menu) {
                             Ok(Some(tray::Choice::Open)) => main.present(),
+                            Ok(Some(tray::Choice::ReturnLauncher)) => {
+                                let Some(launcher) = &launcher_url else { return };
+                                if !menu.can_return(main.tray_menu()) || quit.is_active()
+                                    || main.navigation.begin_navigation().is_none() { return; }
+                                match main.open_workspace(launcher.as_str(), false) {
+                                    Ok(()) => main.present(),
+                                    Err(error) => log::warn!(target: "piik.app", "Return to launcher: {error:#}"),
+                                }
+                            }
                             Ok(Some(tray::Choice::OpenInBrowser)) => {
                                 let quit_active = quit.is_active() || prompt.as_ref().is_some_and(Prompt::is_quit);
                                 pending_handoff = browser_handoff.request(core.stop.is_none(), HandoffAction::Manual { quit_active });
@@ -2883,7 +2956,7 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str,
                             None
                         }
                         tray::Event::Open => Some(tray::Choice::OpenInBrowser),
-                        tray::Event::Menu => match shell.menu(language, false) {
+                        tray::Event::Menu => match shell.menu(language, tray::Menu::Browser) {
                             Ok(choice) => choice,
                             Err(error) => {
                                 log::warn!(target: "piik.app", "Open Piik tray menu: {error:#}");
@@ -3077,16 +3150,17 @@ fn run_window(mut config: Config, port: Option<u16>, failure: &mut &'static str,
             }
             Event::UserEvent(ServiceEvent::ReturnLauncher { source, generation, settings }) => {
                 let Some(main) = &window else { return };
-                if generation != main.document.get() || !main.navigation.available() { return; }
+                if generation != main.document.get() { return; }
                 let Ok(current) = main.content.url() else { return };
                 let target = main.origins.borrow().launcher_from_site(&source, &current, settings);
                 let Some(target) = target else { return };
+                if main.navigation.begin_navigation().is_none() { return; }
                 if let Err(error) = main.open_workspace(&target, false) {
                     log::warn!(target: "piik.app", "Return to launcher: {error:#}");
                 }
             }
             Event::UserEvent(ServiceEvent::Navigate(request)) => {
-                let Some((url, local, reply)) = request.take() else { return };
+                let Some((url, local, reply)) = request.take_navigation() else { return };
                 let Some(main) = &window else { return };
                 if core.stop.is_none() || !main.navigation.available() { return; }
                 let current = main.content.url().ok();

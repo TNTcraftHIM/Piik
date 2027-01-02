@@ -116,6 +116,15 @@ impl WindowNavigation {
         self.latest.lock().unwrap().is_some()
     }
 
+    // Both a launcher selection and a return from the current document
+    // supersede any site check that has not yet dispatched.
+    pub(crate) fn begin_navigation(&self) -> Option<u64> {
+        let mut latest = self.latest.lock().unwrap();
+        let intent = latest.as_mut()?;
+        *intent = intent.wrapping_add(1);
+        Some(*intent)
+    }
+
     pub(crate) fn use_browser(&self) {
         *self.latest.lock().unwrap() = None;
     }
@@ -2498,6 +2507,12 @@ async fn verify_marker(mut response: reqwest::Response) -> std::result::Result<(
         (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({"detail":"not_piik_site"})))
     };
     if response.status() == StatusCode::NOT_FOUND {
+        let mut tunnel = response.headers().get_all("piik-tunnel-status").iter();
+        if response.url().path() == "/healthz"
+            && tunnel.next().is_some_and(|value| value == "offline") && tunnel.next().is_none()
+        {
+            return Err(probe_unavailable("offline"));
+        }
         return Err(mismatch());
     }
     if response.status() != StatusCode::OK {
@@ -2544,10 +2559,7 @@ async fn open_window(
     }
     let origin = url.origin().ascii_serialization();
     let navigation = app.config.window_navigation.as_ref().and_then(|navigation| {
-        let mut latest = navigation.latest.lock().unwrap();
-        let latest = latest.as_mut()?;
-        *latest = latest.wrapping_add(1);
-        Some((navigation, *latest))
+        Some((navigation, navigation.begin_navigation()?))
     });
     let Some((navigation, intent)) = navigation else {
         verify_launcher_site(&app, &origin, SiteCheck::Open(&observation)).await?;
@@ -5644,6 +5656,16 @@ mod lifecycle_tests {
             assert!(app.registry.lock().await.permission(&slow).is_none());
             assert_eq!(*navigations.lock().unwrap(), vec![invitation.as_str(), remote]);
         }
+        // Returning from the main document while its invitation window is
+        // checking a different site uses IPC, not another launcher POST.
+        let response = tokio::spawn(select(&slow).send());
+        let release = timeout(IO_TIMEOUT, checks.recv()).await.unwrap().unwrap();
+        app.config.window_navigation.as_ref().unwrap().begin_navigation().unwrap();
+        release.send(()).unwrap();
+        assert_eq!(response.await.unwrap().unwrap().status(), StatusCode::CONFLICT);
+        assert!(app.registry.lock().await.permission(&slow).is_none());
+        assert!(!app.sites.lock().await.approved().unwrap().contains_key(&slow));
+        assert_eq!(*navigations.lock().unwrap(), vec![invitation.as_str(), remote]);
         marker.abort();
         let _ = marker.await;
         let (sent, mut requests) = mpsc::unbounded_channel();
@@ -5701,6 +5723,8 @@ mod lifecycle_tests {
         );
         for (reply, expected) in [
             (axum::response::Html("<html>Ordinary website</html>").into_response(), StatusCode::UNPROCESSABLE_ENTITY),
+            (StatusCode::NOT_FOUND.into_response(), StatusCode::UNPROCESSABLE_ENTITY),
+            ((StatusCode::NOT_FOUND, [("piik-tunnel-status", "offline")]).into_response(), StatusCode::SERVICE_UNAVAILABLE),
             (axum::response::Redirect::temporary(remote).into_response(), StatusCode::SERVICE_UNAVAILABLE),
             (StatusCode::SERVICE_UNAVAILABLE.into_response(), StatusCode::SERVICE_UNAVAILABLE),
         ] {
@@ -5717,6 +5741,14 @@ mod lifecycle_tests {
                 let response = client.post(endpoint).header("Origin", &local)
                     .header("Content-Type", "application/json").body(request.to_string()).send().await.unwrap();
                 assert_eq!(response.status(), expected);
+                if status == StatusCode::NOT_FOUND {
+                    let body: Value = serde_json::from_slice(&response.bytes().await.unwrap()).unwrap();
+                    if expected == StatusCode::SERVICE_UNAVAILABLE {
+                        assert_eq!(body, json!({"detail":"site_unavailable","reason":"offline"}));
+                    } else {
+                        assert_eq!(body, json!({"detail":"not_piik_site"}));
+                    }
+                }
             }
             assert!(app.registry.lock().await.permission(&origin).is_none());
             if status == StatusCode::SERVICE_UNAVAILABLE {
