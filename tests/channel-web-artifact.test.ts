@@ -161,6 +161,7 @@ it("allows portable sources, relative names, URLs and ordinary text", () => {
     "/rustc/012345/library/core/src/panicking.rs", "crates/browser/src/lib.rs", "https://example.org/home/fixture/help",
     "https://example.org/users/guest", "no users/home directory", "registry/src", "C:relative", "https://example.org/crates/core/src/help", "a:/",
     "https://example.org/registry/src/index.html", "../crates/core/src/lib.rs",
+    "https://example.org/root/.cargo/registry/src/example",
   ]) expect(() => checkWasmBuildPaths(Buffer.from(text))).not.toThrow();
 });
 

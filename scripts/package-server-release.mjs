@@ -126,6 +126,7 @@ try {
     buildEnv[`CARGO_TARGET_${key.toUpperCase()}_LINKER`] ??= "musl-gcc";
     buildEnv[`CC_${key}`] ??= "musl-gcc";
   }
+  mkdirSync(cargoTarget, { recursive: true });
   const compiler = packageCompiler(repositoryRoot, cargoTarget, target.rustTarget, buildEnv);
   run("cargo", ["+1.91.0", "build", "--locked", "--release", "--no-default-features",
     "--manifest-path", join(repositoryRoot, "crates", "server", "Cargo.toml"),

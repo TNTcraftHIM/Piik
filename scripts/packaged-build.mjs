@@ -57,8 +57,10 @@ export function packageCompiler(root, targetDir, triple, environment = process.e
     args.push("--config", "target." + triple + ".rustflags=" + JSON.stringify(remap));
   }
   if (triple.endsWith("-msvc")) {
-    // CL accepts the first matching pathmap. It ignores mappings without deterministic compilation.
-    append(env, "_CL_", ["/experimental:deterministic", ...roots.reverse().map(([from, to]) => '"/pathmap:' + from + '=' + to + '"')]);
+    // CL uses the first matching map and requires deterministic compilation.
+    // Use the PDB server so CMake's /Zi probes still write to the original output directory.
+    append(env, "_CL_", ["/experimental:deterministic", "/FS",
+      ...roots.reverse().map(([from, to]) => '"/pathmap:' + from + '=' + to + '"')]);
   } else if (native) {
     const key = triple.replaceAll("-", "_");
     const flags = paths.map(([from, to]) => "-ffile-prefix-map=" + from + "=" + to);

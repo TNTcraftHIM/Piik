@@ -43,6 +43,8 @@ it("keeps the existing MSVC compiler options while remapping native sources", ()
   const { env: out } = packageCompiler(root, target, "x86_64-pc-windows-msvc", { ...env, _CL_: "/DPROFILE=1" });
   expect(out._CL_).toContain("/DPROFILE=1");
   expect(out._CL_).toContain("/pathmap:");
+  expect(out._CL_).toContain("/experimental:deterministic");
+  expect(out._CL_).toContain("/FS");
   expect(out._CL_).toContain("source tree");
 });
 

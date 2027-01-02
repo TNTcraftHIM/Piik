@@ -14,7 +14,7 @@ const receiptPath = directory => `${resolve(directory)}.build.json`;
 export function checkWasmBuildPaths(bytes) {
   const text = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("latin1").replaceAll("\\", "/");
   const drive = /[A-Za-z]:\/[^/:\x00-\x1f]+(?:\/|\.rs\b)/;
-  const home = /(?:^|[^\w./:-]|[\x00-\x1f].)\/(?:Users|home)\/[^/\x00-\x1f]+\/|\/root\/\.(?:cargo|rustup)\//;
+  const home = /(?:^|[^\w./:-]|[\x00-\x1f].)\/(?:(?:Users|home)\/[^/\x00-\x1f]+|root\/\.(?:cargo|rustup))\//;
   const source = /(?:^|[^\w./:-]|[\x00-\x1f].)\/(?!piik\/(?:src|cargo|home|out)\/)(?:[^\x00-\x1f]{1,1024}\/)?(?:registry\/src|crates\/(?:browser|core)\/src)\//;
   if (drive.test(text) || home.test(text) || source.test(text))
     throw new Error("WebAssembly contains a local build path");

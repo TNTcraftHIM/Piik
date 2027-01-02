@@ -145,6 +145,7 @@ try {
   const bundleLayout = collectAppBundleLayout(packageRoot,
     relative(packageRoot, appPath).replaceAll("\\", "/"), { pendingEntrypoint: true });
   const cargoTarget = resolve(repositoryRoot, process.env.CARGO_TARGET_DIR || "crates/server/target");
+  mkdirSync(cargoTarget, { recursive: true });
   const captureEnvironment = target.goos === "windows" ? windowsCaptureEnvironment(repositoryRoot) : {};
   const compiler = packageCompiler(repositoryRoot, cargoTarget, target.rustTarget, { ...process.env, ...captureEnvironment,
     ...(target.goos === "darwin" ? { MACOSX_DEPLOYMENT_TARGET: MACOS_MIN_VERSION } : {}),

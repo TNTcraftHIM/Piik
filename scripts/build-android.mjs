@@ -123,6 +123,7 @@ if (!tunnelOnly) {
   const launcher = readdirSync(join(gradleHome, 'lib')).find(name => /^gradle-launcher-.*\.jar$/.test(name));
   if (!launcher) throw new Error('GRADLE_HOME does not contain a Gradle launcher.');
   const cargoTarget = resolve(process.env.CARGO_TARGET_DIR ?? join(root, 'build', 'android-rust-target'));
+  mkdirSync(cargoTarget, { recursive: true });
   const libclangName = { win32: 'libclang.dll', linux: 'libclang.so', darwin: 'libclang.dylib' }[process.platform];
   const libclang = [tools, join(dirname(tools), 'lib'), join(dirname(tools), 'lib64')]
     .find(directory => existsSync(join(directory, libclangName)));
