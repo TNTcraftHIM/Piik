@@ -2668,6 +2668,65 @@ fn late_room_results_ignore_unrelated_profile_changes_and_departures() {
 }
 
 #[test]
+fn resumed_writer_can_release_a_binding_lost_before_its_first_projection() {
+    for retained in [false, true] {
+        use piik_core::{host::RoomSummary, wire::Request};
+        let mut net = RoomNetwork::new();
+        let [old, other, resumed] = [(); 3].map(|_| Uuid::new_v4());
+        let (host, credential, _) = admit(&mut net, old, json!({"type":"join","name":"Writer"}));
+        let (sibling, _, _) = admit(&mut net, other, json!({"type":"join","name":"Other","credential":credential}));
+        let id = room(&mut net, old, "private", true);
+        let reader = Uuid::new_v4();
+        let (reader_id, _, reader_state) = admit(&mut net, reader, json!({"type":"join","name":"Reader"}));
+        let user = reader_state.sessions.iter().find(|s| s.id == reader_id).unwrap().user_id;
+        let key = invite(&mut net, old, &id);
+        assert!(net.state(reader).channel.rooms.iter().all(|r| r.id != id));
+        let mut register = json!({"type":"host_register","room":RoomSummary::from_policy(&net.policy(&id)),
+            "installation":net.installation(&id),"requestId":"register"});
+        // A fresh binding replaces the prior one but no first output reaches the Domain.
+        let pending = net.authority.handle(old, Request::parse(&register.to_string()).unwrap(), 101);
+        let binding = pending.events.into_iter().find_map(|(_, event)| match event {
+            Event::HostInput { input, .. } => Some(input.binding_id),
+            _ => None,
+        }).unwrap();
+        let lost = net.authority.disconnect(old, 102);
+        net.deliver(lost);
+        let deadline = 102 + piik_core::RECOVERY_MS;
+        let welcome = net.command_at(resumed, json!({"type":"join","name":"Writer",
+            "credential":credential,"sessionId":host}), deadline - 1);
+        let state = welcome.events.into_iter().find_map(|(_, event)| match event {
+            Event::Welcome { session_id, state, .. } if session_id == host => Some(state),
+            _ => None,
+        }).unwrap();
+        let row = state.channel.rooms.iter().find(|r| r.id == id).unwrap();
+        assert!(!row.available && row.history_lineage.is_none() && row.members.is_none());
+        assert!(net.state(other).channel.rooms.iter().all(|r| r.id != id || r.delivery.is_none()));
+        let conflict = net.command_at(other, register.clone(), deadline + 1);
+        assert!(conflict.events.iter().any(|(_, event)| matches!(event,
+            Event::Reply { result: ReplyResult::Error { code }, .. } if code == "room_already_hosted")));
+        let cleanup = row.delivery.as_ref().expect("a resumed writer must be able to retire its missing copy");
+        assert_eq!((cleanup.host_session_id, cleanup.binding_id), (host, binding));
+        assert!(net.state(reader).channel.rooms.iter().all(|r| r.id != id));
+        let (owner, writer) = if retained {
+            register["resumeBinding"] = json!(binding);
+            (resumed, host)
+        } else {
+            net.command_at(resumed, json!({"type":"host_stop","roomId":id,"bindingId":cleanup.binding_id}), deadline + 2);
+            (other, sibling)
+        };
+        net.host_connection(&id, owner);
+        net.command_at(owner, register, deadline + 3);
+        assert!(net.state(owner).channel.rooms.iter().any(|r| r.id == id && r.available
+            && r.delivery.as_ref().is_some_and(|d| d.host_session_id == writer && (d.binding_id == binding) == retained)));
+        assert!(net.state(reader).channel.rooms.iter().all(|r| r.id != id));
+        net.command_at(reader, json!({"type":"enter_room","roomId":id,"inviteKey":key}), deadline + 4);
+        assert!(net.state(reader).channel.rooms.iter().any(|r| r.id == id && r.reads()));
+        net.command_at(owner, json!({"type":"revoke_room_access","roomId":id,"userId":user}), deadline + 5);
+        assert!(net.state(reader).channel.rooms.iter().all(|r| r.id != id));
+    }
+}
+
+#[test]
 fn resumed_host_can_retire_its_current_binding_before_registering_again() {
     let mut network = RoomNetwork::new();
     let old = Uuid::new_v4();

@@ -3287,7 +3287,6 @@ impl Channel {
                     if let Some((binding, projection)) =
                         room.projected_binding().filter(|_| snapshot.room.reads())
                     {
-                        snapshot.room.delivery = Some(binding.delivery());
                         if snapshot.room.available && binding.routes_current() {
                             snapshot.room.service_relay = self.service_relay(projection, session_id);
                         }

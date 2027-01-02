@@ -1379,6 +1379,13 @@ impl RemoteRoom {
         }
     }
 
+    fn delivery_for(&self, session: Uuid, online: bool, reads: bool) -> Option<RoomDelivery> {
+        // A writer can lose its socket before its first projection. Only its
+        // resumed session needs the old binding to stop a missing local copy.
+        self.binding().filter(|b| reads && (self.projection().is_some() || (!online && b.session() == session)))
+            .map(Binding::delivery)
+    }
+
     pub(crate) fn conversation_snapshot(
         &self,
         member: Member,
@@ -1402,9 +1409,7 @@ impl RemoteRoom {
             can,
             available,
             reading,
-            delivery: self.projected_binding()
-                .filter(|_| reads)
-                .map(|(binding, _)| binding.delivery()),
+            delivery: self.delivery_for(session, online, reads),
         })
     }
 
@@ -1415,6 +1420,7 @@ impl RemoteRoom {
                 Self::summary_snapshot(summary, authorized, can_manage, available)
             }
         };
+        snapshot.room.delivery = self.delivery_for(session, online, snapshot.room.reads());
         // An online writer awaiting its first projection can also have an unavailable row.
         if !online {
             snapshot.room.offline_reason = if self.is_bound() {
