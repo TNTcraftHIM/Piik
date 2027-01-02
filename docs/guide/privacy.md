@@ -57,7 +57,7 @@ Open **More options → Report a problem** on the page or the App launcher and s
 
 Reports exclude authentication secrets, invitation details that grant access, chat, files, media contents and input events. App keeps diagnostic logs for the current run and up to nine previous runs in the local profile, with a limit of 128 KiB per run.
 
-On a channel page, **Connection check** runs only when you select **Check**. It reads the current App connection status without searching for a local App. If the page isn’t connected to the channel, it requests `/healthz` from its own site. The browser also gathers ICE candidates and may contact STUN or TURN servers configured by the channel.
+On a channel page, **Connection check** runs only when you select **Check**. It reads the current App connection status without searching for a local App. It checks `/healthz` on its own site even when the channel is connected. The browser also gathers ICE candidates and may contact STUN or TURN servers configured by the channel.
 
 **Report on GitHub** opens GitHub's issue form with a short summary in its address: the Piik version, client, system and browser, the kind of problem and the result of a check you ran. GitHub receives the summary when the form opens. An issue you submit is public.
 

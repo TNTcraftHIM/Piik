@@ -565,8 +565,9 @@ started or the window closes without a result, check your downloads before
 trying again.
 
 In a channel, open **More options → Report a problem → Connection check**. The check runs only when you select **Check**.
+If the button is missing, open the channel page instead of the App launcher. On 3.1 pages, use **Export diagnostic report**. On 3.2 pages, the check reuses an existing channel connection without probing the site again.
 
-- **Channel** shows whether the page is connected. If it isn't, Piik checks whether the site responds at `/healthz`. The site can respond even when you can't join.
+- **Channel** checks the current site at `/healthz`. If the page still shows a connection but the check fails, **Channel service** shows the result. An existing call may keep working even when new connections fail.
 - **App** shows the current connection status. The check doesn't search for a local App.
 - **Network addresses** shows what kinds of addresses the browser found during ICE gathering. Finding an address doesn't guarantee that voice or video can reach a friend.
 

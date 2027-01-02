@@ -1,4 +1,4 @@
-import { anySignal } from "../lib/abort-signal";
+import { abortable, anySignal } from "../lib/abort-signal";
 
 export const serviceMessages = {
   busy: "channel.siteEntry.tunnelBusy",
@@ -7,8 +7,32 @@ export const serviceMessages = {
 } as const;
 export type SiteHealth = "responded" | "unreachable" | keyof typeof serviceMessages;
 
-/** A 503 alone cannot distinguish tunnel capacity from a service or upstream failure. */
+// Connection help and the manual check can be open together. Never reuse a completed probe.
+let pending: { controller: AbortController; result: Promise<SiteHealth>; readers: number } | undefined;
 export async function currentSiteHealth(signal: AbortSignal): Promise<SiteHealth> {
+  if (signal.aborted) return "unreachable";
+  if (!pending) {
+    const controller = new AbortController();
+    const result = probe(controller.signal).finally(() => {
+      if (pending?.controller === controller) pending = undefined;
+    });
+    pending = { controller, result, readers: 0 };
+  }
+  const request = pending;
+  request.readers++;
+  const release = () => {
+    if (--request.readers === 0 && pending === request) {
+      pending = undefined;
+      request.controller.abort();
+    }
+  };
+  signal.addEventListener("abort", release, { once: true });
+  try { return await abortable(request.result, signal); }
+  catch { return "unreachable"; }
+  finally { signal.removeEventListener("abort", release); }
+}
+
+async function probe(signal: AbortSignal): Promise<SiteHealth> {
   try {
     const response = await fetch(new URL("/healthz", location.origin), {
       mode: "same-origin", credentials: "omit", redirect: "error", cache: "no-store", referrerPolicy: "no-referrer",

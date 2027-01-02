@@ -223,6 +223,10 @@ export function buildBugReportIssueUrl(input: FeedbackIssueInput = {}): string {
 }
 
 export type Finding = { copy: CopyKey; tone?: "live" | "warn" };
+// A failed HTTP check says nothing about the existing socket.
+export function siteCheckLabel({ connection, siteStatus }: SelfCheckResult["channel"]): CopyKey {
+  return connection === "connected" && siteStatus !== "reused-connected" ? "connection.siteService" : "report.check.site";
+}
 export const siteFindings: Record<SiteCheckStatus, Finding> = {
   "reused-connected": { copy: "report.check.connected", tone: "live" },
   responded: { copy: "report.check.siteResponds" },
@@ -253,7 +257,7 @@ function localizedCheck(result: SelfCheckResult, t: Translate): string {
   const row = (label: CopyKey, finding: Finding) => `${t(label)} · ${t(finding.copy)}`;
   return [
     t("report.check.title"),
-    row("report.check.site", siteFindings[result.channel.siteStatus]),
+    row(siteCheckLabel(result.channel), siteFindings[result.channel.siteStatus]),
     row("report.check.app", appFindings[result.app.status]),
     row("report.check.addresses", addressFindings[result.iceGathering.outcome]),
   ].join("\n");

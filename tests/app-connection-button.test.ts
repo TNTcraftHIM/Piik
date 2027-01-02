@@ -214,6 +214,66 @@ describe("App connection entry", () => {
       expect(page.open).not.toHaveBeenCalled();
     } finally { await page.close(); }
   });
+  it("says that a linked App has lost the channel once its return takes long, without a press that could not help", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const discovery = { health: vi.fn(async () => null), connect: vi.fn(async () => null), compatibilityIssue: () => null };
+    const props = { discovery, connected: false, controlConnected: true, connectedPort: 39721 };
+    const page = await mount(props);
+    const says = (key: Parameters<typeof t>[1]) => page.container.textContent!.includes(t("en", key));
+    try {
+      Object.assign(window, { setTimeout, clearTimeout });
+      await act(async () => { await vi.advanceTimersByTimeAsync(9_000); });
+      expect(says("client.connect.channelLost")).toBe(false);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+      expect(says("client.connect.channelLost")).toBe(true);
+      expect(says("common.retry")).toBe(false);
+      await page.render({ ...props, connected: true });
+      expect(says("client.connect.channelLost")).toBe(false);
+      expect(page.button().getAttribute("aria-label")).toBe(t("en", "client.connect.ready"));
+      // Each loss has its own ordinary time.
+      await page.render(props);
+      expect(says("client.connect.channelLost")).toBe(false);
+      expect(discovery.connect).not.toHaveBeenCalled();
+    } finally { await page.close(); vi.useRealTimers(); }
+  });
+
+  it("gives a different linked App its own wait without restarting the same App on render", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const discovery = { health: vi.fn(async () => null), connect: vi.fn(async () => null), compatibilityIssue: () => null };
+    const props = { discovery, connected: false, controlConnected: true, connectedPort: 39721 };
+    const page = await mount(props);
+    const lost = () => page.container.textContent!.includes(t("en", "client.connect.channelLost"));
+    const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    try {
+      await advance(9_999);
+      await page.render({ ...props });
+      expect(lost()).toBe(false);
+      await advance(1);
+      expect(lost()).toBe(true);
+      await page.render({ ...props, connectedPort: 39722 });
+      expect(lost()).toBe(false);
+      await advance(9_999);
+      expect(lost()).toBe(false);
+      await advance(1);
+      expect(lost()).toBe(true);
+      expect(discovery.connect).not.toHaveBeenCalled();
+    } finally { await page.close(); vi.useRealTimers(); }
+  });
+
+
+  it("offers a newer App the page that matches it", async () => {
+    const reload = vi.fn(), failure = new Error("site-update");
+    const discovery = { health: vi.fn(async () => null), connect: vi.fn(async () => { throw failure; }), compatibilityIssue: (error: unknown) => error === failure ? "site-update" as const : null };
+    const page = await mount({ connected: false, discovery });
+    try {
+      Object.assign(window, { location: Object.assign(new URL("https://site.example"), { reload }) });
+      await page.click(page.button());
+      const refresh = Array.from(page.container.getElementsByTagName("button")).find(element => element.textContent === t("en", "common.refresh"))!;
+      await page.click(refresh);
+      expect(reload).toHaveBeenCalledOnce();
+    } finally { await page.close(); }
+  });
+
   it("requires site admission, then verifies approval from the opened App before the owner reports ready", async () => {
     const site = "https://site.example", url = "http://127.0.0.1:39721/app";
     const health = vi.fn<() => Promise<{ managementURL: string } | null>>().mockResolvedValue(null);
