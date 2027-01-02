@@ -14,13 +14,19 @@ declare global {
 /** Reads the names and pictures that the rows in view still lack. */
 export function useProfileAvatars(ids: readonly string[] | undefined, profiles: ChannelController["profiles"] | undefined,
   loadProfiles: ChannelController["loadProfiles"] | undefined) {
+  const shown = useRef<Set<string> | undefined>(undefined);
   const pending = useRef<{ next?: () => void } | null>(null);
   useEffect(() => {
-    if (!ids || !profiles || !loadProfiles) return;
+    if (!ids || !profiles || !loadProfiles) { shown.current = undefined; return; }
     const inView = new AbortController();
     // Keep only the latest visible set while a batch is in flight.
     const readVisible = () => {
-      const missing = ids.filter(id => !profiles.has(id) || profiles.get(id)?.avatarUnread === "waiting");
+      // A fresh array or a directory update does not mean the row came back into view.
+      const missing = ids.filter(id => {
+        const user = profiles.get(id);
+        return !user || user.avatarUnread === "waiting" || user.avatarUnread === "failed" && !shown.current?.has(id);
+      });
+      shown.current = new Set(ids);
       if (!missing.length) return;
       const read: { next?: () => void } = {};
       pending.current = read;

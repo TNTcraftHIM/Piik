@@ -68,7 +68,7 @@ export class ChannelProfiles {
             : { ...user, avatarUnread: known?.version === user.version ? known.avatarUnread : "waiting" };
         }
         profiles.set(user.id, user);
-        // A failed read belongs to this connection alone.
+        // A new connection can try again even if the same people stay in view.
         this.profileCache.set(user.id, user.avatarUnread === "failed" ? { ...user, avatarUnread: "waiting" } : user);
         this.recalled.delete(user.id);
       }
@@ -131,6 +131,16 @@ export class ChannelProfiles {
 
   /** Resolves once the names are known. The pictures follow by themselves, those not yet asked for only until `inView` ends. */
   load = async (requested: readonly string[], inView?: AbortSignal): Promise<ChannelUser[]> => {
+    // Only a view asking again can reopen a failed read. Keep background refreshes quiet.
+    if (inView && !inView.aborted) {
+      const { profiles, self } = this.session.view();
+      let retry: Map<string, ChannelUser> | undefined;
+      for (const id of requested) {
+        const user = profiles.get(id);
+        if (user?.avatarUnread === "failed") (retry ??= new Map(profiles)).set(id, { ...user, avatarUnread: "waiting" });
+      }
+      if (retry) this.session.patch({ profiles: retry, self });
+    }
     const loads = this.profileLoads, users = await this.names(requested);
     if (loads === this.profileLoads && !inView?.aborted) this.readPictures(requested, inView);
     return users;

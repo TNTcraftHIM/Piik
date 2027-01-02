@@ -1,3 +1,6 @@
+import { act, createElement } from "react";
+import { mountReactDOM } from "./fixtures/react-dom";
+import { useProfileAvatars } from "../src/client/channel/use-channel";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ChannelProfiles, type ChannelProfilesPort } from "../src/client/channel/channel-profiles";
 import type { ChannelSnapshot, ChannelUser } from "../src/client/channel/protocol";
@@ -28,7 +31,7 @@ function channel(count: number, { carries = 0, older = false, lost = new Set<str
   const profiles = new ChannelProfiles({ view: () => view, request: request as unknown as ChannelProfilesPort["request"], socket: () => socket, historyIds: () => [],
     beforePictures: () => undefined, patch: patch => { view = { ...view, ...patch }; } });
   const ids = [...people.keys()], pictures = () => asked.filter(query => !query.omitAvatars).map(query => query.ids!);
-  return { profiles, people, ids, asked, pictures, most: () => most, known: (id: string) => view.profiles.get(id),
+  return { profiles, people, ids, asked, pictures, current: () => view.profiles, most: () => most, known: (id: string) => view.profiles.get(id),
     disconnect: () => { socket = null; profiles.cancelRead(); },
     reconnect() {
       socket = {} as WebSocket;
@@ -122,6 +125,56 @@ describe("reading people", () => {
     await profiles.load(ids);
     await settled();
     expect(asked).toHaveLength(before);
+  });
+
+  it("retries a failed picture when its row returns, not on an unrelated render or directory refresh", async () => {
+    const lost = new Set(["p0"]);
+    const { profiles, current, known, pictures } = channel(2, { lost, carries: 900 });
+    const { root } = mountReactDOM();
+    function Rows({ ids }: { ids?: string[] }) {
+      useProfileAvatars(ids, current(), profiles.load);
+      return null;
+    }
+    const show = async (ids?: string[]) => {
+      await act(() => root.render(createElement(Rows, { ids })));
+      await settled();
+    };
+    try {
+      await profiles.query({});
+      await show(["p0"]);
+      expect(known("p0")?.avatarUnread).toBe("failed");
+      await profiles.query({});
+      await show(["p0", "p1"]);
+      await show(["p0", "p1"]);
+      expect(pictures()).toEqual([["p0"], ["p1"]]);
+      await show(["p1"]);
+      await show(["p1", "p0"]);
+      await show(["p0"]);
+      expect(pictures()).toEqual([["p0"], ["p1"], ["p0"]]);
+      await show();
+      lost.clear();
+      await show(["p0"]);
+      expect(known("p0")?.avatar).toBe(picture("p0"));
+      expect(pictures()).toHaveLength(4);
+    } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+  });
+
+  it("drops a reappearing portrait that leaves again before its turn", async () => {
+    const lost = new Set(["p0"]);
+    const { profiles, pictures, known } = channel(3, { lost, carries: 900 });
+    await profiles.load(["p0"]);
+    await settled();
+    lost.clear();
+    await profiles.load(["p1", "p2"]);
+    const view = new AbortController();
+    await profiles.load(["p0"], view.signal);
+    view.abort();
+    await settled();
+    expect(pictures()).toEqual([["p0"], ["p1"], ["p2"]]);
+    expect(known("p2")?.avatar).toBe(picture("p2"));
+    await profiles.load(["p0"], new AbortController().signal);
+    await settled();
+    expect(known("p0")?.avatar).toBe(picture("p0"));
   });
 
   it("reads names alone where no picture is shown", async () => {
