@@ -85,6 +85,8 @@ pub enum Command {
         ids: Option<Vec<Uuid>>,
         after: Option<Uuid>,
         query: Option<String>,
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        omit_avatars: bool,
     },
     HideOfflineMember {
         user_id: Uuid,
@@ -2170,7 +2172,14 @@ pub enum ReplyResult {
         rooms: Vec<RemovableRoom>,
         next_cursor: Option<String>,
     },
-    Profiles { profiles: Vec<UserInfo>, total: usize, next_cursor: Option<Uuid> },
+    Profiles {
+        profiles: Vec<UserInfo>,
+        total: usize,
+        next_cursor: Option<Uuid>,
+        /// These rows have a picture at the returned version. Their null is not a deletion.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        omitted_avatars: Vec<Uuid>,
+    },
     RoomCreated { room: crate::host::RoomSummary },
     WatchReady { server_time: u64 },
     Done,

@@ -7,7 +7,7 @@ import type { WatchMedia } from "./watch-media";
 import type { WatchPlayer } from "./watch-playback";
 import type { ViewSource, WatchPlayback, WatchMode } from "./protocol";
 import type { MissingSource } from "./source-following";
-import type { ChannelMessage, ChannelSnapshot, ChannelTopology, ChannelUser, DomainSettings, HostingMode, RoomCreationPolicy, RoomInvitationState, RoomSettings, SourceReactionSnapshot, ChatOptions, ProfilePage, ProfileUpdate, RemovableRoomPage } from "./protocol";
+import type { ChannelMessage, ChannelSnapshot, ChannelTopology, ChannelUser, DomainSettings, HostingMode, RoomCreationPolicy, RoomSettings, SourceReactionSnapshot, ChatOptions, ProfilePage, ProfileUpdate, RemovableRoomPage } from "./protocol";
 export type { ChatOptions } from "./protocol";
 import type { ChannelAttachments, DraftFile } from "./attachments";
 import type { FeedbackCue } from "./feedback-audio";
@@ -148,6 +148,7 @@ export interface ChannelView {
   self: ChannelUser | null;
   profiles: ReadonlyMap<string, ChannelUser>;
   connection: "connecting" | "connected" | "reconnecting" | "closed";
+  guestJoinSentAt?: number;
   /** Previously readable rooms awaiting their next writer, after a new session or a lost writer. Grants come only from state. */
   recoveringRooms?: ReadonlySet<string>;
   messagesByRoom: Record<string, ChannelMessage[]>;
@@ -278,6 +279,8 @@ export interface ChannelActions {
   inspectWatchMpdSource(roomId: string, target: SourceTarget, choiceId: string, signal: AbortSignal): Promise<void>;
   setWatchByteSource(id: string, choice: AppPageMediaSelection | null, signal?: AbortSignal): Promise<void>;
   watchEmbedPreparation(id: string): import("./watch-media").WatchMedia | undefined;
+  watchSwitching(id: string): boolean;
+  /** Gives up what is being prepared in this video's place, and goes on with what plays. */
   cancelWatchPage(id: string): void;
   leaveWatch(id: string): Promise<void>;
   stopWatch(id: string): Promise<void>;
@@ -286,7 +289,9 @@ export interface ChannelActions {
   setScreenBufferTarget(target: number | null): void;
   loadRemovableRooms(after?: string, signal?: AbortSignal): Promise<RemovableRoomPage>;
   queryProfiles(query: { after?: string; query?: string }, signal?: AbortSignal): Promise<ProfilePage>;
-  loadProfiles(ids: readonly string[]): Promise<ChannelUser[]>;
+  profileNames(ids: readonly string[]): Promise<ChannelUser[]>;
+  /** Resolves with the names. Pictures follow, and those not yet asked for are dropped when `inView` ends. */
+  loadProfiles(ids: readonly string[], inView?: AbortSignal): Promise<ChannelUser[]>;
   setConversationPopout(roomId: string, document: Document | null): void;
   setFeedbackSound(patch: Partial<RoomPreferences["feedbackSound"]>): void;
   previewFeedbackSound(cue?: FeedbackCue): () => void;
@@ -317,6 +322,8 @@ export interface ChannelActions {
   /** The person has read that their share or voice in this room ended. */
   dismissEnded?(roomId: string): void;
   reopenRoom(roomId: string): Promise<void>;
+  /** Tries the rooms of this browser that did not open again, after `hostingRestoreFailure`. */
+  restoreHostedRooms(): Promise<void>;
   roomTopology(roomId: string, publicationId?: string, signal?: AbortSignal): Promise<ChannelTopology>;
   connectionMetrics(roomId: string, publicationId?: string, signal?: AbortSignal): Promise<ChannelMediaMetrics>;
   appConnectionMetrics(roomId: string, publicationId?: string, signal?: AbortSignal): Promise<NativeConnectionMetrics>;
@@ -366,7 +373,7 @@ export interface ChannelActions {
   enterRoomCode(code: string, password?: string): Promise<string>;
   enterRoom(roomId: string, password: string): Promise<void>;
   createRoomInvite(roomId: string): Promise<string | null>;
-  getRoomInvite(roomId: string): Promise<RoomInvitationState>;
+  getRoomInvite(roomId: string, signal?: AbortSignal): Promise<string | null>;
   revokeRoomAccess(roomId: string, userId: string): Promise<void>;
   startScreen(roomId: string, target: SourceTarget, source?: BrowserCaptureSource, deviceId?: string): Promise<void>;
   cameraPreviews: typeof loadCameraPreviews;

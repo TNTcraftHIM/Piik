@@ -7,7 +7,7 @@ import { useVoiceLevels } from "../../room-voice/use-voice-levels";
 import { useSettingsAction, type SettingsAction } from "../../ui/use-settings-action";
 import { usePlaybackDeviceFailed } from "./PlaybackDeviceSelect";
 import { VoiceFailure } from "./VoiceNotice";
-import { ConnectionStatusButton, type ConnectionIndicatorState } from "./ChannelConnections";
+import { ConnectionStatusButton, type ConnectionIndicatorState } from "./ConnectionStatusButton";
 import { useCopy, type Copy } from "../../ui/copy";
 import { can, type ChannelSnapshot } from "../protocol";
 import type { ChannelController } from "../types";

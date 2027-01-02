@@ -28,6 +28,11 @@ export function isLoopbackPage(): boolean {
   return isLoopbackHost(window.location.hostname);
 }
 
+/** The launcher is where the App's window starts, so it offers no way back to it. */
+export function isLauncherPage(): boolean {
+  return isLoopbackPage() && /^\/app\/?$/.test(window.location.pathname);
+}
+
 async function localPermission(): Promise<PermissionStatus | null> {
   if (isLoopbackPage()) return null;
   for (const name of ["loopback-network", "local-network-access"]) {

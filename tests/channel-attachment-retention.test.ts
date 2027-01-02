@@ -451,6 +451,17 @@ test("clearing one room cache withdraws its copies and ignores an older cache sn
   } finally { files.reset(); }
 });
 
+test("a file whose room is offline says so instead of calling the room gone", async () => {
+  const files = setup(), room = { id: key.roomId, can: ["read"], available: false, historyLineage: crypto.randomUUID() } as ChannelRoom;
+  const wanted = () => files.content(key, attachment, new AbortController().signal);
+  try {
+    files.update("endpoint", { domainId: "domain", userId: "self" }, [], [room]);
+    await expect(wanted()).rejects.toThrow("room_host_offline");
+    files.update("endpoint", { domainId: "domain", userId: "self" }, [], [{ ...room, can: [] }]);
+    await expect(wanted()).rejects.toThrow("room_unavailable");
+  } finally { files.reset(); }
+});
+
 test("a host cleanup invalidates older reads and restores only through its confirmed sequence", async () => {
   const files = setup(), lineage = crypto.randomUUID(), scope = { domainId: "domain", userId: "self" };
   const room = { id: key.roomId, can: ["read"], available: true, historyLineage: lineage } as ChannelRoom;

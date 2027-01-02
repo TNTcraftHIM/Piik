@@ -91,7 +91,7 @@ describe("attachment original availability", () => {
     const client = new ChannelAttachments(vi.fn(), { setFiles: vi.fn(), startDownload: vi.fn(), cancelDownload: vi.fn(), written: vi.fn() });
     vi.spyOn(client, "originalAvailability").mockReturnValue(true);
     const content = vi.spyOn(client, "content").mockImplementation(async (_key, file) => new File(["image"], file.name));
-    vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ attachment_media_type: () => "image/png" } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
+    vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ initializeRuntime: async () => {}, attachment_media_type: () => "image/png" } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
     let release!: () => void;
     const pending = new Promise<void>(resolve => { release = resolve; });
     const decode = vi.fn(async () => {});
@@ -188,7 +188,7 @@ describe("attachment original availability", () => {
         loading = signal;
         signal.addEventListener("abort", () => reject(signal.reason), { once: true });
       }));
-    vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ attachment_media_type: () => "image/png" } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
+    vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ initializeRuntime: async () => {}, attachment_media_type: () => "image/png" } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
     const decode = vi.fn(async () => {});
     vi.stubGlobal("Image", class { src = ""; removeAttribute() {} decode = decode; });
     vi.spyOn(URL, "createObjectURL").mockReturnValue("blob:first-original");

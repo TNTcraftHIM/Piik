@@ -105,7 +105,7 @@ The name stays when you switch sources. Clear the field and save to use the defa
 
 ## Watch a video from your device together
 
-1. In the room, select **Start sharing → Browser → Watch together → Choose a video on this device**. Pick an MP4 or WebM file. On Android, if **Recent** is empty, open the folder where you saved the video, such as **Downloads**.
+1. In the room, select **Start sharing → Browser → Watch together → Choose a video on this device**. Pick an MP4, MOV or WebM file. On Android, if **Recent** is empty, open the folder where you saved the video, such as **Downloads**.
 2. Check the picture and sound in your private preview, then select **Start watching together**. Friends select **Watch** to follow your playback.
 
 Keep the sharing page open. Your device uploads parts of the original file on demand. [Viewers and forwarding devices may save the entire file](./privacy.md), including embedded metadata. To share only what plays on screen, share the player window instead.

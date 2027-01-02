@@ -49,6 +49,27 @@ function historyMarkup(times: number[]) {
   return renderToStaticMarkup(createElement(ConversationView, conversationProps(times)));
 }
 
+test("only visible conversation authors need pictures, including an author who was also mentioned", async () => {
+  const { root } = mountReactDOM();
+  const props = conversationProps([1, 2, 3, 4]);
+  props.messages[0].reply = { seq: 0, text: "Quote", userId: "quoted", notify: true };
+  props.messages[0].text = "@Sam";
+  props.messages[0].mentions = [{ userId: "other", start: 0, end: 4 }];
+  props.messages[2].userId = "other";
+  props.messages[3].userId = "archived";
+  props.messages[3].archivedAuthorName = "A";
+  const loadProfiles = vi.fn(async (_ids: readonly string[], _signal?: AbortSignal) => []);
+  const render = (hidden: boolean) => act(() => root.render(createElement(ConversationView, { ...props, loadProfiles, hidden })));
+  try {
+    await render(true);
+    expect(loadProfiles).not.toHaveBeenCalled();
+    await render(false);
+    expect(loadProfiles).toHaveBeenCalledExactlyOnceWith(["author", "other"], expect.any(AbortSignal));
+    await render(true);
+    expect(loadProfiles.mock.calls[0][1]?.aborted).toBe(true);
+  } finally { await act(() => root.unmount()); vi.unstubAllGlobals(); }
+});
+
 test("history reuses only identical ordered user summaries, independent of a caller's mutable list", async () => {
   const { root, container } = mountReactDOM();
   const props = conversationProps([1]);
@@ -128,15 +149,81 @@ test("a confirmed empty greeting survives a reconnect only while this history is
   } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
 });
 
-test("a pending send appears while the first history loads but never on an older page", () => {
+test("a pending send stays in the latest view from submission through the first history read", () => {
   const sendingMessages = [{ id: "outgoing", text: "First send", attachments: [], preparing: false, submittedAt: 1 }];
-  const props = { ...conversationProps([]), loadingHistory: true, sendingMessages };
-  const initial = renderToStaticMarkup(createElement(ConversationView, { ...props, history: undefined }));
+  const props = { ...conversationProps([]), history: undefined, sendingMessages };
+  const render = (changes: Partial<Parameters<typeof ConversationView>[0]>) =>
+    renderToStaticMarkup(createElement(ConversationView, { ...props, ...changes }));
+  expect(render({})).toContain("First send");
+  const browsing = render({ pending: new Set(["browse:room"]) });
+  expect(browsing).toContain("First send");
+  expect(browsing).toContain("Loading messages…");
+  expect(browsing).not.toContain("Load messages");
+  expect(render({ pending: new Set(["browse:other"]) })).toContain("Load messages");
+  const denied = render({ authorized: false, pending: new Set(["browse:room"]) });
+  expect(denied).not.toContain("Loading messages…");
+  expect(denied).not.toContain("Load messages");
+  const initial = render({ loadingHistory: true });
   expect(initial).toContain("c3-conversation-loading");
   expect(initial).toContain("c3-message-sending");
   expect(initial).toContain("First send");
-  const older = renderToStaticMarkup(createElement(ConversationView, { ...props, history: { hasMore: true, atLatest: false } }));
-  expect(older).not.toContain("First send");
+  expect(initial.indexOf("First send")).toBeLessThan(initial.indexOf("c3-conversation-loading"));
+  // A live message may arrive before the first page, even if that read fails.
+  const { messages, history } = conversationProps([1]);
+  const live = render({ messages, loadingHistory: true });
+  expect(live).toContain("First send");
+  expect(live).toContain("Loading messages…");
+  expect(live).not.toContain("Load messages");
+  const interrupted = render({ messages });
+  expect(interrupted).toContain("First send");
+  expect(interrupted).toContain("Load messages");
+  expect(render({ messages, history })).toContain("First send");
+  for (const page of [[], messages]) {
+    expect(render({ messages: page, history: { hasMore: true, atLatest: false } })).not.toContain("First send");
+  }
+  const revoked = render({ authorized: false, loadingHistory: true });
+  expect(revoked).not.toContain("First send");
+  expect(revoked).not.toContain("Loading messages…");
+  expect(render({ authorized: false })).not.toContain("Load messages");
+  expect(render({ selfUserId: undefined })).not.toContain("First send");
+});
+
+test("a send stays in the latest window through confirmation, never in an older window or after revocation", async () => {
+  const { root, container, dispatch } = mountReactDOM();
+  showPage();
+  Object.assign(window, { IntersectionObserver });
+  const { onSend, ...pane } = conversationProps([1, 2]);
+  const [first, latest] = pane.messages;
+  const onHistory = vi.fn<ComponentProps<typeof ChannelConversation>["onHistory"]>(async () => {});
+  const render = (changes: Partial<ComponentProps<typeof ChannelConversation>>) => act(async () => {
+    const props = { ...pane, messages: [latest], onHistory, ...changes };
+    root.render(createElement(RoomComposersProvider, { onSend, children: [
+      createElement(ChannelConversation, { ...props, key: "page" }),
+      createElement(ChannelConversation, { ...props, key: "window", floating: true }),
+    ] }));
+  });
+  const rows = () => Array.from(container.getElementsByTagName("div"))
+    .filter(node => node.getAttribute("role") === "log")
+    .map(log => Array.from(log.getElementsByTagName("article"), row => row.getAttribute("data-message-seq") || row.getAttribute("data-message-id")));
+  try {
+    await render({ history: { hasMore: true, before: 2, atLatest: true } });
+    const earlier = Array.from(container.getElementsByTagName("button")).find(button => button.textContent === "Earlier messages")!;
+    await act(() => dispatch("click", earlier));
+    const view = onHistory.mock.calls[0][1];
+    const older = { messages: [first], history: { hasMore: false, atLatest: false } };
+    const history = { ...pane.history, places: new Map([[view, older]]) };
+    const sendingMessages = [{ id: "out", text: "From the window", attachments: [], preparing: false, submittedAt: 3 }];
+    await render({ history, sendingMessages });
+    expect(rows()).toEqual([["1"], ["2", "out"]]);
+    const confirmed = { ...latest, id: "out", text: "From the window", userId: "self", seq: 3 };
+    await render({ history, messages: [latest, confirmed] });
+    expect(rows()).toEqual([["1"], ["2", "3"]]);
+    const next = [{ ...sendingMessages[0], id: "next", text: "Next send" }];
+    await render({ history, messages: [latest, confirmed], sendingMessages: next });
+    expect(rows()).toEqual([["1"], ["2", "3", "next"]]);
+    await render({ authorized: false, canSend: false, messages: [], history: undefined, sendingMessages: next });
+    expect(rows()).toEqual([[], []]);
+  } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
 });
 
 test("a long wait for the first messages restarts the runtime download only while one runs", async () => {

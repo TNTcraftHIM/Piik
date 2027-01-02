@@ -232,18 +232,32 @@ export class HTMLVideoMedia implements WatchMedia {
         const first = await read(peer.resourceId, 0, RANGE_BYTES, signal);
         signal.throwIfAborted();
         if (isWatchMp4(first)) {
-          const mp4 = this.mp4 = new WatchMp4Media(this.video, peer.resourceId, read, first, signal, error => {
-            this.failure = error; this.video.dispatchEvent(new Event("error"));
-          });
-          try { await mp4.open(); return; }
+          const openMse = async (allowPartial = false) => {
+            const mp4 = this.mp4 = new WatchMp4Media(this.video, peer.resourceId, read, first, signal, error => {
+              this.failure = error; this.video.dispatchEvent(new Event("error"));
+            });
+            try { await mp4.open(allowPartial); }
+            catch (error) {
+              mp4.close(); this.mp4 = undefined; signal.throwIfAborted();
+              throw error;
+            }
+          };
+          try { await openMse(); return; }
           catch (error) {
-            mp4.close(); this.mp4 = undefined; signal.throwIfAborted();
-            // Only a known MSE capability rejection retains the native URL path.
-            if (!(error instanceof Error) || error.message !== "watch_mp4_mse_unavailable") throw error;
+            // Only the adapter can request another player. Failed reads and limits stay with their owner.
+            if (!(error instanceof Error) || watchResourceUnavailable()
+              || !["watch_mp4_native_preferred", "watch_mp4_mse_unavailable", "watch_mp4_parse_failed", "watch_media_unsupported"].includes(error.message)) throw error;
+            try { this.resource = await openWatchResource(peer.resourceId, peer.read, peer.deadline, signal); }
+            catch (registration) {
+              signal.throwIfAborted();
+              // An embedded browser may expose Service Workers but refuse registration.
+              if (error.message !== "watch_mp4_native_preferred") throw registration;
+              return openMse(true);
+            }
           }
         }
       }
-      this.resource = await openWatchResource(peer.resourceId, peer.read, peer.deadline, signal);
+      this.resource ??= await openWatchResource(peer.resourceId, peer.read, peer.deadline, signal);
       url = this.resource.url;
     } else url = source;
     const detected = format ?? await detectWatchFormat(url, signal);
@@ -306,9 +320,11 @@ export class HTMLVideoMedia implements WatchMedia {
   async patch(value: WatchMediaPatch): Promise<void> {
     await this.setup;
     this.lifetime.signal.throwIfAborted();
-    if (value.position !== undefined)
-      this.video.currentTime = this.directFile ? watchSeekPosition(value.position, this.seekableRanges(), value.position - this.video.currentTime)
+    if (value.position !== undefined) {
+      if (this.mp4) this.mp4.seekTo(value.position);
+      else this.video.currentTime = this.directFile ? watchSeekPosition(value.position, this.seekableRanges(), value.position - this.video.currentTime)
         : this.hlsTimeline?.localPosition(value.position) ?? value.position;
+    }
     if (value.rate !== undefined) this.video.playbackRate = value.rate;
     if (value.paused !== undefined) {
       this.pendingOutputPlay = !value.paused;

@@ -16,13 +16,21 @@ Participants return through the channel URL or a saved bookmark.
 Conversation uses the existing domain WebSocket to reach its current room host.
 Each connection owns its ordered, encoded outgoing queue. The reader commits
 commands in order and can process the next command while its writer drains
-earlier output. While awaiting a hosted room creation or deletion (`CreateRoom`
-or `DeleteRoom`), the Server read loop may buffer bounded read-ahead frames (up
-to 256 frames and `CHANNEL_MESSAGE_BYTES`) and answer only request-ID-bearing
-empty-member liveness probes (`profiles` with `ids: []`, no `after` or `query`)
-out of order ahead of the queued wait; ordinary queries, edits, malformed
-requests, and `Leave` preserve strict connection order. Pending payload stays charged until flushed or discarded.
-The per-connection
+earlier output. After admission the Server answers connection checks on the
+socket's existing output queue without waiting for a directory write. This
+applies to a `profiles` request with a request ID, an explicit empty `ids`
+list and no cursor or query. The empty reply confirms connectivity. Earlier
+commands can still be waiting. Frames over 1 KiB and checks beyond 256
+outstanding probe replies follow the ordinary command path.
+
+The reader keeps commands and error replies in order. It stops reading ahead
+at `Leave`, 256 frames or `CHANNEL_MESSAGE_BYTES` of queued text. One whole
+frame can cross the byte threshold. After end of input the reader finishes
+accepted ordinary commands. Shutdown, a replaced connection or a full output
+queue still seals the session. Room operations retain their handoff and
+cancellation rules.
+
+Pending output stays charged until flushed or discarded. The per-connection
 allowance follows [NATS max_pending](https://docs.nats.io/reference/config/max_pending);
 exceeding it retires that connection through its existing lifecycle. This is
 a payload budget, distinct from message size and process memory. State and
@@ -369,6 +377,10 @@ its confirmed local viewing intent matches the previous kind, ID, room and
 author. A confirmed handoff for that viewer takes precedence. Pending recovery
 uses the existing waiting card and can be closed; declining a successor, leaving
 the room, losing permission or changing identity retires that intent.
+If a screen's publishing session disappears and its author starts a separate
+screen in that room, the old card shows that the share ended. The viewer
+chooses which new screen to watch. A new session or matching title alone
+cannot transfer viewing or input control.
 Native capture retirement uses the App's current capture lease and releases it
 after room confirmation; a refusal preserves that capture. Ordinary stop remains
 immediate and prevents a pending confirmation from restoring the player.
@@ -489,14 +501,22 @@ existing room authority carries playback state. The
 [implementation ledger](../todo.md) distinguishes direct-media delivery from
 website-connector work.
 
-For a local MP4 or WebM file, the selecting page owns the private preview.
+For a local MP4, MOV or WebM file, the selecting page owns the private preview.
 Only after confirmation and room admission does that page serve ranges of
 the original file through the existing Watch byte route. Reads require the
 current room, activity, provider session and selected resource. The filename,
 path and local preview URL stay out of the room announcement. Stopping or
 replacing the source or closing the page retires its reads. Reloading requires
 a new selection. Older viewers can use the existing file route if supported.
-WebM reception needs the secure service worker path. A successful local
+WebM reception needs the secure service worker path. For fragmented MP4 or
+an unrecognized audio track, the player prefers that path and keeps MSE as
+an option if worker registration fails. On that fallback, a compatible
+[fragmented recording](https://www.w3.org/TR/mse-byte-stream-format-isobmff/)
+keeps its original bytes and per-track decode times. The player indexes
+independent fragment starts as it reads. Seeking beyond this index can
+require reading the intervening media. A parser or MSE compatibility failure
+can also select the native player during opening. Byte read failures, resource
+limits and known truncation do not trigger that switch. A successful local
 preview proves playback only on the selecting device.
 
 The sharer submits a video or webpage address. A directly entered playable media

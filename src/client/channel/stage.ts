@@ -8,7 +8,7 @@ import {
   videoQualitySettingsEqual,
 } from "../media/quality";
 import { waitForConnectionOperation } from "../webrtc/connection-operation";
-import { switchableCodecPreferences, automaticVideoCodecPreference, isBetterVideoCodec, manualVideoCodecPreference, sendableBetterVideoCodecs, type BrowserVideoCodec, type BrowserVideoCodecMode, type BrowserVideoCodecPreference, type SenderVideoCodec } from "../webrtc/video-codec";
+import { switchableCodecPreferences, automaticVideoCodecPreference, canRequestBrowserCodec, manualVideoCodecPreference, type BrowserVideoCodec, type BrowserVideoCodecMode, type BrowserVideoCodecPreference, type SenderVideoCodec } from "../webrtc/video-codec";
 import { audioApplicationKey, type NativeCaptureSelection } from "../native/capture-selection";
 import { sourceActionKey, type SourceTarget, type SourceMicrophoneConfiguration, type SourceMicrophoneSettings } from "./types";
 import type { WatchMedia } from "./watch-media";
@@ -23,7 +23,7 @@ import { preferredVideoCodecForTrack, verifyManualVideoCodec } from "../webrtc/v
 import { newShareId } from "./share-id";
 
 function requireBrowserCodec(mode: BrowserVideoCodecMode): void {
-  if (isBetterVideoCodec(mode) && !sendableBetterVideoCodecs().includes(mode)) throw new Error("video_codec_unsupported");
+  if (!canRequestBrowserCodec(mode)) throw new Error("video_codec_unsupported");
 }
 
 async function browserCodec(track: MediaStreamTrack, mode: BrowserVideoCodecMode, signal: AbortSignal, hint: string): Promise<BrowserVideoCodecPreference> {

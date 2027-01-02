@@ -256,6 +256,7 @@ fn install_lower(
             encodings.supplied(codec, encoding, low.clone());
         }
         Err(error) => {
+            encodings.allocation_error(&error);
             layers.remove("q");
             log::warn!(target: "piik.encoder", "Lower source encoding unavailable: {error:#}");
         }
@@ -277,6 +278,20 @@ async fn report_failure(
         biased;
         _ = capture.stopped() => Ok(()),
         _ = CaptureOutput::event(route, |publication_id| Event::EncodingFailed { publication_id, source, video, retired_supply, startup_codec }) => Ok(()),
+    }
+}
+
+// On Windows the same source failure can reach us through the frame or
+// encoder stop signal before we join its thread. Prefer the original cause.
+fn capture_result(result: Result<()>, joined: Result<()>) -> Result<()> {
+    match (result, joined) {
+        #[cfg(windows)]
+        (Err(copy), Err(cause)) if copy.is::<crate::capture::SourceFailure>() => Err(cause),
+        (result, Err(other)) => {
+            log::warn!(target: "piik.capture", "Capture thread failed: {other:#}");
+            result.and(Err(other))
+        }
+        (result, Ok(())) => result,
     }
 }
 
@@ -310,7 +325,8 @@ pub(super) async fn run(
         let prepared = initial(&capture, &control.video, settings, codec, execution,
             fallback.then_some(Duration::from_secs(4)), &mut cancelled).await;
         let (prepared, rtp) = match prepared {
-            Err(error) if fallback && !error.is::<Aborted>() && !control.video.is_stopped() && !*cancelled.borrow() => {
+            Err(error) if fallback && !error.is::<crate::capture::WorkerExecutableMissing>()
+                    && !error.is::<Aborted>() && !control.video.is_stopped() && !*cancelled.borrow() => {
                 log::warn!(target: "piik.encoder", "H264 startup proof failed: {error:#}; trying VP8");
                 codec = VideoCodec::Vp8;
                 initial(&capture, &control.video, settings, codec, execution, None, &mut cancelled).await?
@@ -384,7 +400,8 @@ pub(super) async fn run(
                                 let candidate = encode_layer(capture, next_settings, next_codec, next_execution);
                                 let deadline = edit_deadline();
                                 let high = match prepare(candidate, &target, &video, next_codec, &mut request, deadline).await {
-                                    Err(error) if !error.is::<tokio::time::error::Elapsed>()
+                                    Err(error) if !error.is::<crate::capture::WorkerExecutableMissing>()
+                                        && !error.is::<tokio::time::error::Elapsed>()
                                         && codec.is_picture_candidate() && can_retry_vp8(next_mode, next_execution)
                                         && !request.result.is_closed() && !video.is_stopped() => {
                                         next_codec = VideoCodec::Vp8;
@@ -435,7 +452,11 @@ pub(super) async fn run(
                             let _ = request.result.send(Ok(codec));
                             continue;
                         }
-                        Err(error) => { let _ = request.result.send(Err(error)); continue; },
+                        Err(error) => {
+                            encodings.allocation_error(&error);
+                            let _ = request.result.send(Err(error));
+                            continue;
+                        },
                     };
                     if request.result.is_closed() || control.video.is_stopped() {
                         discard_prepared(prepared, prepared_low).await;
@@ -547,10 +568,7 @@ pub(super) async fn run(
         .await
         .map_err(anyhow::Error::from)
         .and_then(|result| result);
-    if let Err(error) = &joined {
-        log::warn!(target: "piik.capture", "Capture cleanup failed: {error:#}");
-    }
-    let result = result.and(joined);
+    let result = capture_result(result, joined);
     let error = result.as_ref().err().map(|error| format!("{error:#}"));
     if let Some(ready) = ready {
         let _ = ready.send(result.and(Err(Aborted.into())));
@@ -562,6 +580,19 @@ pub(super) async fn run(
 mod tests {
     use super::*;
     use crate::capture::{DegradationPreference, FrameTiming, Frames};
+
+    #[test]
+    fn capture_join_recovers_only_the_forwarded_source_error() {
+        use crate::capture::{CaptureSupportFailure, SourceFailure};
+        let support = || Err(anyhow!("local HRESULT").context(CaptureSupportFailure::Session(None)));
+        let copy = || Err(anyhow::Error::msg(SourceFailure("source stopped".into())));
+        let error = capture_result(copy(), support()).unwrap_err();
+        assert!(error.is::<CaptureSupportFailure>());
+        assert!(capture_result(copy(), Ok(())).unwrap_err().is::<SourceFailure>());
+        assert!(capture_result(Err(Aborted.into()), support()).unwrap_err().is::<Aborted>());
+        assert_eq!(capture_result(Err(anyhow!("source stopped")), support()).unwrap_err().to_string(), "source stopped");
+        assert!(capture_result(Ok(()), support()).unwrap_err().is::<CaptureSupportFailure>());
+    }
 
     #[tokio::test]
     async fn live_codec_metadata_waits_for_the_room_and_rechecks_current_readers() -> Result<()> {

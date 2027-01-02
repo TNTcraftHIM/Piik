@@ -4,7 +4,6 @@ import { FileStore } from "../../../src/client/channel/file-store";
 import { checkPlaybackWindowControls } from "./playback-window";
 import { checkQualityKeyboardDraft } from "./quality-keyboard";
 import { checkTransferStorage } from "./transfer-storage";
-import { history_page_size, RoomHost } from "../pkg/piik_browser.js";
 import { BrowserRoomHost, attachment_limits, createRoomPolicy, initializeRuntime, decode_control, encode_control, verify_conversation, type SentResult } from "../src/room-host";
 import type { ChannelFilePlan, ConversationReply, ConversationPacket } from "../../../src/client/channel/protocol";
 import { identityIconSchema } from "../../../src/client/channel/protocol";
@@ -47,6 +46,11 @@ interface Output {
 window.runBrowserRoomCheck = async () => {
   const database = `piik-browser-room-check-${crypto.randomUUID()}`;
   await initializeRuntime();
+  const downloaded = (file: string) => performance.getEntriesByType("resource")
+    .some(entry => new URL(entry.name).pathname.endsWith("/" + file));
+  check(!(await BrowserRoomHost.storedRoomIds(database)).length, "fresh Browser has no stored rooms");
+  check(downloaded("piik_browser_bg.wasm") && !downloaded("piik_writer_bg.wasm"),
+    "a participant can check storage without downloading the room writer");
   checkQualityKeyboardDraft();
   await checkPlaybackWindowControls();
   const owner = { userId: crypto.randomUUID() };
@@ -59,6 +63,8 @@ window.runBrowserRoomCheck = async () => {
   const policy = await createRoomPolicy({ id: crypto.randomUUID(), name: "Browser-owned room", icon: "future-room_7", creatorId: owner.userId,
     access: "public", hidden: false });
   let host = await BrowserRoomHost.open(database, policy);
+  check(downloaded("piik_writer_bg.wasm"), "creating a Browser room loads the writer");
+  const { history_page_size, RoomHost } = await import("../pkg/piik_writer.js");
   check((await host.summary()).icon === "future-room_7", "unknown valid decorative key survives the shared policy and summary");
   const dispatch = async (command: object, signal?: AbortSignal, target = host, sessionId = session): Promise<Output> => target.dispatch({
     now: Date.now(), bindingId, hostingMode: "lightweight", transitPolicy, channelOwnerId: owner.userId, hostSessionId: session, revision: ++revision, endpoints,

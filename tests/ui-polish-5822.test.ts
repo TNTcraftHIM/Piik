@@ -15,7 +15,7 @@ import { ChannelStage, type ChannelStageProps } from "../src/client/channel/comp
 import { ChannelPersonalSettings } from "../src/client/channel/components/ChannelPersonalSettings";
 import { ChannelVoiceRooms } from "../src/client/channel/components/ChannelVoiceRooms";
 import { ChannelRoomPreview } from "../src/client/pages/ChannelRoomPreview";
-import { ChannelRoomPage } from "../src/client/pages/ChannelPage";
+import { ChannelRoomPage, prepareChannelTools } from "../src/client/pages/ChannelPage";
 import { SurfaceDocument } from "../src/client/ui/panel-window";
 import type { ChannelController } from "../src/client/channel/types";
 import { channelConnectionPreview } from "../src/client/pages/ChannelConnectionsPreview";
@@ -68,6 +68,12 @@ function baseChannel() {
   } as unknown as ChannelController;
   return channel;
 }
+
+// The page keeps the panel it loaded, so a test can only watch one that stands in from the start.
+vi.mock("../src/client/channel/components/ChannelConnections", async original => {
+  const module = await original<typeof import("../src/client/channel/components/ChannelConnections")>();
+  return { ...module, ChannelConnections: vi.fn(module.ChannelConnections) };
+});
 
 describe("Option A UI polish", () => {
   it("labels the PersonalDock settings button in expanded mode and folds it into the face in rail mode", () => {
@@ -361,8 +367,9 @@ describe("Option A UI polish", () => {
     });
     Object.assign(window, { addEventListener: vi.fn(), removeEventListener: vi.fn() });
     vi.stubGlobal("history", { state: null, replaceState: vi.fn(), pushState: vi.fn() });
-    const connections = vi.spyOn(await import("../src/client/channel/components/ChannelConnections"), "ChannelConnections")
+    const connections = vi.mocked((await import("../src/client/channel/components/ChannelConnections")).ChannelConnections)
       .mockReturnValue(createElement("div"));
+    await prepareChannelTools();
     const press = (label: string, place: Pick<Element, "getElementsByTagName"> = container) => act(() => {
       const button = Array.from(place.getElementsByTagName("button"))
         .find(item => item.getAttribute("aria-label") === label || item.textContent?.startsWith(label));
@@ -653,7 +660,7 @@ describe("Option A UI polish", () => {
   function mountChannelPage() {
     vi.stubGlobal("location", new URL("https://room.test/"));
     vi.stubGlobal("history", { state: null, replaceState: vi.fn(), pushState: vi.fn() });
-    vi.stubGlobal("IntersectionObserver", class { observe() {} disconnect() {} });
+    vi.stubGlobal("IntersectionObserver", class { observe() {} unobserve() {} disconnect() {} });
     vi.stubGlobal("MutationObserver", class { observe() {} disconnect() {} });
     const dom = mountReactDOM();
     Object.assign(window, {
@@ -666,6 +673,7 @@ describe("Option A UI polish", () => {
       cancelAnimationFrame: vi.fn(),
       ResizeObserver: class { observe() {} disconnect() {} },
       matchMedia: () => ({ matches: false, addEventListener() {}, removeEventListener() {} }),
+      getComputedStyle: () => ({ direction: "ltr", getPropertyValue: () => "" }),
     });
     Object.assign(document, {
       defaultView: window,

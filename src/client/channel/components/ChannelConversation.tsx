@@ -224,8 +224,8 @@ function ConversationPane({ composers, focused, view, directoryVersion, roomId, 
     }
     readingAnchor.current = visible.length ? visible : null;
   }
-  // Show a send before the first page arrives, but never append it to an older window.
-  const shownSending = selfUserId && (history?.atLatest ?? (loadingHistory && !messages.length)) ? sendingMessages : undefined;
+  // The latest view can receive live messages and local sends before the first history read starts.
+  const shownSending = authorized && selfUserId && history?.atLatest !== false ? sendingMessages : undefined;
   const lastArrival = useRef<{ seq: number; ready: boolean; sending?: readonly SendingMessage[] } | null>(null);
   useLayoutEffect(() => {
     const previous = lastArrival.current;
@@ -298,6 +298,9 @@ function ConversationPane({ composers, focused, view, directoryVersion, roomId, 
   const search = useMemo(() => ({ query: queryText ?? "" }), [queryText, queryProfiles, available, directoryVersion]);
   const mentionPage = useProfileDirectory(queryProfiles, queryText !== null && available ? search : null);
   const displayUsers = useMemo(() => messageUsers(users, profiles), [users, profiles]);
+  const authors = useMemo(() => [...new Set(messages.flatMap(message =>
+    message.archivedAuthorName === undefined ? [message.userId] : []))], [messages]);
+  useProfileAvatars(!hidden && !covered && authorized ? authors : undefined, profiles, loadProfiles);
   useEffect(() => {
     setMentionIndex(0);
     void mentionPage.load();
@@ -701,6 +704,8 @@ function ConversationPane({ composers, focused, view, directoryVersion, roomId, 
   // The reader keeps an empty page across a writer change only for the same history.
   const empty = authorized && !loadLatest && !history.hasMore && !messages.length && !shownSending?.length
     && (history.emptyThrough === undefined ? available && !loadingHistory : history.emptyThrough >= (lastMessageSeq ?? 0));
+  const browsing = !history && available && pending?.has(`browse:${roomId}`);
+  const waitingForHistory = authorized && (browsing || loadingHistory && !empty && (!history || !messages.length));
   const unreadBelow = !history?.refreshFailed && !seen && unreadSide === "below";
   return <section id={floating ? undefined : "c3-chat"} className="c3-conversation" hidden={hidden} aria-label={t("conversation.roomChat")}
     onDragOver={event => { if (event.dataTransfer.types.includes("Files")) event.preventDefault(); }}
@@ -754,13 +759,13 @@ function ConversationPane({ composers, focused, view, directoryVersion, roomId, 
             accessibleLabel={earlierError && joinItems(lang, [t("common.retry"), t("conversation.earlier")])}
             busy={loadingHistory} disabled={!available} onClick={() => readEarlier("row")} />
         </div>}
-        {roomId && loadingHistory && !empty && !messages.length && <HistoryWait runtimeRetry={runtimeRetry} />}
         <MessageHistory roomId={roomId} messages={messages} sending={shownSending} displayUsers={displayUsers} profiles={profiles} selfUserId={selfUserId}
           today={today} timeZone={timeZone} unreadMessage={unreadMessage} attachments={attachments} available={available}
           interaction={interaction} effectsEnabled={!hidden && !loadingHistory} canMention={canMention}
           canModerate={canModerate} pending={pendingDeletes} onReply={edit ? undefined : replyToMessage} onMention={selectMention}
           onMessage={loadingHistory ? undefined : showMessage} onEdit={onEditMessage && !edit ? beginEdit : undefined} onDelete={onDeleteMessage ? setDeleteTarget : undefined}
           onOpenMember={onOpenMember} />
+        {waitingForHistory && <HistoryWait runtimeRetry={loadingHistory ? runtimeRetry : undefined} />}
       </div>
       <div ref={messageKeys.end} tabIndex={-1} />
     </div>
@@ -768,7 +773,7 @@ function ConversationPane({ composers, focused, view, directoryVersion, roomId, 
     <ChannelSettingsError error={jumpError === "message_unavailable"
       ? { code: jumpError, message: "conversation.originalUnavailable", diagnosis: null, connectionHelp: false }
       : jumpError ?? readErrors.get("latest")?.code ?? null} />
-    {roomId && !showResults && (unreadBelow || (history ? loadLatest || !atEnd : !loadingHistory || messages.length > 0)) &&
+    {authorized && !showResults && (unreadBelow || (history ? loadLatest || !atEnd : !waitingForHistory)) &&
       <div className="lr-floating-surface" ref={latestAction}>{unreadBelow ? newMessagesAction("arrowDown")
       : <ChannelAction icon={confirmed ? "arrowDown" : "refresh"} quiet
       label={confirmed ? t("conversation.latest") : t("conversation.load")} busy={loadingHistory} disabled={loadLatest && !available} onClick={() => {

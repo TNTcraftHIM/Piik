@@ -88,7 +88,10 @@ it("keeps the list a share's settings stand on while the App is asked again, and
     await act(async () => { answers[1].reject(new Error("portal_failed")); });
     expect(shown).toEqual({ kind: "ready", refresh: "failed", ...list("speakers") });
     await act(async () => { refresh(); });
-    await act(async () => { answers[2].resolve(list("headset")); });
+    await act(async () => { answers[2].reject(new Error("capture_worker_executable_missing")); });
+    expect(shown).toEqual({ kind: "ready", refresh: "workerMissing", ...list("speakers") });
+    await act(async () => { refresh(); });
+    await act(async () => { answers[3].resolve(list("headset")); });
     expect(shown).toEqual({ kind: "ready", ...list("headset") });
   } finally { await act(() => root.unmount()); }
 });

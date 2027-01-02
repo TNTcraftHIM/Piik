@@ -9,6 +9,7 @@ import { webRelease, webVersion } from "../../lib/release-update";
 import { tunnelLinks } from "../../lib/tunnel-links";
 import { Btn } from "./primitives";
 import { ReportProblemButton } from "./ReportProblem";
+import { browserOpening } from "../../native/activation";
 import { BrandMark } from "./BrandMark";
 
 function WebVersion({ onClick }: { onClick(): void }) {
@@ -40,15 +41,16 @@ export function HeaderControls({ diagnostics = true, appControl, helpIdentity }:
   };
   const [tunnel] = useState(tunnelLinks);
   const guide = diagnosisGuide("troubleshooting", lang);
+  const browser = browserOpening();
   const website = "https://piik.tv";
   // A page this menu links already is not repeated among the operator's.
   const operatorLinks = tunnel.links.filter(link => link.url.href !== guide && link.url.href !== website + "/");
+  const pressOnSpace = (event: KeyboardEvent<HTMLAnchorElement>) => {
+    if (event.key === " ") { event.preventDefault(); event.currentTarget.click(); }
+  };
   const menuLink = (href: string, label: string, icon: "book" | "globe", key?: number) =>
     <a key={key} role="menuitem" tabIndex={-1} className="lr-choice-menu-item" href={href}
-      target="_blank" rel="noopener noreferrer" onClick={dismiss}
-      onKeyDown={event => {
-        if (event.key === " ") { event.preventDefault(); event.currentTarget.click(); }
-      }}>
+      target="_blank" rel="noopener noreferrer" onClick={dismiss} onKeyDown={pressOnSpace}>
       <Glyph name={icon} size={16} /><span>{label}</span><span aria-hidden="true">↗</span>
     </a>;
   return <div className="lr-top-right lr-header-controls">
@@ -72,6 +74,9 @@ export function HeaderControls({ diagnostics = true, appControl, helpIdentity }:
         if (event.key === "Tab" && event.shiftKey) dismiss();
         else navigateMenu(event);
       }}>
+        {browser && <a role="menuitem" tabIndex={-1} className="lr-choice-menu-item" href={browser} onClick={dismiss} onKeyDown={pressOnSpace}>
+          <Glyph name="globe" size={16} /><span>{t("startup.openInBrowser")}</span><span aria-hidden="true">↗</span>
+        </a>}
         {menuLink(guide, t("help.troubleshooting"), "book")}
         {diagnostics && <ReportProblemButton renderTrigger={openReport =>
           <button type="button" role="menuitem" tabIndex={-1} aria-haspopup="dialog" className="lr-choice-menu-item"

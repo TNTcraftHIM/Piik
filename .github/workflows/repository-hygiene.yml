@@ -96,7 +96,7 @@ jobs:
             node --version
             "$AGENT_BROWSER_BIN" --version
             "$CHROMIUM_BIN" --version
-            sha256sum "$CARGO_TARGET_DIR/debug/examples/network_lab" crates/browser/pkg/piik_browser_bg.wasm
+            sha256sum "$CARGO_TARGET_DIR/debug/examples/network_lab" crates/browser/pkg/piik_browser_bg.wasm crates/browser/pkg/piik_writer_bg.wasm
           } | tee "$RUNNER_TEMP/channel-network/identity.log"
           sudo --preserve-env=PATH,CARGO_TARGET_DIR,AGENT_BROWSER_BIN,CHROMIUM_BIN,SOURCE_HEAD "$(command -v node)" --import tsx scripts/network-lab.ts \
             --case "$CHANNEL_NETWORK_CASE" --output "$RUNNER_TEMP/channel-network/$CHANNEL_NETWORK_CASE" 2>&1 | tee "$RUNNER_TEMP/channel-network/run.log"

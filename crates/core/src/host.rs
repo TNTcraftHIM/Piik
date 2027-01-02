@@ -546,6 +546,11 @@ impl RoomProjection {
 
     /// Each physical pair has one demand entry. A waiting delivery can use a repair trial.
     pub(crate) fn requested_pairs(&self, policy: TransitPolicy, service: Option<Uuid>) -> BTreeMap<(Uuid, Uuid), PairDemand> {
+        self.requested_pairs_with_displays(policy, service, |_, _, _| {})
+    }
+
+    pub(crate) fn requested_pairs_with_displays(&self, policy: TransitPolicy, service: Option<Uuid>,
+        mut waiting_display: impl FnMut(Uuid, Uuid, Uuid)) -> BTreeMap<(Uuid, Uuid), PairDemand> {
         let publishers: BTreeMap<_, _> = self
             .publications
             .iter()
@@ -578,6 +583,9 @@ impl RoomProjection {
                     let receivers = BTreeSet::from([receiver]);
                     let scope = crate::routes::ActivityScope::new(&helpers, &receivers);
                     let waiting = !selected.contains_key(&(*id, upstream_receiver));
+                    if waiting && upstream_receiver != receiver && !selected.contains_key(&(*id, receiver)) {
+                        waiting_display(publication.session_id, upstream_receiver, receiver);
+                    }
                     policy.media(publication.kind).path(service).request(publication.session_id, upstream_receiver, scope,
                         waiting, &mut request);
                     if !waiting

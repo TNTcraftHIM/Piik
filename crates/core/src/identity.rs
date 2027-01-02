@@ -2,6 +2,7 @@ use crate::{access::digest, wire::SnapshotForm};
 use hmac::{Hmac, Mac};
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
+use std::borrow::Cow;
 use std::collections::{BTreeMap, BTreeSet, HashMap};
 use std::ops::Bound::{Excluded, Unbounded};
 use unicode_normalization::UnicodeNormalization;
@@ -27,16 +28,23 @@ pub struct User {
 }
 
 impl User {
-    pub(crate) fn from_stored(user: StoredUser) -> Result<Self, &'static str> {
-        user.validate()?;
-        Ok(Self {
+    // A stored JSON row passes through wire::avatar during deserialization.
+    // Keep JSON failures separate from invalid identity fields.
+    #[cfg(feature = "sqlite")]
+    pub(crate) fn from_stored_json(body: &str) -> serde_json::Result<Result<Self, &'static str>> {
+        let user: StoredUser = serde_json::from_str(body)?;
+        Ok(user.validate_id_and_name().map(|()| Self::from_validated(user)))
+    }
+
+    fn from_validated(user: StoredUser) -> Self {
+        Self {
             version: profile_version(&user.name, &user.avatar),
             id: user.id,
             name: user.name,
             avatar: user.avatar,
             unlisted: user.unlisted,
             credential: user.credential,
-        })
+        }
     }
 
     pub(crate) fn stored(&self) -> StoredUser {
@@ -58,11 +66,22 @@ impl User {
         }
     }
     pub fn profile(&self) -> crate::wire::UserInfo {
+        self.profile_with(self.avatar.clone())
+    }
+    fn profile_with(&self, avatar: Option<String>) -> crate::wire::UserInfo {
         crate::wire::UserInfo {
             id: self.id,
             name: self.name.clone(),
-            avatar: self.avatar.clone(),
+            avatar,
             version: self.version.clone(),
+        }
+    }
+    fn into_profile(self) -> crate::wire::UserInfo {
+        crate::wire::UserInfo {
+            id: self.id,
+            name: self.name,
+            avatar: self.avatar,
+            version: self.version,
         }
     }
     fn changes_profile(&self, name: Option<&str>, avatar: Option<&Option<String>>) -> bool {
@@ -98,10 +117,8 @@ pub fn valid_member_name(name: &str) -> bool {
 }
 
 fn profile_version(name: &str, avatar: &Option<String>) -> String {
-    Sha256::digest(serde_json::to_vec(&(name, avatar)).expect("profile JSON"))
-        .iter()
-        .map(|byte| format!("{byte:02x}"))
-        .collect()
+    let encoded = serde_json::to_vec(&(name, avatar)).expect("profile JSON");
+    format!("{:x}", Sha256::digest(encoded))
 }
 
 #[derive(Clone, Copy, Default)]
@@ -310,13 +327,14 @@ impl Identity {
         query: Option<&str>,
         visible: Option<&BTreeSet<Uuid>>,
         store: Option<&dyn crate::Directory>,
+        omitted_avatars: Option<&mut Vec<Uuid>>,
     ) -> Result<ProfilePage, &'static str> {
         // History, mentions and grants can name people outside today's directory.
         if let Some(ids) = ids {
             if ids.len() > PROFILE_PAGE_SIZE || after.is_some() || query.is_some() {
                 return Err("invalid_profile_query");
             }
-            let profiles = self.lookup(ids.iter().copied().collect::<BTreeSet<_>>(), store)?;
+            let profiles = self.lookup(ids.iter().copied().collect::<BTreeSet<_>>(), store, omitted_avatars)?;
             let total = profiles.len();
             return Ok((profiles, total, None));
         }
@@ -344,20 +362,32 @@ impl Identity {
             }
         }
         let next = page.ids.last().copied().filter(|_| page.more);
-        let profiles = self.lookup(page.ids, store)?;
+        let profiles = self.lookup(page.ids, store, omitted_avatars)?;
         Ok((profiles, page.known_total.unwrap_or(page.total), next))
     }
 
     fn lookup(
         &self, ids: impl IntoIterator<Item = Uuid>, store: Option<&dyn crate::Directory>,
+        mut omitted_avatars: Option<&mut Vec<Uuid>>,
     ) -> Result<Vec<crate::wire::UserInfo>, &'static str> {
         let mut profiles = Vec::new();
         for id in ids {
-            if let Some(user) = self.users.get(&id) {
-                profiles.push(user.profile());
+            // Cold rows still need their full validation and version. Avoid
+            // cloning the picture of a resident member just to discard it.
+            let user = if let Some(user) = self.users.get(&id) {
+                Cow::Borrowed(user)
             } else if let Some(store) = store {
-                if let Some(user) = store.member(id)? { profiles.push(user.profile()); }
-            }
+                let Some(user) = store.member(id)? else { continue };
+                Cow::Owned(user)
+            } else { continue };
+            profiles.push(match (user, &mut omitted_avatars) {
+                (user, Some(omitted)) => {
+                    if user.avatar.is_some() { omitted.push(user.id); }
+                    user.profile_with(None)
+                }
+                (Cow::Borrowed(user), None) => user.profile(),
+                (Cow::Owned(user), None) => user.into_profile(),
+            });
         }
         Ok(profiles)
     }
@@ -614,7 +644,8 @@ impl Identity {
             if user.id == owner_id && user.unlisted {
                 return Err("invalid_state");
             }
-            let user = User::from_stored(user)?;
+            user.validate()?;
+            let user = User::from_validated(user);
             if restored.insert(user.id, user).is_some() {
                 return Err("invalid_state");
             }
@@ -670,14 +701,16 @@ pub struct StoredUser {
 }
 
 impl StoredUser {
+    fn validate_id_and_name(&self) -> Result<(), &'static str> {
+        if self.id.is_nil() || !valid_member_name(&self.name) {
+            return Err("invalid_state");
+        }
+        Ok(())
+    }
+
     pub fn validate(&self) -> Result<(), &'static str> {
-        if self.id.is_nil()
-            || !valid_member_name(&self.name)
-            || self
-                .avatar
-                .as_deref()
-                .is_some_and(|image| !crate::wire::identity_image(image))
-        {
+        self.validate_id_and_name()?;
+        if self.avatar.as_deref().is_some_and(|image| !crate::wire::identity_image(image)) {
             return Err("invalid_state");
         }
         Ok(())
@@ -1079,7 +1112,7 @@ mod tests {
         }).collect();
         identity.restore_users(identity.owner_id, users).unwrap();
         let visible = (0..last).map(Uuid::from_u128).collect();
-        let page = |after| identity.profiles(None, after, Some(" CAF\u{c9} "), Some(&visible), None).unwrap();
+        let page = |after| identity.profiles(None, after, Some(" CAF\u{c9} "), Some(&visible), None, None).unwrap();
         let (profiles, total, next) = page(None);
         assert_eq!(total, PROFILE_PAGE_SIZE + 1);
         assert_eq!(profiles.len(), PROFILE_PAGE_SIZE);

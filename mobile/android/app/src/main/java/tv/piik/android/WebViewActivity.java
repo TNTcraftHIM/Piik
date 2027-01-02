@@ -2,6 +2,8 @@ package tv.piik.android;
 
 import android.Manifest;
 import android.app.Activity;
+import android.app.AlertDialog;
+import android.content.ActivityNotFoundException;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
@@ -19,6 +21,7 @@ import android.view.WindowManager;
 import android.widget.Button;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -26,11 +29,13 @@ public final class WebViewActivity extends Activity {
   private static final int NOTIFICATIONS = 13;
   private static final int SAVE_DOCUMENT = 18;
   private static final int FILE_PICKER = 40;
+  private static final int FIRST_WEB_MEDIA = 42;
   static WebViewActivity current;
 
   // The picker result outlives the WebView document that requested it.
   private boolean savePending;
   private boolean filePickerPending;
+  private int nextWebMedia = FIRST_WEB_MEDIA;
   private WebViewDownloads saveOwner;
   private Runnable unregisterBack = () -> {};
   private FrameLayout root;
@@ -83,12 +88,13 @@ public final class WebViewActivity extends Activity {
     root.addView(content, new FrameLayout.LayoutParams(-1, -1));
     root.addView(fullscreenHost, new FrameLayout.LayoutParams(-1, -1));
     setContentView(root);
-    showStatus(R.string.preparing, 0, null);
+    showStatus(R.string.preparing);
 
     if (state != null) {
       notificationRequest = state.getBoolean("notificationRequest");
       savePending = state.getBoolean("savePending");
       filePickerPending = state.getBoolean("filePickerPending");
+      nextWebMedia = state.getInt("nextWebMedia", FIRST_WEB_MEDIA);
       history = (RetainedHistory) getLastNonConfigurationInstance();
     } else if (Build.VERSION.SDK_INT >= 33
         && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -158,6 +164,7 @@ public final class WebViewActivity extends Activity {
     state.putBoolean("notificationRequest", notificationRequest);
     state.putBoolean("savePending", savePending);
     state.putBoolean("filePickerPending", filePickerPending);
+    state.putInt("nextWebMedia", nextWebMedia);
 
     super.onSaveInstanceState(state);
   }
@@ -172,9 +179,13 @@ public final class WebViewActivity extends Activity {
   }
 
   boolean isVisibleFor(NativeRuntime runtime) {
+    return loadedRuntime == runtime && canUseRuntime(runtime);
+  }
+
+  private boolean canUseRuntime(NativeRuntime runtime) {
     AppRuntimeService service = AppRuntimeService.instance;
-    return current == this && visible && !isFinishing() && loadedRuntime == runtime &&
-        service != null && service.runtime == runtime && service.failure == null;
+    return current == this && visible && !isFinishing() && runtime != null &&
+        service != null && service.runtime == runtime && service.failure == null && !runtime.stopped.isDone();
   }
 
   void stopFromNotification(NativeRuntime runtime) {
@@ -191,7 +202,7 @@ public final class WebViewActivity extends Activity {
       closeBrowser();
       View failure = RuntimeFailureView.create(this, service.failure, () -> {
         if (AppRuntimeService.instance == service) stopService(new Intent(this, AppRuntimeService.class));
-        showStatus(R.string.preparing, 0, null);
+        showStatus(R.string.preparing);
         startRuntime();
       });
       content.removeAllViews();
@@ -202,7 +213,7 @@ public final class WebViewActivity extends Activity {
     if (runtime == null || loadedRuntime == runtime) return;
     closeBrowser();
     try {
-      browser = new AppWebView(this, content, fullscreenHost, runtime, this::webViewFailed);
+      browser = new AppWebView(this, content, fullscreenHost, runtime, () -> webViewFailed(runtime));
       browser.open(runtime.entryURL(), history != null && history.runtime() == runtime ? history.state() : null);
       history = null;
       loadedRuntime = runtime;
@@ -210,16 +221,45 @@ public final class WebViewActivity extends Activity {
     } catch (RuntimeException error) {
       android.util.Log.e("PiikWebView", "WebView unavailable", error);
       NativeRuntime.nativeWebViewExited("workspace", "webview_unavailable");
-      webViewFailed();
+      webViewFailed(runtime);
     }
   }
 
-  private void webViewFailed() {
-    closeBrowser();
-    showStatus(R.string.webview_unavailable, R.string.webview_retry, this::startRuntime);
+  void openBrowser(Uri target) {
+    try {
+      startActivity(new Intent(Intent.ACTION_VIEW, target)
+          .addCategory(Intent.CATEGORY_BROWSABLE));
+    } catch (ActivityNotFoundException ignored) {
+      new AlertDialog.Builder(this).setMessage(NativeStrings.of(this).getText(R.string.no_browser))
+          .setPositiveButton(android.R.string.ok, null).show();
+    }
   }
 
-  private void showStatus(int message, int action, Runnable callback) {
+  private void webViewFailed(NativeRuntime runtime) {
+    // A dead renderer cannot supply a current page. Retire its history before retrying.
+    history = null;
+    closeBrowser();
+    LinearLayout status = showStatus(R.string.webview_unavailable);
+    addAction(status, R.string.webview_retry, this::startRuntime);
+    if (!canUseRuntime(runtime)) return;
+    String target = runtime.browserPage(runtime.entryURL());
+    if (target != null) {
+      addAction(status, R.string.webview_open_browser, () -> {
+        if (status.isAttachedToWindow() && canUseRuntime(runtime)) {
+          openBrowser(Uri.parse(target));
+        }
+      });
+    }
+  }
+
+  private void addAction(LinearLayout status, int label, Runnable action) {
+    Button button = new Button(this);
+    button.setText(NativeStrings.of(this).getText(label));
+    button.setOnClickListener(view -> action.run());
+    status.addView(button);
+  }
+
+  private LinearLayout showStatus(int message) {
     LinearLayout status = new LinearLayout(this);
     status.setGravity(Gravity.CENTER_HORIZONTAL);
     status.setOrientation(LinearLayout.VERTICAL);
@@ -229,14 +269,11 @@ public final class WebViewActivity extends Activity {
     TextView text = new TextView(this);
     text.setText(strings.getText(message));
     status.addView(text);
-    if (callback != null) {
-      Button button = new Button(this);
-      button.setText(strings.getText(action));
-      button.setOnClickListener(view -> callback.run());
-      status.addView(button);
-    }
+    ScrollView scroll = new ScrollView(this);
+    scroll.addView(status);
     content.removeAllViews();
-    content.addView(status, new FrameLayout.LayoutParams(-1, -1));
+    content.addView(scroll, new FrameLayout.LayoutParams(-1, -1));
+    return status;
   }
 
   @Override
@@ -248,6 +285,13 @@ public final class WebViewActivity extends Activity {
     } else if (browser != null) {
       browser.onRequestPermissionsResult(request);
     }
+  }
+
+  // Only the next code survives recreation. The request belongs to its WebView.
+  int nextWebMediaRequest() {
+    int code = nextWebMedia;
+    nextWebMedia = code == 0xffff ? FIRST_WEB_MEDIA : code + 1;
+    return code;
   }
 
   // The Android result can outlive the requesting WebView, including Activity recreation.

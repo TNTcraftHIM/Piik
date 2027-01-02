@@ -1088,6 +1088,9 @@ async fn run(
     let (service_exited, mut service_done) = oneshot::channel::<()>();
     let lan_trust = https.as_ref().map(|lan| (lan.origin().to_owned(), lan.certificate.clone()));
     let service_domain = domain.clone().with_restores(commands);
+    // Let tests drop a real PUT handler without relying on TCP disconnect timing.
+    #[cfg(test)]
+    let ready = Ready { domain: service_domain.clone(), ..ready };
     let router = service_domain.channel_router(routes);
     {
         let routes = router.clone();
@@ -1256,7 +1259,7 @@ async fn run(
                     let _ = taken.send(());
                 }
             }
-            Some(request) = restores.recv() => {
+            Some(mut request) = restores.recv() => {
                 if request.result.is_closed() { continue; }
                 if !domain.is_owner_credential(&request.credential).await {
                     let _ = request.result.send(Err("forbidden".into()));
@@ -1270,16 +1273,27 @@ async fn run(
                 // when the restored identity requires a fresh registration check.
                 let rebind = tunnel_server.as_ref()
                     .filter(|_| request.metadata.state.identity() != domain.identity());
+                // After detach or host retirement the service owns completion,
+                // even if the caller stops waiting for the reply.
                 if rebind.is_some() {
+                    if request.result.is_closed() { continue; }
                     app.tunnel.detach().await;
                 }
                 // Keep host creation exclusive through shutdown and replacement;
                 // ordinary registry reads do not wait for Native retirement.
-                let creation = app.host_creation.write().await;
-                let (restart, hosts): (Vec<_>, Vec<_>) = app.registry.lock().await
+                let (creation, mut registry) = tokio::select! {
+                    biased;
+                    _ = request.result.closed(), if rebind.is_none() => continue,
+                    locks = async {
+                        let creation = app.host_creation.write().await;
+                        (creation, app.registry.lock().await)
+                    } => locks,
+                };
+                let (restart, hosts): (Vec<_>, Vec<_>) = registry
                     .take_domain_hosts(&domain)
                     .map(|(key, host)| ((key, host.credential.clone()), host))
                     .unzip();
+                drop(registry);
                 stop_hosts(hosts).await;
                 let result = domain.restore(request.metadata, request.credential).await;
                 drop(creation);
@@ -2162,7 +2176,11 @@ mod tests {
         };
         use uuid::Uuid;
 
-        for (reject, tunnel) in [(false, false), (true, false), (false, true), (true, true)] {
+        enum Cancel { SameChannel, AfterDetach }
+        for (reject, tunnel, cancel) in [
+            (false, false, None), (true, false, None), (false, true, None), (true, true, None),
+            (false, true, Some(Cancel::SameChannel)), (false, true, Some(Cancel::AfterDetach)),
+        ] {
             let _ = rustls::crypto::ring::default_provider().install_default();
             let data = tempfile::tempdir().unwrap();
             std::fs::write(
@@ -2258,6 +2276,12 @@ mod tests {
             else {
                 panic!("domain backup expected")
             };
+            let replacement = matches!(cancel, Some(Cancel::AfterDetach)).then(Uuid::new_v4);
+            if let Some(id) = replacement {
+                let mut different = serde_json::to_value(metadata).unwrap();
+                different["state"]["id"] = json!(id);
+                metadata = serde_json::from_value(different).unwrap();
+            }
             metadata.owner_key = "restored-owner".into();
             let mut archive = vec![];
             piik_native::backup::write_domain(&metadata, &mut archive).unwrap();
@@ -2293,6 +2317,63 @@ mod tests {
                 );
                 registry.permission(&origin).unwrap().clone()
             };
+            if cancel.is_some() {
+                use tower::ServiceExt;
+                let put = || {
+                    let request = axum::http::Request::put("/channel/backup")
+                        .header("Authorization", format!("Bearer {credential}"))
+                        .header("Content-Type", "application/zip")
+                        .body(axum::body::Body::from(archive.clone())).unwrap();
+                    tokio::spawn(domain.channel_router(axum::Router::new()).oneshot(request))
+                };
+                tokio::time::timeout(Duration::from_secs(5), async {
+                    let blocker = app.host_creation.read().await;
+                    let early = put();
+                    // Tokio queues new readers behind the waiting writer.
+                    while app.host_creation.try_read().is_ok() { tokio::task::yield_now().await; }
+                    early.abort();
+                    assert!(early.await.unwrap_err().is_cancelled());
+                    if let Some(id) = replacement {
+                        // Detach precedes the queued writer. Losing this local PUT
+                        // cannot leave the tunnel detached or reuse the previous key.
+                        assert!(publication.borrow().is_none());
+                        assert_eq!(app.registry.lock().await.hosts.len(), 1);
+                        assert_ne!(domain.identity().0, id);
+                        drop(blocker);
+                        entered.await.unwrap();
+                        assert_eq!(domain.owner_key(), owner_key);
+                        release.send(()).unwrap();
+                        let mut publication = publication;
+                        let rebound = publication.wait_for(|view| view.as_ref().is_some_and(|v| {
+                            let status = v.snapshot();
+                            status["state"] == "unavailable" && status["reason"] == "credential"
+                        })).await.unwrap();
+                        assert!(rebound.as_ref().unwrap().snapshot().get("url").is_none());
+                        assert_eq!(domain.identity().0, id);
+                        assert_eq!(domain.owner_key(), "restored-owner");
+                        assert!(domain.invitation_origin().is_none());
+                        return;
+                    }
+                    drop(app.host_creation.read().await);
+                    drop(blocker);
+                    assert_eq!(app.registry.lock().await.hosts.len(), 1);
+                    assert_eq!(domain.owner_key(), owner_key);
+
+                    // A second PUT proves scratch was released. Once Native has
+                    // observed stop, losing the reply must not strand the host.
+                    let late = put();
+                    entered.await.unwrap();
+                    late.abort();
+                    assert!(late.await.unwrap_err().is_cancelled());
+                    release.send(()).unwrap();
+                    drop(app.host_creation.read().await);
+                    assert_eq!(domain.owner_key(), "restored-owner");
+                    assert!(!publication.has_changed().unwrap());
+                }).await.expect("restore cancellation boundary");
+                drop(socket);
+                app.shutdown().await;
+                continue;
+            }
             let restore = tokio::spawn(async move {
                 client
                     .put(backup_url)

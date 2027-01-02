@@ -13,34 +13,11 @@ import { shareTitleKey, shareTitles } from "../presentation";
 import { channelErrorCopy } from "../../ui/error-presentation";
 import { ChannelSettingsActions, ChannelSettingsDialog } from "./ChannelSettingsDialog";
 import { OpenedPageAddress, PageVideoChoice } from "./OpenedWatchPage";
+import { dismissWatchSource } from "./use-watch-source-dialog";
 import { useSettingsAction, type SettingsAction } from "../../ui/use-settings-action";
-import { completeWatchURL, hasUnsupportedWatchScheme, readableRoom, watchEntryURL } from "../protocol";
-import { MAX_WATCH_URL_BYTES } from "../../../shared/core-limits";
+import { completeWatchURL, hasUnsupportedWatchScheme, parseWatchAddress, readableRoom } from "../protocol";
 import "./channel-share-control.css";
 import { CaptureSourceCard } from "../../components/living/CaptureSourceCard";
-
-/** The room page shows one source dialog, opened here or from a published App webpage. */
-export function useWatchSourceDialog(cancelSelection: ChannelController["cancelScreenSelection"], selectRoom: (id: string) => void) {
-  const [watchSource, setWatchSource] = useState<{ roomId: string; target: SourceTarget; address: string; onOtherSources?(): void } | null>(null);
-  // An address left to connect the App first is there again when the dialog next opens.
-  const keptAddress = useRef("");
-  const openWatchSource = (roomId: string, target: SourceTarget, onOtherSources?: () => void) => {
-    if (watchSource && sourceActionKey(watchSource.roomId, watchSource.target) !== sourceActionKey(roomId, target))
-      void cancelSelection(watchSource.roomId, watchSource.target).catch(() => {});
-    setWatchSource({ roomId, target, address: keptAddress.current, onOtherSources });
-    keptAddress.current = "";
-  };
-  const requested = useEffectEvent((event: Event) => {
-    const { roomId, activityId } = (event as CustomEvent<{ roomId: string; activityId: string }>).detail;
-    selectRoom(roomId);
-    openWatchSource(roomId, { kind: "watch", id: activityId });
-  });
-  useEffect(() => {
-    window.addEventListener("piik-watch-source-picker", requested);
-    return () => window.removeEventListener("piik-watch-source-picker", requested);
-  }, []);
-  return { watchSource, setWatchSource, openWatchSource, keepAddress: (address: string) => { keptAddress.current = address; } };
-}
 
 export function WatchSourceDialog({ channel, roomId, target, address = "", operationOwner, onConnectApp, onOtherSources, onAddInterrupted, onClose }: {
   channel: ChannelController; roomId: string; target: SourceTarget;
@@ -71,11 +48,12 @@ export function WatchSourceDialog({ channel, roomId, target, address = "", opera
   const confirmLabel = replacing ? "watch.switchVideo" : "watch.startVideo";
   const preview = channel.watchPreview(roomId, target);
   const closeAfterPublish = () => { if (!channel.watchPreview(roomId, target) && !channel.watchPage(roomId, target)?.watchSources) onClose(); };
-  const mediaURL = watchEntryURL(url);
-  const validURL = mediaURL !== null;
+  const parsed = parseWatchAddress(url);
+  const tooLong = parsed === "too_long";
+  const mediaURL = tooLong ? null : parsed;
   const resolvedURL = mediaURL?.href ?? url.trim();
-  const unsupportedScheme = !validURL && hasUnsupportedWatchScheme(url);
-  const invalidURL = unsupportedScheme || error === "invalid_watch_url";
+  const blockedAddress = tooLong || (!mediaURL && hasUnsupportedWatchScheme(url));
+  const invalidURL = blockedAddress || error === "invalid_watch_url";
   const addressKind = mediaURL && watchEntry(mediaURL, channel.pagePlayer);
   // An address that is neither a file nor a supported player may be a webpage, which only the App can open.
   const maybePage = !!mediaURL && !channel.pagePlayer && watchEntry(mediaURL, true) === "page";
@@ -227,11 +205,7 @@ export function WatchSourceDialog({ channel, roomId, target, address = "", opera
   const localFile = preview?.localFile;
   // What is wrong with the address stands at its field.
   const failure = invalidURL || unplayable ? undefined : channelErrorCopy(error ?? pageSources?.error);
-  const close = () => {
-    if (channel.sourceSelectionCommitting(roomId, target)) return;
-    if (busy || page || preview) void channel.cancelScreenSelection(roomId, target).catch(() => {});
-    onClose();
-  };
+  const close = () => dismissWatchSource({ channel, roomId, target, onClose });
   return <ChannelSettingsDialog compact className="c3-watch-source-dialog" title={t(replacing ? "watch.switchVideo" : "watch.start")} caption={currentName ? t("watch.currentlySharing", { name: currentName }) : readableRoom(channel.state?.channel.rooms, roomId)?.name} error={failure} onClose={close} closeDisabled={committing}>
     {committing && <p className="c3-share-commit-status" role="status">{joinCompleteSentences(lang, [t(replacing ? "screen.switchingSource" : "screen.startingShare"), t("screen.commitSubmitted")])}</p>}
     {preview?.presentation?.kind === "embed" ? <WatchEmbedPreview media={preview} busy={busy} committing={committing} lead={changeAddress}
@@ -318,7 +292,7 @@ export function WatchSourceDialog({ channel, roomId, target, address = "", opera
       <p>{t("watch.urlHelp")}</p>
       <CaptureSourceCard title={t("watch.file.choose")} description={t("watch.file.help")} action={t("watch.file.choose")}
         icon="arrowUp" disabled={busy} onSelect={() => fileInput.current?.click()} />
-      <input ref={fileInput} type="file" accept="video/mp4,video/x-m4v,video/webm,.mp4,.m4v,.webm" hidden onChange={event => {
+      <input ref={fileInput} type="file" accept="video/mp4,video/x-m4v,video/quicktime,video/webm,.mp4,.m4v,.mov,.webm" hidden onChange={event => {
         chooseFile(event.currentTarget.files?.[0]);
         event.currentTarget.value = "";
       }} />
@@ -327,12 +301,12 @@ export function WatchSourceDialog({ channel, roomId, target, address = "", opera
           void run(() => channel.chooseCurrentWatchPage(roomId, currentWatch.id));
         }} />}
       <label className="c3-external-input-field">{t("watch.url")}<span className="lr-input">
-        <input ref={addressInput} inputMode="url" dir="ltr" autoCapitalize="none" spellCheck={false} required maxLength={MAX_WATCH_URL_BYTES} value={url} placeholder="https://example.com/video.mp4" disabled={busy}
+        <input ref={addressInput} inputMode="url" dir="ltr" autoCapitalize="none" spellCheck={false} required value={url} placeholder="https://example.com/video.mp4" disabled={busy}
           aria-invalid={invalidURL || unplayable || undefined} aria-describedby={invalidURL || pageHint ? `${addressForm}-url-note` : undefined}
           onBlur={() => { const completed = completeWatchURL(url); if (completed !== url) setURL(completed); }}
           onChange={event => { clearError(); setURL(event.target.value); }} autoComplete="off" />
       </span></label>
-      {invalidURL ? <p id={`${addressForm}-url-note`} className="c3-settings-error" role="alert">{t("client.bookmarks.invalidAddress")}</p>
+      {invalidURL ? <p id={`${addressForm}-url-note`} className="c3-settings-error" role="alert">{t(tooLong ? "watch.urlTooLong" : "client.bookmarks.invalidAddress")}</p>
         : pageHint && <p id={`${addressForm}-url-note`} className={`c3-diagnosis-app${unplayable ? " c3-settings-error" : ""}`} role={unplayable ? "alert" : undefined}>
           {t(pageHint)}{onConnectApp && <>{" "}
             <button type="button" onClick={event => {
@@ -349,7 +323,7 @@ export function WatchSourceDialog({ channel, roomId, target, address = "", opera
         <Btn icon="x" quiet title="common.cancel" cap="common.cancel" disabled={committing} onClick={close} />
         <Btn type="submit" form={addressForm} icon={retryAddress ? "refresh" : "play"} tone="primary"
           title={addressAction} cap={addressAction}
-          busy={busy && !retryAddress} disabled={busy ? !retryAddress : !url.trim() || unsupportedScheme} />
+          busy={busy && !retryAddress} disabled={busy ? !retryAddress : !url.trim() || blockedAddress} />
       </ChannelSettingsActions>
     </form>}
   </ChannelSettingsDialog>;

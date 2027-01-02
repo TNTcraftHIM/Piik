@@ -560,24 +560,23 @@ impl Authority {
                 }
                 return effects;
             }
-            Command::Profiles { ids, after, query } => {
-                match request
-                    .request_id
-                    .clone()
-                    .ok_or("invalid_request_id")
-                    .and_then(|request_id| {
-                        let presence = if ids.is_none() { self.channel.presence(session_id) } else { None };
-                        self.channel
-                            .identity
-                            .profiles(ids.as_deref(), *after, query.as_deref(), presence.as_ref().map(|p| &p.users), store)
-                            .map(|(profiles, total, next_cursor)| Event::Reply {
-                                request_id,
-                                room_id: None,
-                                result: ReplyResult::Profiles { profiles, total, next_cursor },
-                            })
-                    }) {
-                    Ok(event) => effects.events.push((connection, event)),
-                    Err(code) => Self::error(connection, request.request_id, code, &mut effects),
+            Command::Profiles { ids, after, query, omit_avatars } => {
+                let Some(request_id) = request.request_id else {
+                    Self::error(connection, None, "invalid_request_id", &mut effects);
+                    return effects;
+                };
+                let presence = if ids.is_none() { self.channel.presence(session_id) } else { None };
+                let mut omitted_avatars = Vec::new();
+                match self.channel.identity.profiles(
+                    ids.as_deref(), *after, query.as_deref(), presence.as_ref().map(|p| &p.users),
+                    store, omit_avatars.then_some(&mut omitted_avatars),
+                ) {
+                    Ok((profiles, total, next_cursor)) => effects.events.push((connection, Event::Reply {
+                        request_id,
+                        room_id: None,
+                        result: ReplyResult::Profiles { profiles, total, next_cursor, omitted_avatars },
+                    })),
+                    Err(code) => Self::error(connection, Some(request_id), code, &mut effects),
                 }
                 return effects;
             }
@@ -838,7 +837,7 @@ impl Authority {
             let service = self.channel.service_transit;
             let snapshot_form = self.channel.identity.sessions[&session_id].snapshot_form;
             let retired = self.channel.retire_sessions(&[session_id], now);
-            self.sync_after_connection_change(&mut effects, HostSync::Retired, false, service, now);
+            self.sync_after_connection_change(&mut effects, HostSync::Retired(retired.sync), false, service, now);
             // A reader must see the writer's binding retire before settling work issued on it.
             self.broadcast_presence(None, retired.recipients, &mut effects);
             for (room, reply) in retired.replies {
@@ -915,7 +914,7 @@ impl Authority {
             for (room, reply) in retired.replies {
                 self.room_reply(&room, reply, &mut effects);
             }
-            self.sync_after_connection_change(&mut effects, HostSync::Retired, false, service, now);
+            self.sync_after_connection_change(&mut effects, HostSync::Retired(retired.sync), false, service, now);
             retired.recipients
         });
         let retried = self.channel.retry_due_connections(now);
@@ -934,11 +933,16 @@ impl Authority {
             (None, channel::BroadcastScope::None) => {}
         }
         let mut replies = Vec::new();
-        let mut sync = Vec::new();
+        let mut writers = Vec::new();
         let mut due = Vec::new();
         for (id, room) in &mut self.channel.remote {
-            if room.binding_mut().is_some_and(|binding| binding.expire_requests(now, id, &mut replies)) {
-                sync.push(id.clone());
+            if let Some(binding) = room.binding_mut() {
+                let full = !binding.accepts_request();
+                let sync = binding.expire_requests(now, id, &mut replies);
+                // Covered requests can free admission without another writer turn.
+                if sync || (full && binding.accepts_request()) {
+                    writers.push((id.clone(), sync));
+                }
             }
             if room.projection().and_then(|p| p.next_route_deadline).is_some_and(|deadline| deadline <= now) {
                 due.push(id.clone());
@@ -947,8 +951,13 @@ impl Authority {
         for (id, reply) in replies {
             self.room_reply(&id, reply, &mut effects);
         }
-        for id in sync {
-            if let Ok((session, event)) = self.channel.host_input(&id, host::HostAction::Sync, now) {
+        for (id, sync) in writers {
+            if sync {
+                if let Ok((session, event)) = self.channel.host_input(&id, host::HostAction::Sync, now) {
+                    self.deliver(session, event, &mut effects);
+                }
+            }
+            for (session, event) in self.channel.replay_media_reports(&id, now) {
                 self.deliver(session, event, &mut effects);
             }
         }

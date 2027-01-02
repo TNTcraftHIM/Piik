@@ -1,5 +1,5 @@
 import { waitForConnectionOperation } from "../webrtc/connection-operation";
-import { debugError, debugEvent } from "../lib/debug";
+import { debugError, debugEvent, debugOperation } from "../lib/debug";
 import type { ChannelConversation } from "./conversation";
 import { readableRoom, refusesReading, replyType, type ChannelCommand, type ChannelEvent, type ChannelRequest, type ChannelSnapshot, type ConversationReply, type DomainReplyResult, type WriterReply } from "./protocol";
 import type { RoomReading } from "./room-reading";
@@ -64,9 +64,28 @@ export class ChannelRequests {
     return room?.available ? room.delivery?.bindingId : undefined;
   }
 
+  // Sample once per connection, from a prepared chat request through admission and runtime loading to its reply.
+  private readonly sampledChats = new WeakSet<WebSocket>();
+
   // Each settled reply is checked against its command, which the compiler cannot follow through the waiting map.
-  request = ((command, options) => this.send(command, options)) as ChannelRequest;
-  private async send(command: ChannelCommand, { roomId = this.commandRoom(command), signal, bindingId, begin, liveness, receive }: Parameters<ChannelRequest>[1] = {}) {
+  request = ((command, options) => {
+    const socket = command.type === "chat" && this.session.socket();
+    if (!socket || this.sampledChats.has(socket)) return this.send(command, options);
+    this.sampledChats.add(socket);
+    const started = performance.now(), finish = debugOperation("channel", "first-chat");
+    let sent: number | undefined;
+    const request = this.send(command, options, () => { sent = performance.now(); });
+    const settle = (confirmed: boolean) => {
+      const end = performance.now();
+      if (sent === undefined) finish("unsent", { queueMs: end - started });
+      else finish(confirmed ? "confirmed" : "unconfirmed", { queueMs: sent - started, replyMs: end - sent });
+    };
+    // Observe only this request. Return the original promise without another awaited step.
+    void request.then(() => settle(true), () => settle(false));
+    return request;
+  }) as ChannelRequest;
+  private async send(command: ChannelCommand, { roomId = this.commandRoom(command), signal, bindingId, begin, liveness, receive }: Parameters<ChannelRequest>[1] = {},
+    sent?: () => void) {
     const reading = roomId ? this.session.reading().get(roomId) : undefined, socket = this.session.socket();
     const conversation = conversationRequest(command);
     const expectedBinding = conversation ? bindingId ?? this.binding(roomId) : undefined;
@@ -111,6 +130,7 @@ export class ChannelRequests {
       signal?.addEventListener("abort", abort, { once: true });
       // A conversation command leaves once the room runtime has loaded, and only then does its writer have to answer.
       if (conversation) void this.session.conversation().send(conversation.command, requestId, expectedBinding).then(() => {
+        sent?.();
         if (this.requests.has(requestId)) expire();
       }, error => {
         if (!this.retire(requestId)) return;

@@ -26,7 +26,7 @@ const frame = (live: typeof a[], watching = live.map(s => s.id), away: string[] 
   sessionId: "viewer", profiles: new Map(), ownedScreens: new Set(), pending: new Set(),
   receiveStage: () => undefined, shareTargets: () => [],
   state: { channel: { id: "site", rooms: rooms.map(room => away.includes(room.id) ? { ...room, available: false, historyLineage: undefined } : room) },
-    users: [], publications: live, subscriptions: watching, watchActivities: [], watchSubscriptions: [] },
+    users: [], sessions: live.map(source => ({ id: source.sessionId })), publications: live, subscriptions: watching, watchActivities: [], watchSubscriptions: [] },
 } as unknown as ChannelController);
 const withVideos = (videos: WatchActivity[], joined: string[] = []) => {
   const channel = frame([]);
@@ -57,6 +57,23 @@ test("two waits update independently", () => {
   expect(tiles(show(frame([a], ["A"], ["two"])))).toEqual(["A", "X:room away"]);
   following.expireRoomRecovery(new Set(["one"]));
   expect(tiles(show(gone))).toEqual(["X:room away"]);
+});
+
+test("only a new screen from the same person in the same room ends the wait for a departed session", () => {
+  const { show, following } = followedPage();
+  const next = { ...a, id: "new", sessionId: "other-device" };
+  show(frame([a]));
+  following.awaitRooms();
+  expect(tiles(show(frame([])))).toEqual(["A:waiting"]);
+  for (const other of [
+    { ...next, sessionId: a.sessionId },
+    { ...next, userId: "someone-else" },
+    { ...next, roomId: "two" },
+    { ...next, predecessor: { kind: "screen" as const, id: "sibling" } },
+  ]) expect(tiles(show(frame([other], [])))).toEqual(["A:waiting"]);
+  expect(tiles(show(frame([next], [])))).toEqual(["A:ended"]);
+  const returned = { ...next, id: "returned", predecessor: { kind: "screen", id: "A" } };
+  expect(tiles(show(frame([returned], [])))).toEqual(["returned"]);
 });
 
 test("an ended share leaves the stage to a live picture and is still followed", () => {

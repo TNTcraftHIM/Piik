@@ -168,6 +168,11 @@ async fn write(
                 (_, Some(au)) => pending = au,
             }
             changed.await;
+            // The unread chain can replace a blocked delta. Keep an IDR until
+            // admitted: the packetizer may reject its oversized successor.
+            if let (Some((_, false)), Reader::Video(input, _)) = (&feed, &reader.2) {
+                if input.queued_ordinary_keyframe() { break; }
+            }
         }
         Ok(())
     };
@@ -897,7 +902,8 @@ mod delivery_tests {
             let len = packets.iter().map(|packet| packet.payload.len()).sum::<usize>();
             assert!(len > 0);
             if bytes == idr { payload += len as u64; }
-            totals.record(&codec.mime_type, keyframe, sender.dimensions, len);
+            totals.record(&codec.mime_type, keyframe, sender.dimensions, len, ms);
+            assert_eq!(totals.first_elapsed_ms, Some(490));
             assert_eq!((totals.confirmed, totals.adjacent_pairs, totals.payload_bytes), (confirmed, pairs, payload));
         }
         Ok(())

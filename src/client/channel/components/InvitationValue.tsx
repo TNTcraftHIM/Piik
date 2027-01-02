@@ -1,4 +1,4 @@
-import { useEffect, useId, useRef, useState, type ReactNode } from "react";
+import { useId, useState, type ReactNode } from "react";
 import { Btn } from "../../components/living/primitives";
 import { Glyph, type GlyphName } from "../../ui/icons";
 import { useCopy } from "../../ui/copy";
@@ -11,12 +11,11 @@ import "./invitation-value.css";
 /** One value to give a friend: its name, then the value and the button that copies it on one row, the row Join a
  *  room takes it in. The invitation's link is the card's main action; another value copies in the tonal style.
  *  On a phone the link also goes straight to another app, through the system's own sheet.
- *  Until the value exists its row waits in place, so nothing moves when it arrives. A value made on request waits
- *  behind the same button, so the row needs no second control: a reveal with a label of its own shows the value first
- *  and copies it after, and one without is the copy itself, which goes on once the value is there. */
+ *  Until the value exists its row waits in place, so nothing moves when it arrives. A value shown on request waits
+ *  behind the same button, which shows it first and copies it after, so the row needs no second control. */
 export function InvitationValue({ label, glyph, value, text = value, placeholder, copyLabel, reveal, primary = false, className, action, children }: {
   label: string; glyph: GlyphName; value?: string; text?: string; placeholder?: string; copyLabel: string;
-  reveal?: { label?: string; busy: boolean; run(): void };
+  reveal?: { label: string; busy: boolean; run(): void };
   primary?: boolean; className?: string; action?: ReactNode; children?: ReactNode;
 }) {
   const { t } = useCopy();
@@ -36,16 +35,9 @@ export function InvitationValue({ label, glyph, value, text = value, placeholder
   const copied = feedback === "copy" && clipboard.status === "copied", failed = feedback === "copy" && clipboard.status === "failed";
   const shareFailed = feedback === "share" && share.error;
   const revealing = value === undefined ? reveal : undefined;
-  const copyAwaits = useRef(false);
-  useEffect(() => {
-    if (!value || !copyAwaits.current) return;
-    copyAwaits.current = false;
-    clipboard.copy();
-  }, [value]);
-  const button = revealing?.label ? { icon: "eye" as const, label: revealing.label, cap: t("common.show"), onClick: revealing.run }
+  const button = revealing ? { icon: "eye" as const, label: revealing.label, cap: t("common.show"), onClick: revealing.run }
     : { icon: copied ? "check" as const : failed ? "alert" as const : "copy" as const, label: copied ? t("common.copied") : copyLabel,
-      cap: copied ? t("common.copied") : t("common.copy"),
-      onClick: revealing ? () => { copyAwaits.current = true; revealing.run(); } : clipboard.copy };
+      cap: copied ? t("common.copied") : t("common.copy"), onClick: clipboard.copy };
   return <div className={className ? `c3-invitation-value ${className}` : "c3-invitation-value"}>
     <label htmlFor={id}>{label}</label>
     {action}

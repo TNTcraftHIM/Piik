@@ -11,19 +11,26 @@ declare global {
   interface Window { __channelGate?: { session: ChannelSession; snapshot: () => ReturnType<ChannelSession["getSnapshot"]> } }
 }
 
-/** Directory pages include avatars. Visible rows from live summaries may be outside those pages. */
+/** Reads the names and pictures that the rows in view still lack. */
 export function useProfileAvatars(ids: readonly string[] | undefined, profiles: ChannelController["profiles"] | undefined,
   loadProfiles: ChannelController["loadProfiles"] | undefined) {
+  const shown = useRef<Set<string> | undefined>(undefined);
   const pending = useRef<{ next?: () => void } | null>(null);
   useEffect(() => {
-    if (!ids || !profiles || !loadProfiles) return;
+    if (!ids || !profiles || !loadProfiles) { shown.current = undefined; return; }
+    const inView = new AbortController();
     // Keep only the latest visible set while a batch is in flight.
     const readVisible = () => {
-      const missing = ids.filter(id => !profiles.has(id));
+      // A fresh array or a directory update does not mean the row came back into view.
+      const missing = ids.filter(id => {
+        const user = profiles.get(id);
+        return !user || user.avatarUnread === "waiting" || user.avatarUnread === "failed" && !shown.current?.has(id);
+      });
+      shown.current = new Set(ids);
       if (!missing.length) return;
       const read: { next?: () => void } = {};
       pending.current = read;
-      void loadProfiles(missing).catch(() => {}).finally(() => {
+      void loadProfiles(missing, inView.signal).catch(() => {}).finally(() => {
         pending.current = null;
         read.next?.();
       });
@@ -33,7 +40,7 @@ export function useProfileAvatars(ids: readonly string[] | undefined, profiles: 
     } else {
       readVisible();
     }
-    return () => { if (pending.current) pending.current.next = undefined; };
+    return () => { inView.abort(); if (pending.current) pending.current.next = undefined; };
   }, [ids, profiles, loadProfiles]);
 }
 
@@ -270,13 +277,13 @@ export function useChannel(initialSession?: ChannelSession, onInvitationRefused?
     inspectWatchMpdSource: session.inspectWatchMpdSource,
     watchMediaChoices: session.watchMediaChoices, setWatchByteSource: session.setWatchByteSource,
     watchPreview: session.watchPreview,
-    watchEmbedPreparation: session.watchEmbedPreparation,
+    watchEmbedPreparation: session.watchEmbedPreparation, watchSwitching: session.watchSwitching,
     watchTogether: session.watchTogether, watchFile: session.watchFile, startPageWatch: session.startPageWatch, confirmWatchPreview: session.confirmWatchPreview, discardWatchPreview: session.discardWatchPreview, joinWatch: session.joinWatch, leaveWatch: session.leaveWatch, cancelWatchPage: session.cancelWatchPage,
     stopWatch: session.stopWatch, setWatchPlayback: session.setWatchPlayback, resumeWatch: session.resumeWatch,
     setScreenBufferTarget: session.setScreenBufferTarget,
     loadRemovableRooms: session.loadRemovableRooms,
     revokeRoomRestore: session.revokeRoomRestore,
-    queryProfiles: session.queryProfiles, loadProfiles: session.loadProfiles,
+    queryProfiles: session.queryProfiles, profileNames: session.profileNames, loadProfiles: session.loadProfiles,
     setConversationPopout: session.setConversationPopout,
     setFeedbackSound: session.setFeedbackSound, previewFeedbackSound: session.previewFeedbackSound,
     setFeedbackClip: session.setFeedbackClip,
@@ -299,7 +306,7 @@ export function useChannel(initialSession?: ChannelSession, onInvitationRefused?
     cancelTemporaryAddress: view.temporaryAddress ? () => session.temporaryAddressAction("cancel") : undefined,
     retryTunnelAddress: tunnel ? (joinKey?: string) => session.tunnelAddressAction(tunnel, "retry", joinKey) : undefined,
     renewTunnelAddress: tunnel ? () => session.tunnelAddressAction(tunnel, "renew") : undefined,
-    browse: session.browse, dismissEnded: session.dismissEnded, reopenRoom: session.reopenRoom, sendMessage: session.sendMessage, discardMessageRetry: session.discardMessageRetry, updateProfile: session.updateProfile, hideOfflineMember: session.hideOfflineMember, updateDomain: session.updateDomain, setRoomCreationPolicy: session.setRoomCreationPolicy, setHostingMode: session.setHostingMode,
+    browse: session.browse, dismissEnded: session.dismissEnded, reopenRoom: session.reopenRoom, restoreHostedRooms: session.restoreHostedRooms, sendMessage: session.sendMessage, discardMessageRetry: session.discardMessageRetry, updateProfile: session.updateProfile, hideOfflineMember: session.hideOfflineMember, updateDomain: session.updateDomain, setRoomCreationPolicy: session.setRoomCreationPolicy, setHostingMode: session.setHostingMode,
     markRead: session.markRead, loadMessage: session.loadMessage, findUnreadMessage: session.findUnreadMessage,
     editMessage: session.editMessage, deleteMessage: session.deleteMessage, purgeRoomHistory: session.purgeRoomHistory,
     clearLocalRoomCache: roomId => session.clearLocalRoomCache(roomId, cacheLifetime),

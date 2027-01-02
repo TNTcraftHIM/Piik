@@ -21,21 +21,20 @@ use crate::{
     tunnel_protocol::{
         connection_nominated_headers, connection_nominates_protected, decode_channel_key,
         default_port_for_scheme, is_hop_by_hop, is_loopback_host, is_proxy_forwarding_header,
-        is_websocket_upgrade, parse_host_header, ws_accept_value, ProblemDetails,
+        is_websocket_upgrade, parse_host_header, tunnel_socket_config, ws_accept_value, ProblemDetails,
         RegisterRequest, RegisteredChannel, WsCloseState, WsIo,
         CONTROL_HTTP_TIMEOUT, H2_INITIAL_CONN_WINDOW, H2_INITIAL_STREAM_WINDOW, H2_MAX_FRAME_SIZE,
-        HEALTH_MARKER, MAX_CONCURRENT_STREAMS, MAX_CONTROL_BODY_BYTES, MAX_RETRY_AFTER,
+        H2_BODY_STREAMS, HEALTH_MARKER, MAX_CONTROL_BODY_BYTES, MAX_RETRY_AFTER,
         PING_INTERVAL, PONG_TIMEOUT, PROBLEM_ABOUT_BLANK, PROBLEM_CREDENTIAL, PROBLEM_JOIN_KEY,
         PROBLEM_JSON_MEDIA_TYPE, PROBLEM_RETIRED, UPSTREAM_HEADER_TIMEOUT, WS_CLOSE_GOING_AWAY,
         WS_CLOSE_MESSAGE_TOO_BIG, WS_CLOSE_NORMAL, WS_CLOSE_SUPERSEDED, WS_CLOSE_UNSUPPORTED_DATA,
-        WS_MAX_FRAME_BYTES, WS_MAX_MESSAGE_BYTES,
     },
     web::{parse_asset_base, wait_flag, AssetBase},
 };
 use anyhow::{anyhow, ensure, Context, Result};
 use axum::{
     body::Body,
-    extract::{ws::WebSocketUpgrade, ConnectInfo, FromRequestParts, Request, State},
+    extract::{ConnectInfo, Request, State},
     http::{header, HeaderMap, HeaderName, HeaderValue, Method, StatusCode, Uri},
     response::{IntoResponse, Response},
     Json, Router,
@@ -72,6 +71,7 @@ use tokio::{
     sync::{watch, Mutex, OwnedSemaphorePermit, Semaphore},
     time::{self, Instant},
 };
+use tokio_tungstenite::{tungstenite::protocol::Role, WebSocketStream};
 use tokio_util::task::TaskTracker;
 
 pub const DEFAULT_REGISTER_RATE_PER_MINUTE: u32 = 10;
@@ -80,6 +80,10 @@ const RATE_LIMIT_MAP_PRUNE_THRESHOLD: usize = 4_096;
 const IPV6_PREFIX48_LIMIT_MULTIPLIER: u32 = 4;
 // Match backup upload idle time in both directions. A progressing transfer has no total deadline.
 const STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+// Free stalled visitor windows with one ping interval left for other
+// streams to finish their pending channel writes on the same carrier.
+const VISITOR_WRITE_TIMEOUT: Duration =
+    piik_core::wire::WS_WRITE_TIMEOUT.saturating_sub(piik_core::wire::WS_PING_INTERVAL);
 const CAPACITY_RETRY_AFTER_BASE: Duration = Duration::from_secs(10);
 const GRACEFUL_CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 const ADMIN_IPC_ENDPOINT: &str = "tunnel";
@@ -467,6 +471,22 @@ struct Window {
     used: u32,
 }
 
+#[derive(Debug, PartialEq, Eq)]
+enum RegistrationLimit {
+    Rate(Duration),
+    TableFull(Duration),
+}
+
+impl IntoResponse for RegistrationLimit {
+    fn into_response(self) -> Response {
+        let (status, title, wait) = match self {
+            Self::Rate(wait) => (StatusCode::TOO_MANY_REQUESTS, "Too Many Requests", wait),
+            Self::TableFull(wait) => (StatusCode::SERVICE_UNAVAILABLE, "Service Unavailable", wait),
+        };
+        problem_response(status, PROBLEM_ABOUT_BLANK, title, Some(jittered_retry_after_secs(wait)))
+    }
+}
+
 struct RateLimitTable {
     entries: HashMap<IpAddr, Window>,
     next_expiry: Option<Instant>,
@@ -492,14 +512,15 @@ impl RateLimitTable {
             .min();
     }
 
-    fn check(&mut self, key: IpAddr, now: Instant, limit: u32) -> Result<(), Duration> {
+    fn check(&mut self, key: IpAddr, now: Instant, limit: u32) -> Result<(), RegistrationLimit> {
         if limit == 0 {
-            return Err(MINUTE);
+            return Err(RegistrationLimit::Rate(MINUTE));
         }
         if let Some(window) = self.entries.get(&key) {
             if let Some(end) = window.until.filter(|end| *end > now) {
                 if window.used >= limit {
-                    return Err(end.saturating_duration_since(now).max(Duration::from_secs(1)));
+                    let wait = end.saturating_duration_since(now).max(Duration::from_secs(1));
+                    return Err(RegistrationLimit::Rate(wait));
                 }
             }
             return Ok(());
@@ -514,7 +535,7 @@ impl RateLimitTable {
                     .map(|earliest| earliest.saturating_duration_since(now))
                     .unwrap_or(MINUTE)
                     .max(Duration::from_secs(1));
-                return Err(wait);
+                return Err(RegistrationLimit::TableFull(wait));
             }
         }
         Ok(())
@@ -651,7 +672,7 @@ impl RegisterRateLimiter {
         source: IpAddr,
         config: &TunnelConfig,
         now: Instant,
-    ) -> Result<(), Duration> {
+    ) -> Result<(), RegistrationLimit> {
         let Some(limit) = config.register_rate_per_minute else {
             return Ok(());
         };
@@ -987,8 +1008,58 @@ async fn wait_cancel(rx: &mut watch::Receiver<CancelReason>) -> CancelReason {
 struct ActiveTunnel {
     session_id: u64,
     sender: hyper::client::conn::http2::SendRequest<ObservedUploadBody>,
-    permits: Arc<Semaphore>,
+    permits: Arc<VisitorBudget>,
     cancel: watch::Sender<CancelReason>,
+}
+
+/// Respect the publisher's SETTINGS and separately bound stalled HTTP bodies.
+/// An upgraded channel never reserves a body window for its entire lifetime.
+struct VisitorBudget {
+    peer: Option<Arc<Semaphore>>,
+    bodies: Arc<Semaphore>,
+}
+
+struct VisitorPermit {
+    _peer: Option<OwnedSemaphorePermit>,
+    _body: Option<OwnedSemaphorePermit>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum VisitorLimit {
+    Publisher,
+    HttpBodies,
+}
+
+impl VisitorBudget {
+    fn new(peer_limit: usize) -> Self {
+        Self {
+            // h2 uses usize::MAX when the peer omits MAX_CONCURRENT_STREAMS.
+            peer: (peer_limit != usize::MAX)
+                .then(|| Arc::new(Semaphore::new(peer_limit.min(Semaphore::MAX_PERMITS)))),
+            bodies: Arc::new(Semaphore::new(H2_BODY_STREAMS as usize)),
+        }
+    }
+
+    fn try_acquire(&self, channel: bool) -> Result<VisitorPermit, VisitorLimit> {
+        let peer = self.peer.clone().map(Semaphore::try_acquire_owned).transpose()
+            .map_err(|_| VisitorLimit::Publisher)?;
+        let body = if channel { None } else {
+            Some(self.bodies.clone().try_acquire_owned().map_err(|_| VisitorLimit::HttpBodies)?)
+        };
+        Ok(VisitorPermit { _peer: peer, _body: body })
+    }
+}
+
+impl VisitorLimit {
+    fn response(self) -> Response {
+        let mut response = hardened_empty_response(StatusCode::SERVICE_UNAVAILABLE);
+        response.headers_mut().insert(header::RETRY_AFTER, jittered_retry_after_secs(CAPACITY_RETRY_AFTER_BASE).into());
+        // A busy HTTP transfer budget alone does not prevent a channel WebSocket.
+        if self == Self::Publisher {
+            response.headers_mut().insert("piik-tunnel-status", HeaderValue::from_static("busy"));
+        }
+        response
+    }
 }
 
 #[derive(Clone)]
@@ -1013,6 +1084,7 @@ struct Shared {
     web_frontend: Option<TowerToHyperService<Router>>,
     pages: Arc<OperatorPages>,
     next_session_id: Arc<AtomicU64>,
+    capacity_refusals: Arc<AtomicU64>,
     stopping: watch::Receiver<bool>,
     tasks: TaskTracker,
     #[cfg(test)]
@@ -1026,6 +1098,16 @@ impl Shared {
             return timeout;
         }
         UPSTREAM_HEADER_TIMEOUT
+    }
+
+    // Upload completion hands a restore or copy to a writer. Allow the usual
+    // room reply budget without holding an HTTP stream indefinitely.
+    fn writer_reply_timeout(&self) -> Duration {
+        #[cfg(test)]
+        if let Some(timeout) = self.test_hooks.writer_reply_timeout {
+            return timeout;
+        }
+        Duration::from_millis(piik_core::ROOM_REQUEST_WAIT_MS)
     }
 
     fn upload_idle_timeout(&self) -> Duration {
@@ -1048,11 +1130,13 @@ impl Shared {
 #[cfg(test)]
 #[derive(Clone, Default)]
 struct TestHooks {
-    visitor_permits: Option<Arc<std::sync::OnceLock<Arc<Semaphore>>>>,
+    visitor_permits: Option<Arc<std::sync::OnceLock<Arc<VisitorBudget>>>>,
+    before_visitor_body: Option<Arc<AsyncTestBarrier>>,
     before_publish: Option<Arc<AsyncTestBarrier>>,
     in_blocking: Option<Arc<SyncTestBarrier>>,
     in_publish_blocking: Option<Arc<StdMutex<Option<Arc<SyncTestBarrier>>>>>,
     upstream_header_timeout: Option<Duration>,
+    writer_reply_timeout: Option<Duration>,
     upload_idle_timeout: Option<Duration>,
     control_timeout: Option<Duration>,
     skip_operator_ipc: bool,
@@ -1303,13 +1387,8 @@ async fn handle_register(state: Shared, peer: SocketAddr, req: Request) -> Respo
         .lock()
         .unwrap()
         .check_and_record(source_ip, &config, Instant::now());
-    if let Err(remaining) = rate_check {
-        return problem_response(
-            StatusCode::TOO_MANY_REQUESTS,
-            PROBLEM_ABOUT_BLANK,
-            "Too Many Requests",
-            Some(jittered_retry_after_secs(remaining)),
-        );
+    if let Err(limit) = rate_check {
+        return limit.into_response();
     }
 
     let Some(key_bytes) = bearer_key(&parts.headers) else {
@@ -1435,7 +1514,35 @@ async fn handle_retire(state: Shared, headers: HeaderMap) -> Response {
     }
 }
 
-async fn handle_connect(state: Shared, key_bytes: [u8; 32], ws: WebSocketUpgrade) -> Response {
+type TunnelSocket = WebSocketStream<TokioIo<hyper::upgrade::Upgraded>>;
+
+async fn tunnel_socket(io: hyper::upgrade::Upgraded) -> TunnelSocket {
+    TunnelSocket::from_raw_socket(TokioIo::new(io), Role::Server, Some(tunnel_socket_config())).await
+}
+
+fn switching_protocols(key: &str) -> axum::http::response::Builder {
+    Response::builder()
+        .status(StatusCode::SWITCHING_PROTOCOLS)
+        .header(header::UPGRADE, "websocket")
+        .header(header::CONNECTION, "Upgrade")
+        .header(header::SEC_WEBSOCKET_ACCEPT, ws_accept_value(key))
+}
+
+// Keep access to the upgraded IO for a bounded shutdown after a frame error.
+fn tunnel_upgrade(mut req: Request) -> Option<(Response, hyper::upgrade::OnUpgrade)> {
+    if req.version() != axum::http::Version::HTTP_11 || !is_websocket_upgrade(req.method(), req.headers()) {
+        return None;
+    }
+    let key = req.headers().get(header::SEC_WEBSOCKET_KEY)?.to_str().ok()?;
+    let response = switching_protocols(key.trim()).body(Body::empty()).ok()?;
+    Some((response, req.extensions_mut().remove()?))
+}
+
+async fn handle_connect(
+    state: Shared,
+    key_bytes: [u8; 32],
+    (response, upgrade): (Response, hyper::upgrade::OnUpgrade),
+) -> Response {
     let auth = run_blocking(&state, move |registry| {
         registry.authorize_connect(key_bytes)
     })
@@ -1469,17 +1576,15 @@ async fn handle_connect(state: Shared, key_bytes: [u8; 32], ws: WebSocketUpgrade
 
     // Track the upgraded tunnel task from before returning 101 so `serve` shutdown waits
     // until this task exits and drops its Registry/Shared handles.
-    let token = state.tasks.token();
-    ws.max_message_size(WS_MAX_MESSAGE_BYTES)
-        .max_frame_size(WS_MAX_FRAME_BYTES)
-        .on_upgrade(move |socket| async move {
-            let _token = token;
-            run_server_session(state, id, key_bytes, socket).await;
-        })
+    state.tasks.clone().spawn(async move {
+        let Ok(io) = upgrade.await else { return };
+        run_server_session(state, id, key_bytes, tunnel_socket(io).await).await;
+    });
+    response
 }
 
 async fn close_tunnel_ws(
-    ws_state: &WsCloseState<axum::extract::ws::WebSocket>,
+    ws_state: &WsCloseState<TunnelSocket>,
     reason: CancelReason,
 ) {
     let code = if ws_state.saw_text_frame() {
@@ -1505,10 +1610,10 @@ async fn close_tunnel_ws(
 /// immediately emits HTTP/2 GOAWAY and releases `WsIo`, then flush the matching WebSocket close
 /// code (or detach both halves so no stalled peer can keep `ConnTask` alive past shutdown).
 async fn finish_server_session(
-    ws_state: &WsCloseState<axum::extract::ws::WebSocket>,
+    ws_state: &WsCloseState<TunnelSocket>,
     sender: hyper::client::conn::http2::SendRequest<ObservedUploadBody>,
     conn: hyper::client::conn::http2::Connection<
-        TokioIo<WsIo<axum::extract::ws::WebSocket>>,
+        TokioIo<WsIo<TunnelSocket>>,
         ObservedUploadBody,
         TrackedExecutor,
     >,
@@ -1529,7 +1634,7 @@ async fn run_server_session(
     state: Shared,
     id: String,
     key_bytes: [u8; 32],
-    socket: axum::extract::ws::WebSocket,
+    socket: TunnelSocket,
 ) {
     let mut stop_rx = state.stopping.clone();
     let setup_deadline = Instant::now() + state.control_timeout();
@@ -1633,7 +1738,8 @@ async fn run_server_session(
     let entry = ActiveTunnel {
         session_id,
         sender: sender.clone(),
-        permits: Arc::new(Semaphore::new(MAX_CONCURRENT_STREAMS as usize)),
+        // The health exchange above has received the publisher's initial SETTINGS.
+        permits: Arc::new(VisitorBudget::new(conn.current_max_send_streams())),
         cancel: cancel_tx.clone(),
     };
 
@@ -1923,7 +2029,7 @@ enum ResponseWaitTimeout {
 /// Holds a channel's concurrency permit until the visitor response body finishes or drops.
 struct PermitBody {
     inner: hyper::body::Incoming,
-    _permit: OwnedSemaphorePermit,
+    _permit: VisitorPermit,
 }
 
 impl hyper::body::Body for PermitBody {
@@ -1951,6 +2057,7 @@ fn filter_response_headers(upstream: &HeaderMap, mut reply: axum::http::response
     for (name, value) in upstream {
         if is_hop_by_hop(name)
             || *name == header::SET_COOKIE
+            || name == "piik-tunnel-status"
             || nominated.iter().any(|n| n == name)
         {
             continue;
@@ -2022,10 +2129,21 @@ fn backup_download_disposition(method: &Method, path: &str) -> Option<&'static s
     if path == "/channel/backup" {
         return Some(CHANNEL_BACKUP_DISPOSITION);
     }
-    let room = path
-        .strip_prefix("/channel/rooms/")?
-        .strip_suffix("/backup")?;
-    valid_room_path_segment(room).then_some(ROOM_BACKUP_DISPOSITION)
+    room_backup_path(path).then_some(ROOM_BACKUP_DISPOSITION)
+}
+
+fn room_backup_path(path: &str) -> bool {
+    path.strip_prefix("/channel/rooms/")
+        .and_then(|rest| rest.strip_suffix("/backup"))
+        .is_some_and(valid_room_path_segment)
+}
+
+fn backup_submission(method: &Method, path: &str) -> bool {
+    match *method {
+        Method::PUT => matches!(path, "/channel/backup" | "/channel/rooms/backup") || room_backup_path(path),
+        Method::POST => path == "/channel/rooms/copy",
+        _ => false,
+    }
 }
 
 fn hardened_empty_response(status: StatusCode) -> Response {
@@ -2211,7 +2329,7 @@ fn single_media_essence(headers: &HeaderMap) -> Result<Option<String>, ()> {
 fn build_hardened_tunnel_response(
     kind: TunnelKind,
     upstream_resp: hyper::Response<hyper::body::Incoming>,
-    permit: OwnedSemaphorePermit,
+    permit: VisitorPermit,
 ) -> Response {
     let status = upstream_resp.status();
     let backup_disposition = match kind {
@@ -2317,7 +2435,11 @@ async fn handle_visitor(state: Shared, id: String, mut req: Request) -> Response
     }
     let active = { state.live.lock().unwrap().get(&id).cloned() };
     let Some(active) = active else {
-        return state.pages.offline_response(req.method(), req.headers());
+        let mut response = state.pages.offline_response(req.method(), req.headers());
+        if matches!(*req.method(), Method::GET | Method::HEAD) && req.uri().path() == "/healthz" {
+            response.headers_mut().insert("piik-tunnel-status", HeaderValue::from_static("offline"));
+        }
+        return response;
     };
     let tunnel_kind = if let Some(frontend) = state.web_frontend.as_ref() {
         match classify_hosted_visitor_request(req.method(), req.uri().path(), req.headers()) {
@@ -2343,12 +2465,23 @@ async fn handle_visitor(state: Shared, id: String, mut req: Request) -> Response
     } else {
         None
     };
-    let Ok(permit) = active.permits.clone().try_acquire_owned() else {
-        return (
-            StatusCode::SERVICE_UNAVAILABLE,
-            [(header::CACHE_CONTROL, "no-store")],
-        )
-            .into_response();
+    let ws_upgrade = match tunnel_kind {
+        Some(TunnelKind::WebSocket) => true,
+        Some(TunnelKind::Data { .. }) => false,
+        None => is_websocket_upgrade(req.method(), req.headers()),
+    };
+    let channel = ws_upgrade && req.uri().path() == "/channel";
+    let permit = match active.permits.try_acquire(channel) {
+        Ok(permit) => permit,
+        Err(limit) => {
+            let count = state.capacity_refusals.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+            if count.is_power_of_two() {
+                log::warn!(target: "piik.tunnel", "{}", serde_json::json!({
+                    "event": "visitor_capacity", "refusalsSinceStart": count,
+                }));
+            }
+            return limit.response();
+        }
     };
 
     let upstream_header_timeout = state.upstream_header_timeout();
@@ -2367,11 +2500,6 @@ async fn handle_visitor(state: Shared, id: String, mut req: Request) -> Response
         return state.pages.offline_response(req.method(), req.headers());
     }
 
-    let ws_upgrade = match tunnel_kind {
-        Some(TunnelKind::WebSocket) => true,
-        Some(TunnelKind::Data { .. }) => false,
-        None => is_websocket_upgrade(req.method(), req.headers()),
-    };
     let visitor_ws_key = if ws_upgrade {
         req.headers()
             .get(header::SEC_WEBSOCKET_KEY)
@@ -2420,6 +2548,11 @@ async fn handle_visitor(state: Shared, id: String, mut req: Request) -> Response
         out_builder = out_builder.header(name, value);
     }
 
+    let reply_timeout = if backup_submission(req.method(), req.uri().path()) {
+        state.writer_reply_timeout()
+    } else {
+        upstream_header_timeout
+    };
     let (observed_body, mut upload_progress, waiting_on_visitor, body_done) = if ws_upgrade {
         ObservedUploadBody::new(Body::empty())
     } else {
@@ -2447,7 +2580,7 @@ async fn handle_visitor(state: Shared, id: String, mut req: Request) -> Response
                 }
             }
         }
-        time::sleep(upstream_header_timeout).await;
+        time::sleep(reply_timeout).await;
         ResponseWaitTimeout::UpstreamHeader
     };
     let upstream_result = tokio::select! {
@@ -2489,11 +2622,7 @@ async fn handle_visitor(state: Shared, id: String, mut req: Request) -> Response
             return StatusCode::BAD_REQUEST.into_response();
         };
         let upstream_upgrade = hyper::upgrade::on(&mut upstream_resp);
-        let mut reply = Response::builder()
-            .status(StatusCode::SWITCHING_PROTOCOLS)
-            .header(header::UPGRADE, "websocket")
-            .header(header::CONNECTION, "Upgrade")
-            .header(header::SEC_WEBSOCKET_ACCEPT, ws_accept_value(&ws_key));
+        let mut reply = switching_protocols(&ws_key);
         for name in [
             header::SEC_WEBSOCKET_PROTOCOL,
             header::SEC_WEBSOCKET_EXTENSIONS,
@@ -2513,9 +2642,9 @@ async fn handle_visitor(state: Shared, id: String, mut req: Request) -> Response
                     .await
                     .ok()?
                     .ok()?;
-                    let mut v_io = TokioIo::new(v_io);
-                    let mut u_io = TokioIo::new(u_io);
-                    let _ = tokio::io::copy_bidirectional(&mut v_io, &mut u_io).await;
+                    let _ = crate::web::copy_to_visitor(
+                        TokioIo::new(v_io), TokioIo::new(u_io), VISITOR_WRITE_TIMEOUT,
+                    ).await;
                     Some(())
                 };
                 tokio::select! {
@@ -2530,7 +2659,17 @@ async fn handle_visitor(state: Shared, id: String, mut req: Request) -> Response
             .unwrap_or_else(|_| StatusCode::BAD_GATEWAY.into_response());
     }
 
-    if let Some(kind) = tunnel_kind {
+    #[cfg(test)]
+    if upstream_resp.headers().contains_key("x-test-hold-body") {
+        // Stop before polling the H2 body, independent of visitor TCP buffers.
+        if let Some(pause) = &state.test_hooks.before_visitor_body {
+            pause.wait().await;
+        }
+    }
+
+    // Even a passthrough channel upgrade bypassed the body budget. A rejected
+    // upgrade must never leave a streaming HTTP response behind.
+    if let Some(kind) = tunnel_kind.or_else(|| channel.then_some(TunnelKind::WebSocket)) {
         return build_hardened_tunnel_response(kind, upstream_resp, permit);
     }
 
@@ -2590,8 +2729,7 @@ async fn dispatch(
                 if *state.stopping.borrow() {
                     return unavailable_response();
                 }
-                let (mut parts, _body) = req.into_parts();
-                let Some(key_bytes) = bearer_key(&parts.headers) else {
+                let Some(key_bytes) = bearer_key(req.headers()) else {
                     return problem_response(
                         StatusCode::BAD_REQUEST,
                         PROBLEM_ABOUT_BLANK,
@@ -2599,23 +2737,16 @@ async fn dispatch(
                         None,
                     );
                 };
-                let ws = match WebSocketUpgrade::from_request_parts(&mut parts, &state).await {
-                    Ok(ws) => ws,
-                    Err(_) => {
-                        let mut response = problem_response(
-                            StatusCode::UPGRADE_REQUIRED,
-                            PROBLEM_ABOUT_BLANK,
-                            "WebSocket upgrade required",
-                            None,
-                        );
-                        response
-                            .headers_mut()
-                            .insert(header::UPGRADE, HeaderValue::from_static("websocket"));
-                        response
-                            .headers_mut()
-                            .insert(header::CONNECTION, HeaderValue::from_static("Upgrade"));
-                        return response;
-                    }
+                let Some(ws) = tunnel_upgrade(req) else {
+                    let mut response = problem_response(
+                        StatusCode::UPGRADE_REQUIRED,
+                        PROBLEM_ABOUT_BLANK,
+                        "WebSocket upgrade required",
+                        None,
+                    );
+                    response.headers_mut().insert(header::UPGRADE, HeaderValue::from_static("websocket"));
+                    response.headers_mut().insert(header::CONNECTION, HeaderValue::from_static("Upgrade"));
+                    return response;
                 };
                 return handle_connect(state, key_bytes, ws).await;
             }
@@ -2822,6 +2953,7 @@ async fn serve_with_hooks(
         web_frontend,
         pages: pages.clone(),
         next_session_id: Arc::new(AtomicU64::new(0)),
+        capacity_refusals: Arc::new(AtomicU64::new(0)),
         stopping: stop_rx.clone(),
         tasks: TaskTracker::new(),
         #[cfg(test)]

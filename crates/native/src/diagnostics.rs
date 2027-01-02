@@ -387,17 +387,20 @@ pub(crate) struct VideoSendQueueSample {
 pub(crate) struct SubmittedH264Idrs {
     pub confirmed: u64,
     pub adjacent_pairs: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub first_elapsed_ms: Option<u64>,
     pub payload_bytes: u64,
     #[serde(skip)]
     previous: bool,
 }
 
 impl SubmittedH264Idrs {
-    pub(crate) fn record(&mut self, mime: &str, keyframe: bool, dimensions: Option<(u32, u32)>, bytes: usize) {
+    pub(crate) fn record(&mut self, mime: &str, keyframe: bool, dimensions: Option<(u32, u32)>, bytes: usize, elapsed_ms: u64) {
         // On a flagged H264 keyframe the packetizer refreshes dimensions only from
         // an IDR with matching parameter sets. A delta can carry old dimensions.
         let confirmed = keyframe && dimensions.is_some() && mime.eq_ignore_ascii_case("video/H264");
         if confirmed {
+            self.first_elapsed_ms.get_or_insert(elapsed_ms);
             self.confirmed += 1;
             self.adjacent_pairs += u64::from(self.previous);
             self.payload_bytes += bytes as u64;
@@ -406,8 +409,19 @@ impl SubmittedH264Idrs {
     }
 }
 
+/// One RID's SDK egress interval. The estimate is shared by the connection.
+#[derive(Clone, Copy, serde::Serialize)]
+pub(crate) struct VideoSendWindow {
+    pub from_elapsed_ms: u64,
+    pub through_elapsed_ms: u64,
+    pub payload_bps: u64,
+    pub connection_feedback_seen: bool,
+    pub connection_available_bps: Option<u64>,
+}
+
 #[derive(Clone, Copy)]
 pub(crate) struct VideoAdmission {
+    pub send_window: Option<VideoSendWindow>,
     pub pair: Uuid,
     pub output: Uuid,
     pub rid: Option<str0m::media::Rid>,
@@ -531,8 +545,8 @@ pub struct LauncherOpenMilestones {
     pub dispatched_ms: Option<u128>,
 }
 
-pub fn launcher_open_completed(status: u16, duration_ms: u128, milestones: &LauncherOpenMilestones) {
-    RECORDER.launcher_open_completed(status, duration_ms, milestones);
+pub fn launcher_open_finished(level: log::Level, status: Option<u16>, duration_ms: u128, milestones: &LauncherOpenMilestones) {
+    RECORDER.launcher_open_finished(level, status, duration_ms, milestones);
 }
 
 /// Records a fixed App tunnel lifecycle fact without provider output or the public address.
@@ -766,25 +780,77 @@ impl SessionEvent {
             _ => false,
         }
     }
+    fn preparation_key(&self) -> Option<(&str, &str, &str)> {
+        let event = &self.detail["event"];
+        Some((self.detail["pairId"].as_str()?, event["connection_id"].as_str()?, event["grant_id"].as_str()?))
+    }
     pub fn message_truncated(&self) -> bool { self.detail["truncated"] == true }
 }
 
+/// Keep at most one observation per stage for an attempt. A later connection
+/// or grant on the same pair cannot fill a gap in an earlier attempt.
+const PREPARATION_STAGES: [&str; 6] = [
+    "preparation", "preparation_initial_survey_finished", "mappings",
+    "hypotheses", "preparation_checks_finished", "preparation_stopped",
+];
+
 /// Both limits preserve the last failure and the evidence that a path came up later.
-/// Evict routine non-failure/non-media entries first, then non-failure media outcomes,
-/// then older unprotected failures.
 pub fn session_tail_removal_index(events: &[SessionEvent]) -> Option<usize> {
-    let view = events.iter().rposition(SessionEvent::is_webview_exit);
-    let error = events.iter().rposition(SessionEvent::is_error);
-    let failure = events.iter().rposition(SessionEvent::is_failure);
-    let selected = events.iter().rposition(|e| e.detail["event"]["stage"] == "selected_pair");
-    let connected = events.iter().rposition(|e| e.detail["event"]["stage"] == "transport_connected");
-    let protected = [view, error, failure, selected, connected];
-    let eligible = (0..events.len()).filter(|&index| !protected.contains(&Some(index)));
-    eligible
-        .clone()
-        .find(|&i| !events[i].is_failure() && !events[i].is_media_outcome())
-        .or_else(|| eligible.clone().find(|&i| !events[i].is_failure() && events[i].is_media_outcome()))
-        .or_else(|| eligible.into_iter().next())
+    let (mut view, mut panic, mut error, mut failure) = (None, None, None, None);
+    let (mut selected, mut connected, mut succeeded) = (None, None, None);
+    let mut timeout = None;
+    let mut within_attempt = false;
+    let mut context = [None; PREPARATION_STAGES.len()];
+    let mut pending = [None; PREPARATION_STAGES.len()];
+    for (index, entry) in events.iter().enumerate().rev() {
+        if entry.is_webview_exit() { view.get_or_insert(index); }
+        if entry.is_failure() {
+            failure.get_or_insert(index);
+            if entry.is_error() { error.get_or_insert(index); }
+        }
+        let event = &entry.detail["event"];
+        if event == "panic" { panic.get_or_insert(index); }
+        let Some(stage) = event["stage"].as_str() else { continue };
+        if within_attempt && matches!(stage, "preparation_started" | "preparation_finished")
+            && entry.preparation_key() == timeout.map(|(_, key)| key)
+        {
+            within_attempt = false;
+        }
+        match stage {
+            "selected_pair" => { selected.get_or_insert(index); }
+            "transport_connected" => { connected.get_or_insert(index); }
+            "preparation_finished" if event["outcome"] == "succeeded" => { succeeded.get_or_insert(index); }
+            "preparation_finished" if event["outcome"] == "timed_out" && timeout.is_none() => {
+                timeout = entry.preparation_key().map(|key| (index, key));
+                within_attempt = timeout.is_some();
+            }
+            _ => {
+                let Some(slot) = PREPARATION_STAGES.iter().position(|&name| name == stage) else { continue };
+                if let Some((_, key)) = timeout {
+                    if within_attempt && entry.preparation_key() == Some(key) { context[slot].get_or_insert(index); }
+                } else {
+                    // The count limit evicts before inserting the terminal event.
+                    // Leave room for the most recent checks until their outcome is known.
+                    pending[slot].get_or_insert(index);
+                }
+            }
+        }
+    }
+    let protected = [view, panic, error, failure, selected, connected, succeeded, timeout.map(|(index, _)| index)];
+    let (mut media, mut warning, mut recent) = (None, None, None);
+    for (index, entry) in events.iter().enumerate() {
+        if protected.contains(&Some(index)) || context.contains(&Some(index)) { continue; }
+        if pending.contains(&Some(index)) {
+            recent.get_or_insert(index);
+        } else if entry.is_failure() {
+            warning.get_or_insert(index);
+        } else if entry.is_media_outcome() {
+            media.get_or_insert(index);
+        } else {
+            return Some(index);
+        }
+    }
+    media.or(warning).or(recent)
 }
 
 pub fn current_sequence() -> u64 {
@@ -1015,13 +1081,16 @@ impl Recorder {
         }
     }
 
-    fn launcher_open_completed(&self, status: u16, duration_ms: u128, milestones: &LauncherOpenMilestones) {
+    fn launcher_open_finished(&self, level: log::Level, status: Option<u16>, duration_ms: u128, milestones: &LauncherOpenMilestones) {
         if let Some(buffer) = self.lock().buffer.as_mut() {
-            let fact = serde_json::json!({
-                "event": "launcher_open_completed", "status": status,
+            let mut fact = serde_json::json!({
+                "event": if status.is_some() { "launcher_open_completed" } else { "launcher_open_interrupted" },
                 "durationMs": duration_ms, "milestones": milestones,
             });
-            buffer.fact("piik.app", log::Level::Info, fact);
+            if let Some(status) = status {
+                fact["status"] = status.into();
+            }
+            buffer.fact("piik.app", level, fact);
         }
     }
 
@@ -1301,7 +1370,7 @@ impl Snapshot {
                 "pairId":sample.pair,"output":sample.output,
                 "rid":sample.rid.as_deref().unwrap_or(""),"at_ms":at_ms,
                 "output_elapsed_ms":sample.output_elapsed_ms,"admitted_video_aus":sample.admitted_video_aus,
-                "submitted_h264_idrs":sample.submitted_h264_idrs,
+                "submitted_h264_idrs":sample.submitted_h264_idrs,"send_window":sample.send_window,
                 "reader":sample.reader,"last_blocked":sample.last_blocked,
                 "last_submitted":sample.last_submitted,"retired":sample.retired
             })).collect::<Vec<_>>()));
@@ -1373,7 +1442,7 @@ mod tests {
     fn launcher_open_completion_survives_as_structured_previous_session_fact() -> Result<()> {
         let recorder = Recorder::new();
         recorder.lock().buffer = Some(Buffer::new());
-        recorder.launcher_open_completed(503, 5_017, &LauncherOpenMilestones {
+        recorder.launcher_open_finished(log::Level::Warn, Some(503), 5_017, &LauncherOpenMilestones {
             handler_ms: Some(9), probe_send_ms: Some(17), probe_headers_ms: Some(53),
             ..Default::default()
         });
@@ -1388,10 +1457,16 @@ mod tests {
             .write_archive(&mut bytes, "test", "revision", "fixture", ExportOptions::default())?;
         let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
         let previous: serde_json::Value = serde_json::from_reader(zip.by_name("previous-session.json")?)?;
-        assert_eq!(previous["events"][0]["detail"], serde_json::json!({
+        let detail = &previous["events"][0]["detail"];
+        assert_eq!(detail["level"], "WARN");
+        let outcome: serde_json::Value = serde_json::from_str(detail["message"].as_str().unwrap())?;
+        assert_eq!(outcome, serde_json::json!({
             "event": "launcher_open_completed", "status": 503, "durationMs": 5_017,
             "milestones": { "handlerMs": 9, "probeSendMs": 17, "probeHeadersMs": 53 },
         }));
+        for (key, value) in outcome.as_object().unwrap() {
+            assert_eq!(&detail[key], value);
+        }
         Ok(())
     }
 
@@ -1430,6 +1505,112 @@ mod tests {
                 assert!(cause.contains(&format!("{phase} failed")) && cause.contains("synthetic I/O failure errno=10051"));
             }
             assert!(!text.contains("preparation-private-value"));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn preparation_check_evidence_survives_a_full_tail_before_the_timeout() {
+        let recorder = Recorder::new();
+        recorder.lock().buffer = Some(Buffer::new());
+        let [pair, connection_id, grant_id] = [10, 11, 12].map(Uuid::from_u128);
+        for index in 0..SESSION_EVENTS {
+            recorder.log(&Record::builder().target("piik.app").level(log::Level::Warn)
+                .args(format_args!("warning before the checks {index}")).build());
+        }
+        recorder.rtc_pair(pair, RtcPairEvent::Mappings {
+            connection_id, grant_id, local: MappingKind::Named, remote: MappingKind::Irregular,
+        });
+        recorder.rtc_pair(pair, RtcPairEvent::PreparationChecksFinished {
+            connection_id, grant_id,
+            checks: PreparationChecks { socket_count: 1, checks_sent: 7, ..Default::default() },
+        });
+        recorder.rtc_pair(pair, RtcPairEvent::PreparationFinished {
+            connection_id, grant_id, outcome: PreparationOutcome::TimedOut,
+        });
+        let state = recorder.lock();
+        let buffer = state.buffer.as_ref().unwrap();
+        assert_eq!(buffer.session.len(), SESSION_EVENTS);
+        assert_eq!(buffer.session_evictions, 3);
+        let stages: Vec<_> = buffer.session.iter().filter_map(|e| e.detail["event"]["stage"].as_str()).collect();
+        assert_eq!(stages, ["mappings", "preparation_checks_finished", "preparation_finished"]);
+    }
+
+    #[test]
+    fn session_tail_keeps_only_matching_context_for_the_latest_preparation_timeout() -> Result<()> {
+        let recorder = Recorder::new();
+        recorder.lock().buffer = Some(Buffer::new());
+        let [pair, connection_id, grant_id, stale] = [1, 2, 3, 4].map(Uuid::from_u128);
+        let mappings = |connection_id, grant_id| RtcPairEvent::Mappings {
+            connection_id, grant_id, local: MappingKind::Named, remote: MappingKind::Irregular,
+        };
+        let timeout = |grant_id| RtcPairEvent::PreparationFinished {
+            connection_id, grant_id, outcome: PreparationOutcome::TimedOut,
+        };
+        recorder.rtc_pair(pair, mappings(connection_id, stale));
+        recorder.rtc_pair(pair, timeout(stale));
+        recorder.rtc_pair(pair, mappings(connection_id, grant_id));
+        recorder.rtc_pair(pair, RtcPairEvent::Hypotheses { connection_id, grant_id, count: 3, random: false });
+        // These newer facts each match only two of the three identifiers.
+        recorder.rtc_pair(stale, mappings(connection_id, grant_id));
+        recorder.rtc_pair(pair, mappings(stale, grant_id));
+        recorder.rtc_pair(pair, mappings(connection_id, stale));
+        recorder.rtc_pair(pair, RtcPairEvent::PreparationChecksFinished {
+            connection_id, grant_id,
+            checks: PreparationChecks { socket_count: 1, checks_sent: 17, ..Default::default() },
+        });
+        recorder.rtc_pair(pair, RtcPairEvent::PreparationStopped {
+            connection_id, grant_id, reason: PreparationStop::DirectSelected,
+        });
+        recorder.rtc_pair(pair, timeout(grant_id));
+        recorder.rtc_pair(pair, RtcPairEvent::SelectedPair {
+            ipv6: false, local_address: "192.0.2.1:1234".parse()?, remote_address: "198.51.100.2:5678".parse()?,
+        });
+        recorder.rtc_pair(pair, RtcPairEvent::TransportConnected);
+        recorder.record_panic_detail(None, None, None, None, "fixture panic");
+        recorder.log(&Record::builder().target("piik.app").level(log::Level::Error)
+            .args(format_args!("later error")).build());
+        recorder.rtc_pair(pair, RtcPairEvent::PreparationFinished {
+            connection_id, grant_id: stale, outcome: PreparationOutcome::Succeeded,
+        });
+        for i in 0..SESSION_EVENTS + 1 {
+            recorder.log(&Record::builder().target("piik.app").level(log::Level::Warn)
+                .args(format_args!("later warning {i}")).build());
+        }
+        let state = recorder.lock();
+        let session = &state.buffer.as_ref().unwrap().session;
+        assert_eq!(session.len(), SESSION_EVENTS);
+        let mut events: Vec<_> = session.iter().cloned().collect();
+        // The checkpoint byte limit asks the same selector to trim an existing tail.
+        while events.len() > 11 {
+            events.remove(session_tail_removal_index(&events).unwrap());
+        }
+        let stages: Vec<_> = events.iter().filter_map(|e| e.detail["event"]["stage"].as_str()).collect();
+        assert_eq!(stages, ["mappings", "hypotheses", "preparation_checks_finished", "preparation_stopped",
+            "preparation_finished", "selected_pair", "transport_connected", "preparation_finished"]);
+        for event in &events[..5] {
+            assert_eq!(event.detail["pairId"], pair.to_string());
+            assert_eq!(event.detail["event"]["connection_id"], connection_id.to_string());
+            assert_eq!(event.detail["event"]["grant_id"], grant_id.to_string());
+        }
+        assert_eq!(events[2].detail["event"]["checks_sent"], 17);
+        assert_eq!(events[3].detail["event"]["reason"], "direct_selected");
+        assert_eq!(events[4].detail["event"]["outcome"], "timed_out");
+        assert_eq!(events[7].detail["event"], "panic");
+        assert_eq!(events[8].detail["message"], "later error");
+        assert_eq!(events[9].detail["event"]["outcome"], "succeeded");
+        assert_eq!(events[10].detail["message"], format!("later warning {SESSION_EVENTS}"));
+        let history = serde_json::to_vec(&serde_json::json!({"events": events}))?;
+        for include_network_addresses in [false, true] {
+            let mut bytes = Vec::new();
+            Recorder::new().snapshot().with_previous_session(Some(history.clone()))
+                .write_archive(&mut bytes, "test", "revision", "fixture", ExportOptions { include_network_addresses })?;
+            let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
+            let previous: serde_json::Value = serde_json::from_reader(zip.by_name("previous-session.json")?)?;
+            assert_eq!(previous["events"][2]["detail"]["event"]["checks_sent"], 17);
+            assert_eq!(previous["events"][4]["detail"]["event"]["outcome"], "timed_out");
+            assert_eq!(previous.to_string().contains("192.0.2.1:1234"), include_network_addresses);
+            assert_eq!(previous.to_string().contains("198.51.100.2:5678"), include_network_addresses);
         }
         Ok(())
     }
@@ -2111,6 +2292,13 @@ mod tests {
         for tick in 0..720 {
             for output in 0..12 {
                 buffer.sample_video(VideoAdmission {
+                    send_window: (tick > 0).then(|| VideoSendWindow {
+                        from_elapsed_ms: (tick - 1) * 500,
+                        through_elapsed_ms: tick * 500,
+                        payload_bps: 1_600_000,
+                        connection_feedback_seen: true,
+                        connection_available_bps: Some(5_000_000),
+                    }),
                     pair: first,
                     output: Uuid::from_u128(output),
                     rid: None,
@@ -2134,6 +2322,13 @@ mod tests {
             .write_archive(&mut bytes, "test", "revision", "fixture", ExportOptions::default())
             .unwrap();
         let mut archive = zip::ZipArchive::new(std::io::Cursor::new(bytes)).unwrap();
+        let first_sample = serde_json::Deserializer::from_reader(archive.by_name("video-admission.ndjson").unwrap())
+            .into_iter::<serde_json::Value>().next().unwrap().unwrap();
+        assert_eq!(first_sample["pairId"], first.to_string());
+        assert_eq!(first_sample["send_window"], serde_json::json!({
+            "from_elapsed_ms": 18_000, "through_elapsed_ms": 18_500, "payload_bps": 1_600_000,
+            "connection_feedback_seen": true, "connection_available_bps": 5_000_000,
+        }));
         let mut text = String::new();
         std::io::Read::read_to_string(&mut archive.by_name("events.ndjson").unwrap(), &mut text)
             .unwrap();

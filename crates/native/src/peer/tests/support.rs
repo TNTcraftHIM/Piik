@@ -313,7 +313,7 @@ impl Fixture {
         let changed = self.driver.bandwidth_changed.clone();
         tokio::select! {
             Some((pair,Some(_)))=feedbacks.next(),if !feedbacks.is_empty()=>{*self.plis.entry(pair).or_default()+=1;},
-            _=changed.notified()=>self.driver.refresh_outputs().await,
+            _=changed.notified()=>{self.driver.reconcile_pair_events().await;self.driver.refresh_outputs().await;},
             Some(event)=self.events.recv()=>self.driver.event(event).await?,
             Some(source)=self.sources.recv()=>self.driver.source_ready(source).await,
             Some(command)=self.commands.recv()=>match command {
@@ -390,7 +390,7 @@ impl Fixture {
         .await;
         if result.is_err() {
             for (id, p) in &self.driver.pairs {
-                eprintln!("WARM_STATE pair={id} connected={} pending={:?} negotiate={} stable={:?} outputs={:?}",p.connected(),p.pending_offer.as_ref().map(|o|&o.outputs),p.negotiate,p.stable_outputs,p.outputs.values().map(|o|(o.id,o.source,o.stream.clone())).collect::<Vec<_>>());
+                eprintln!("WARM_STATE pair={id} connected={} pending={:?} negotiate={} stable={:?} outputs={:?}",p.connected(),p.pending_offer.as_ref().map(|o|&o.outputs),p.pc.negotiation_needed.load(Ordering::Acquire),p.stable_outputs,p.outputs.values().map(|o|(o.id,o.source,o.stream.clone())).collect::<Vec<_>>());
             }
             eprintln!(
                 "WARM_STATE frames={} sources={} tracks={:?}",

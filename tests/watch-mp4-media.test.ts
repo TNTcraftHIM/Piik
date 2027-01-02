@@ -4,11 +4,11 @@ import { isWatchMp4, WatchMp4Media } from "../src/client/channel/watch-mp4-media
 import { HTMLVideoMedia, canReceivePeerWatch, createResourceWatchMedia } from "../src/client/channel/watch-media";
 import { hasWatchMediaSource, windowWatchReads, type WatchByteReader, type WatchByteResult } from "../src/client/channel/watch-resource";
 
-const runtime = vi.hoisted(() => ({ parsers: [] as unknown[], malformed: false, oversized: false }));
+const runtime = vi.hoisted(() => ({ parsers: [] as unknown[], malformed: false, oversized: false, info: {} as Partial<Movie>, handler: "vide" }));
 vi.mock("mp4box", () => ({
   MP4BoxBuffer: { fromArrayBuffer: (bytes: ArrayBuffer, fileStart: number) => Object.assign(bytes, { fileStart }) },
   createFile: () => {
-    const handle = Object.freeze({}), samples = Array.from({ length: 32 }, (_, i) => ({ cts: i, timescale: 1, is_sync: i % 2 === 0, size: runtime.oversized ? Number.MAX_SAFE_INTEGER : 1 }));
+    const handle = Object.freeze({ mdia: { hdlr: { handler: runtime.handler } } }), samples = Array.from({ length: 32 }, (_, i) => ({ cts: i, timescale: 1, is_sync: i % 2 === 0, size: runtime.oversized ? Number.MAX_SAFE_INTEGER : 1 }));
     const parser = {
       onReady: undefined as ((info: Movie) => void) | undefined, onError: undefined as ((module: string, message: string) => void) | undefined,
       onSegment: undefined as ((id: number, user: unknown, bytes: ArrayBuffer, sampleNumber: number) => void) | undefined,
@@ -17,7 +17,7 @@ vi.mock("mp4box", () => ({
         if (runtime.malformed) { parser.onError?.("ISOFile", "invalid owned fixture"); return bytes.fileStart + bytes.byteLength; }
         if (!parser.initialized) {
           parser.initialized = true;
-          parser.onReady?.({ duration: 24, timescale: 1, videoTracks: [{ id: 1, codec: "avc1.42c00c", type: "video" } as Track], audioTracks: [] } as unknown as Movie);
+          parser.onReady?.({ duration: 24, timescale: 1, tracks: [], videoTracks: [{ id: 1, codec: "avc1.42c00c", type: "video" } as Track], audioTracks: [], ...runtime.info } as unknown as Movie);
         }
         if (parser.started) parser.onSegment?.(1, null, new Uint8Array([1]).buffer, ++parser.sample);
         return bytes.fileStart + bytes.byteLength;
@@ -40,6 +40,7 @@ class Ranges {
   end(i: number) { return this.values[i][1]; }
 }
 class Buffer extends EventTarget {
+  abort() {}
   updating = false;
   buffered = new Ranges();
   appendBuffer = vi.fn((_bytes: ArrayBuffer) => {
@@ -92,7 +93,7 @@ function worker() {
   vi.stubGlobal("navigator", { serviceWorker: Object.assign(new EventTarget(), { controller: { scriptURL: "https://piik.test/watch-media-worker.js" }, register }) });
   return register;
 }
-afterEach(() => { runtime.parsers.length = 0; runtime.malformed = false; runtime.oversized = false; Source.isTypeSupported.mockReturnValue(true); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
+afterEach(() => { runtime.parsers.length = 0; runtime.malformed = false; runtime.oversized = false; runtime.info = {}; runtime.handler = "vide"; Source.isTypeSupported.mockReturnValue(true); vi.restoreAllMocks(); vi.unstubAllGlobals(); });
 
 test("closing as MSE opens prevents late parser and listener acquisition", async () => {
   const video = setup(), lifetime = new AbortController();
@@ -157,6 +158,55 @@ test("backward seek releases old partial samples and resets only the adapter's r
   await vi.waitFor(() => expect(Source.last.endOfStream).toHaveBeenCalledTimes(3));
   expect(parser.releaseSample.mock.calls.slice(releasedBefore).filter(call => call[1] === 0).length).toBe(2);
   media.close();
+});
+
+test("a second seek into the range being removed replaces the first seek", async () => {
+  const video = setup(), failed = vi.fn();
+  const file = { ...first, totalSize: first.bytes.length, eof: true };
+  const read = vi.fn(async (_id: string, offset: number) => ({ ...file, bytes: file.bytes.subarray(offset) }));
+  const media = new WatchMp4Media(video as unknown as HTMLVideoElement, id, read, file, new AbortController().signal, failed);
+  try {
+    await media.open();
+    await vi.waitFor(() => expect(Source.last.endOfStream).toHaveBeenCalledOnce());
+    const buffer = Source.last.buffer;
+    buffer.remove.mockImplementationOnce(() => { buffer.updating = true; });
+    video.currentTime = 20;
+    await vi.waitFor(() => expect(buffer.remove).toHaveBeenCalledOnce());
+    // The old range still covers 1s until the asynchronous removal finishes.
+    video.currentTime = 1;
+    buffer.buffered.values = [];
+    buffer.updating = false;
+    buffer.dispatchEvent(new Event("updateend"));
+    await vi.waitFor(() => expect(Source.last.endOfStream).toHaveBeenCalledTimes(2));
+    expect(read.mock.calls.map(([, offset]) => offset)).toEqual([1000]);
+    expect(failed).not.toHaveBeenCalled();
+  } finally { media.close(); }
+});
+
+test("a stale updateend cannot finish a later seek's pending range removal", async () => {
+  const video = setup(), failed = vi.fn();
+  const file = { ...first, totalSize: first.bytes.length, eof: true };
+  const read: WatchByteReader<number> = async (_, offset) => ({ ...file, bytes: file.bytes.subarray(offset) });
+  const media = new WatchMp4Media(video as unknown as HTMLVideoElement, id, read, file, new AbortController().signal, failed);
+  try {
+    await media.open();
+    await vi.waitFor(() => expect(Source.last.endOfStream).toHaveBeenCalledOnce());
+    const parser = runtime.parsers[0] as Parser;
+    const buffer = Source.last.buffer;
+    buffer.remove.mockImplementationOnce(() => {
+      buffer.updating = true;
+      // The previous append has finished, but the browser posts its event on a later task.
+      queueMicrotask(() => buffer.dispatchEvent(new Event("updateend")));
+    });
+    video.currentTime = 4;
+    await vi.waitFor(() => expect(buffer.remove).toHaveBeenCalledOnce());
+    expect(parser.seek).not.toHaveBeenCalled();
+    buffer.updating = false;
+    buffer.dispatchEvent(new Event("updateend"));
+    await vi.waitFor(() => expect(parser.seek).toHaveBeenCalledWith(4, true));
+    await vi.waitFor(() => expect(Source.last.endOfStream).toHaveBeenCalledTimes(2));
+    expect(failed).not.toHaveBeenCalled();
+  } finally { media.close(); }
 });
 
 test("back-buffer pruning survives input EOF and retires with the same playback operation", async () => {
@@ -372,15 +422,40 @@ test("known codec capability rejection can retain the original SW/native URL pat
   expect(URL.revokeObjectURL).toHaveBeenCalledOnce(); media.close();
 });
 
-test("non-MP4 native-playable files keep SW; a malformed MP4 never retries another adapter", async () => {
+test("a file that is not MP4 goes to the browser's own player", async () => {
   setup(); const register = worker();
   const webm = createResourceWatchMedia({ resourceId: id, format: "file" },
     async () => ({ ...first, mimeType: "video/webm" }));
   await webm.read(); expect(runtime.parsers).toHaveLength(0); expect(register).toHaveBeenCalledOnce(); webm.close();
-  register.mockClear(); runtime.malformed = true;
-  const mp4 = createResourceWatchMedia({ resourceId: id, format: "file" }, async () => first);
-  await expect(mp4.ready(new AbortController().signal)).rejects.toThrow("watch_mp4_parse_failed");
-  expect(register).not.toHaveBeenCalled(); mp4.close();
+});
+
+test.each([
+  { name: "a box this parser refuses", arrange: () => { runtime.malformed = true; }, alone: "watch_mp4_parse_failed" },
+  { name: "a recording in fragments", arrange: () => { runtime.info = { isFragmented: true }; }, alone: "plays" },
+  { name: "a sound the parser cannot name", arrange: () => { runtime.info = { tracks: [{ id: 2, type: "metadata", codec: "twos" } as Track] }; runtime.handler = "soun"; }, alone: "plays" },
+])("$name goes to the browser's own player where there is one", async ({ arrange, alone }) => {
+  arrange(); setup(); const register = worker();
+  const open = () => createResourceWatchMedia({ resourceId: id, format: "file" }, async () => first);
+  const media = open();
+  await media.ready(new AbortController().signal);
+  expect(register).toHaveBeenCalledOnce(); media.close();
+  register.mockClear(); vi.stubGlobal("isSecureContext", false);
+  const insecure = open(), ready = insecure.ready(new AbortController().signal);
+  await (alone === "plays" ? expect(ready).resolves.toBeUndefined() : expect(ready).rejects.toThrow(alone));
+  expect(register).not.toHaveBeenCalled(); insecure.close();
+});
+
+test("a worker that refuses registration leaves fragmented playback available through MSE", async () => {
+  const video = setup(), register = worker();
+  register.mockRejectedValueOnce(new DOMException("Unavailable", "SecurityError"));
+  runtime.info = { isFragmented: true };
+  const media = createResourceWatchMedia({ resourceId: id, format: "file" }, async () => ({ ...first, totalSize: first.bytes.length, eof: true }));
+  try {
+    await media.ready(new AbortController().signal);
+    expect(register).toHaveBeenCalledOnce();
+    expect(video.src).toBe("blob:owned-mp4");
+    expect(Source.last.buffer.appendBuffer.mock.calls.length).toBeGreaterThan(1);
+  } finally { media.close(); }
 });
 
 test("Reader I/O errors stay source errors instead of falling through to SW", async () => {
@@ -431,13 +506,13 @@ test("progressive playback accepts a six-second read without cancelling and rest
 });
 
 test("a sample outside the MSE budget fails before segmentation or an alternate adapter", async () => {
-  setup(); const register = worker(); runtime.oversized = true;
+  setup(); const register = worker(); runtime.oversized = true; runtime.info = { isFragmented: true };
   const media = createResourceWatchMedia({ resourceId: id, format: "file" }, async () => first);
   await expect(media.ready(new AbortController().signal)).rejects.toThrow("watch_resource_limit");
   expect(Source.last.addSourceBuffer).not.toHaveBeenCalled(); expect(register).not.toHaveBeenCalled(); media.close();
 });
 
-test.each([false, true])("MP4 module load failure never falls through to the URL adapter (%s)", async cancelled => {
+test.each([false, true])("an MP4 reader that cannot load leaves the file to the browser's own player, unless the viewer left (%s)", async cancelled => {
   vi.resetModules();
   let rejectLoad!: (error: Error) => void;
   const loading = new Promise<never>((_, reject) => { rejectLoad = reject; });
@@ -447,14 +522,189 @@ test.each([false, true])("MP4 module load failure never falls through to the URL
     const { createResourceWatchMedia } = await import("../src/client/channel/watch-media");
     setup(); const register = worker(), lifetime = new AbortController();
     const media = createResourceWatchMedia({ resourceId: id, format: "file" }, async () => first);
-    const failure = expect(media.ready(lifetime.signal)).rejects.toMatchObject(cancelled ? { name: "AbortError" } : { message: "watch_media_unsupported" });
+    const ready = media.ready(lifetime.signal);
+    const outcome = cancelled ? expect(ready).rejects.toMatchObject({ name: "AbortError" }) : expect(ready).resolves.toBeUndefined();
     await vi.waitFor(() => expect(load).toHaveBeenCalledOnce());
     if (cancelled) lifetime.abort();
     rejectLoad(new Error("Failed to fetch dynamically imported module: /assets/mp4box.js"));
-    await failure;
+    await outcome;
     expect(runtime.parsers).toHaveLength(0);
     expect(URL.createObjectURL).not.toHaveBeenCalled();
-    expect(register).not.toHaveBeenCalled();
+    expect(register).toHaveBeenCalledTimes(cancelled ? 0 : 1);
     media.close();
   } finally { vi.doUnmock("mp4box"); vi.resetModules(); }
 });
+
+test.each(["padded", "truncated"] as const)("an AAC recording reaches a %s final mdat without looping", async scenario => {
+  vi.resetModules();
+  vi.doUnmock("mp4box");
+  try {
+    const { WatchMp4Media } = await import("../src/client/channel/watch-mp4-media");
+    const { readFileSync } = await import("node:fs");
+    const original = readFileSync(new URL("./fixtures/indexed-aac.mp4", import.meta.url));
+    // Replace the optional trailing index with an empty mdat spanning several reads, or cut the last sample short.
+    const range = first.bytes.length, end = original.lastIndexOf("mfra") - 4;
+    const size = scenario === "padded" ? end + 8 * range : end - 1;
+    const bytes = new Uint8Array(size);
+    bytes.set(original.subarray(0, Math.min(size, end)));
+    if (scenario === "padded") {
+      new DataView(bytes.buffer).setUint32(end, size - end);
+      bytes.set(new TextEncoder().encode("mdat"), end + 4);
+    }
+    const video = setup(), failed = vi.fn();
+    const reads = new Set<number>();
+    const read: WatchByteReader<number> = async (_, offset, length) => {
+      if (reads.has(offset)) throw new Error(`repeated range at ${offset}`);
+      reads.add(offset);
+      return { ...first, bytes: bytes.slice(offset, offset + length), totalSize: size, eof: offset + length === size };
+    };
+    const media = new WatchMp4Media(video as unknown as HTMLVideoElement, id, read,
+      { ...first, bytes: bytes.slice(0, range), totalSize: size, eof: size <= range }, new AbortController().signal, failed);
+    try {
+      if (scenario === "truncated") {
+        await expect(media.open(true)).rejects.toThrow("watch_media_truncated");
+        return;
+      }
+      await media.open(true);
+      const source = Source.last;
+      const done = async (count: number) => {
+        await vi.waitFor(() => expect(source.endOfStream.mock.calls.length + failed.mock.calls.length).toBe(count));
+        expect(failed).not.toHaveBeenCalled();
+      };
+      await done(1);
+      // A user seek can legitimately return to a range consumed by the previous pass.
+      const seek = async (time: number, count: number) => {
+        reads.clear();
+        video.currentTime = time;
+        await done(count);
+        expect(reads.size).toBeGreaterThan(0);
+        return Math.min(...reads);
+      };
+      const later = await seek(4, 2);
+      expect(await seek(3, 3)).toBeLessThan(later);
+    } finally { media.close(); }
+  } finally { vi.resetModules(); }
+});
+
+test.each(["unknown", "finite", "no range API"] as const)(
+  "a recording with %s duration support retires late reads across seeks and close", async scenario => {
+    vi.resetModules();
+    vi.doUnmock("mp4box");
+    try {
+      const { createResourceWatchMedia } = await import("../src/client/channel/watch-media");
+      const { readFileSync } = await import("node:fs");
+      const original = readFileSync(new URL("./fixtures/indexed-av1.mp4", import.meta.url));
+      // Keep the recording open after its first range, with a valid trailing free box.
+      const bytes = new Uint8Array(first.bytes.length + 8);
+      bytes.set(original);
+      new DataView(bytes.buffer).setUint32(original.length, bytes.length - original.length);
+      bytes.set(new TextEncoder().encode("free"), original.length + 4);
+      const video = setup();
+      vi.stubGlobal("isSecureContext", false);
+      const pending: { offset: number; signal: AbortSignal; finish(): void }[] = [];
+      const media = createResourceWatchMedia({ resourceId: id, format: "file" }, async (_, offset, length, signal) => {
+        if (offset) await new Promise<void>(finish => pending.push({ offset, signal, finish }));
+        const chunk = bytes.slice(offset, offset + (length ?? bytes.length));
+        return { bytes: chunk, totalSize: bytes.length, mimeType: "video/mp4", eof: offset + chunk.length === bytes.length };
+      });
+      try {
+        await media.ready(new AbortController().signal);
+        await vi.waitFor(() => expect(pending).toHaveLength(1));
+        const source = Source.last, append = source.buffer.appendBuffer;
+        const range = vi.fn(), seek = vi.spyOn(video, "currentTime", "set");
+        source.duration = scenario === "finite" ? 90 : Infinity;
+        if (scenario !== "no range API") Object.assign(source, { setLiveSeekableRange: range });
+        append.mockClear();
+        await media.patch({ position: 70 });
+        expect(seek).toHaveBeenCalledWith(70);
+        if (scenario === "unknown") {
+          expect(range).toHaveBeenCalledWith(0, 70);
+          expect(range).toHaveBeenCalledBefore(seek);
+        } else expect(range).not.toHaveBeenCalled();
+        expect(pending[0].signal.aborted).toBe(true);
+        pending[0].finish();
+        await vi.waitFor(() => expect(pending).toHaveLength(2));
+        await media.patch({ position: 3 });
+        expect(pending[1].signal.aborted).toBe(true);
+        pending[1].finish();
+        await vi.waitFor(() => expect(pending).toHaveLength(3));
+        expect(pending[2].offset).toBeLessThan(pending[1].offset);
+        expect(append).not.toHaveBeenCalled();
+        media.close();
+        expect(pending[2].signal.aborted).toBe(true);
+        pending[2].finish();
+        await new Promise(resolve => setTimeout(resolve, 0));
+        expect(append).not.toHaveBeenCalled();
+        expect(source.endOfStream).not.toHaveBeenCalled();
+        expect(pending).toHaveLength(3);
+        expect(video.src).toBe("");
+      } finally {
+        media.close();
+        for (const read of pending) read.finish();
+      }
+    } finally { vi.resetModules(); }
+  },
+);
+
+test.each(["original bytes", "split fragment", "incomplete fragment", "free", "mdat", "native", "missing header",
+  "short header", "init only", "short first sample", "short tail", "short range", "read error"] as const)(
+  "real MP4 playback handles a fragmented recording with %s", async scenario => {
+    vi.resetModules();
+    vi.doUnmock("mp4box");
+    try {
+      const { createResourceWatchMedia } = await import("../src/client/channel/watch-media");
+      const { readFileSync } = await import("node:fs");
+      const original = readFileSync(new URL("./fixtures/indexed-av1.mp4", import.meta.url));
+      const header = original.indexOf("tkhd"), data = original.indexOf("mdat");
+      expect(header).toBeGreaterThan(0);
+      expect(data).toBeGreaterThan(header);
+      let bytes = Uint8Array.from(original);
+      const unmodified = scenario === "original bytes" || scenario === "split fragment";
+      const valid = unmodified || scenario === "free" || scenario === "mdat";
+      if (scenario === "split fragment" || scenario === "free" || scenario === "mdat" || scenario === "native" || scenario === "short range" || scenario === "read error") {
+        // A large box before moov: only mdat can be skipped without merging the gap.
+        const start = original.readUInt32BE(0);
+        const padding = scenario === "split fragment" ? first.bytes.length - original.indexOf("moof") - 4 : 400_000;
+        bytes = new Uint8Array(original.length + padding);
+        bytes.set(original.subarray(0, start));
+        new DataView(bytes.buffer).setUint32(start, padding);
+        bytes.set(new TextEncoder().encode(scenario === "mdat" ? "mdat" : "free"), start + 4);
+        bytes.set(original.subarray(start), start + padding);
+      } else if (scenario === "incomplete fragment") bytes = bytes.subarray(0, original.lastIndexOf("moof") + 12);
+      else if (scenario === "missing header") bytes.set(new TextEncoder().encode("xxxx"), header);
+      else if (!valid) bytes = bytes.subarray(0, scenario === "short header" ? header + 5
+        : scenario === "init only" ? original.indexOf("sidx") - 4 : scenario === "short first sample" ? data + 8 : original.lastIndexOf("mdat") + 1024);
+      const video = setup(), register = worker(), reads = new Set<number>();
+      if (valid || scenario === "missing header" || scenario === "incomplete fragment") vi.stubGlobal("isSecureContext", false);
+      video.readyState = valid || scenario === "native" ? 2 : 0;
+      const media = createResourceWatchMedia({ resourceId: id, format: "file" }, async (_, offset, length) => {
+        if (reads.has(offset)) throw new Error("repeated range");
+        reads.add(offset);
+        if (scenario === "read error" && offset) throw new Error("invalid_watch_response");
+        if (length === null) throw new Error("expected a file range");
+        const chunk = bytes.slice(offset, offset + (scenario === "short range" && offset ? 0 : length));
+        return { bytes: chunk, totalSize: bytes.length, mimeType: "video/mp4", eof: offset + chunk.length === bytes.length };
+      });
+      try {
+        const ready = media.ready(new AbortController().signal);
+        if (scenario === "native") {
+          await ready;
+          expect(register).toHaveBeenCalledOnce();
+          expect(video.src).toContain("/__watch-media/");
+          return;
+        }
+        if (valid) {
+          await ready;
+          expect(reads.has(first.bytes.length)).toBe(scenario === "free" || scenario === "split fragment");
+          if (unmodified) {
+            await vi.waitFor(() => expect(Source.last.endOfStream).toHaveBeenCalledOnce());
+            const appended = new Blob(Source.last.buffer.appendBuffer.mock.calls.map(([chunk]) => chunk));
+            expect(new Uint8Array(await appended.arrayBuffer())).toEqual(bytes);
+          } else expect(Source.last.buffer.appendBuffer.mock.calls.length).toBeGreaterThan(1);
+        } else await expect(ready).rejects.toThrow(scenario === "missing header" ? "watch_mp4_parse_failed"
+          : scenario === "read error" ? "watch_media_failed" : "watch_media_truncated");
+        expect(register).not.toHaveBeenCalled();
+      } finally { media.close(); }
+    } finally { vi.resetModules(); }
+  },
+);

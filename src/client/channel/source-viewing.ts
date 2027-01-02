@@ -5,7 +5,7 @@ import { hasPeerTransport } from "../webrtc/availability";
 import type { ScreenPlaybackError } from "../media/viewer-playback";
 import { AppPage, type ChannelApp } from "./app-link";
 import type { ByteDelivery } from "./byte-delivery";
-import { canRetryRoomRequest, ChannelCommandRejected } from "./channel-requests";
+import { canRetryRoomRequest, ChannelCommandRejected, roomRequestTimeout } from "./channel-requests";
 import type { ChannelInput } from "./input";
 import type { ChannelMedia } from "./media";
 import { playerViewing, type ParticipantViewing } from "./presentation";
@@ -24,6 +24,8 @@ import { watchRoutes } from "./watch-plan";
 import { YouTubeMedia } from "./watch-youtube-media";
 
 interface ScreenWatch {
+  /** Only a new attempt gets another interval in which to put negotiation first. */
+  priorityUntil: number;
   moveOn?: boolean;
   playbackError?: ScreenPlaybackError;
   retry?: { controller: AbortController; available: () => boolean };
@@ -111,6 +113,7 @@ export class SourceViewing {
     (id, sessionId) => this.session.view().sessionId === sessionId || this.session.view().localScreens.has(id),
   );
   private readonly refreshing = new WeakMap<WatchPlayer, { foreground?: symbol; socket: WebSocket; id: string; mode: WatchMode }>();
+  private readonly choosingRoute = new WeakSet<WatchPlayer>();
   private readonly lastWatchViewing = new WeakMap<WatchPlayer, ParticipantViewing | null>();
   private readonly interruptedAt = new WeakMap<WatchPlayer, number>();
   /** The videos whose bytes the sharer offered anew since this page last tried them. */
@@ -127,6 +130,24 @@ export class SourceViewing {
     || this.session.view().pending.has(`watch:${id}`) && this.following.current(id)?.state !== "left");
 
   isWatching(id: string): boolean { return this.watching.has(id); }
+  /** Remaining priority on the channel socket for a remote screen starting here. */
+  screenStartRemaining(): number {
+    if (!this.watching.size) return 0;
+    const { state, sessionId, localScreens, connection } = this.session.view();
+    if (!state || connection !== "connected") return 0;
+    const now = performance.now();
+    let until = now;
+    for (const [id, watch] of this.watching) {
+      if (watch.priorityUntil <= until || watch.playbackError || localScreens.has(id)) continue;
+      const screen = state.publications.find(p => p.id === id);
+      if (screen?.kind !== "screen" || screen.paused || screen.returning || !canFollowInRoom(state, screen.roomId)) continue;
+      const viewer = screen.audience.find(v => v.sessionId === sessionId);
+      if (viewer?.waitingReason || viewer?.state === "failed") continue;
+      const stage = this.receiveStage(id);
+      if (stage && stage.step !== "ready") until = watch.priorityUntil;
+    }
+    return until - now;
+  }
   /** Whether this page still waits for a source it watched to come back with its room. */
   awaits(id: string): boolean { return this.following.current(id)?.confirmed?.recovery === "session"; }
 
@@ -197,11 +218,13 @@ export class SourceViewing {
     }, playbackError);
   };
 
-  /** A screen whose picture arrives again, or that this machine captures, has no playback error. */
-  clearPlaybackErrors(ids: Iterable<string>): void {
+  /** A stream clears playback failure. Only a ready input finishes startup, even if the route later changes. */
+  updateScreenInputs(ids: Iterable<string>): void {
     for (const id of ids) {
       const watch = this.watching.get(id);
-      if (watch) delete watch.playbackError;
+      if (!watch) continue;
+      delete watch.playbackError;
+      if (watch.priorityUntil && this.receiveStage(id)?.step === "ready") watch.priorityUntil = 0;
     }
   }
 
@@ -228,7 +251,7 @@ export class SourceViewing {
     return opening;
   }
   private open(publicationId: string, roomId?: string, signal?: AbortSignal, moveOn = this.watching.get(publicationId)?.moveOn): Promise<void> {
-    const watch: ScreenWatch = { controller: new AbortController(), moveOn };
+    const watch: ScreenWatch = { controller: new AbortController(), moveOn, priorityUntil: performance.now() + roomRequestTimeout };
     const operation = this.session.action(`watch:${publicationId}`, async () => {
       const lifetime = anySignal([watch.controller.signal, this.session.lifetime(), ...(signal ? [signal] : [])]);
       lifetime.throwIfAborted();
@@ -299,6 +322,7 @@ export class SourceViewing {
     if (watch.operation) throw new Error("operation_pending");
     const context = this.session.connectionContext(publication.roomId, publicationId);
     const controller = new AbortController();
+    watch.priorityUntil = performance.now() + roomRequestTimeout;
     watch.retry = { controller, available: context.available };
     if (watch.playbackError !== undefined) {
       delete watch.playbackError;
@@ -315,7 +339,8 @@ export class SourceViewing {
       check();
     } catch (error) {
       controller.signal.throwIfAborted();
-      if (withdrawn && this.watching.get(publicationId) === watch) {
+      // A lost connection keeps the watch, which the resumed one subscribes again.
+      if (withdrawn && this.watching.get(publicationId) === watch && !(error instanceof Error && error.message === "disconnected")) {
         this.retire(publicationId);
         this.session.refreshActivity();
       }
@@ -599,13 +624,14 @@ export class SourceViewing {
     const candidate = this.retirePendingWatchPlayer(id);
     if (!candidate?.mode || this.session.view().connection !== "connected") return;
     const current = this.session.stages().player(id);
-    const mode = current?.mode ?? null;
-    void this.session.request({ type: "join_watch", roomId: candidate.roomId, id, mode }).then(() => {
-      if (current && this.session.stages().player(id) === current) {
-        this.lastWatchViewing.set(current, null);
-        this.reportWatchViewing(id, current);
-      }
-    }).catch(() => {});
+    // Supersede an earlier rejoin before its answer can retire the retained player.
+    if (current?.mode) void this.renewWatch(id, current, current.mode, "refresh").catch(() => {});
+    else void this.session.request({ type: "join_watch", roomId: candidate.roomId, id, mode: null }).catch(() => {});
+  };
+  /** Whether another way of receiving this video is still being prepared beside the one that plays. */
+  watchSwitching = (id: string): boolean => {
+    const player = this.session.stages().player(id), candidate = this.session.stages().pendingPlayer(id);
+    return !!player && !!candidate && candidate !== player;
   };
   watchEmbedPreparation = (id: string): WatchMedia | undefined => {
     const candidate = this.session.stages().pendingPlayer(id);
@@ -894,11 +920,8 @@ export class SourceViewing {
         player.failMedia(error);
       }
     });
-    if (retry) {
-      this.reportWatchViewing(id, player);
-      return player;
-    }
-    try {
+    if (retry) this.reportWatchViewing(id, player);
+    else try {
       await this.joinWatchAndSyncClock(id, player, mode);
       const waiting = this.following.waitingFor(id);
       if (waiting && !waiting.browser) {
@@ -906,18 +929,19 @@ export class SourceViewing {
         this.session.changed();
       }
       this.session.browseRooms();
-      if (manual) {
-        const selected = ready.then(() => {
-          if (this.session.stages().player(id) === player && !player.error) this.following.preferRoute(id, mode, player.roomId);
-        });
-        // The player shows its own playback failure; only a refused join takes it away.
-        const settled = selected.catch(() => {});
-        if (previous) await settled;
-      }
     }
     catch (error) {
       if (!player.signal.aborted && this.session.stages().player(id) === player) this.session.retirePlayer(id);
       this.session.changed(); throw error;
+    }
+    // A stalled download can be replaced before it confirms the viewer's choice.
+    // Retrying an automatic route must leave it automatic.
+    if (manual && (!retry || this.choosingRoute.has(previous))) {
+      this.choosingRoute.add(player);
+      void ready.then(() => {
+        this.choosingRoute.delete(player);
+        if (this.session.stages().player(id) === player && !player.error) this.following.preferRoute(id, mode, player.roomId);
+      }, () => this.choosingRoute.delete(player));
     }
     return player;
   }

@@ -14,6 +14,27 @@ const menuOf = (container: Element) =>
 const rolesIn = (node: Element) =>
   Array.from(node.getElementsByTagName("*")).filter(child => child.getAttribute("role") === "menuitem");
 
+test("More offers browser handoff only in a top-level App with the current-page capability", async () => {
+  const { root, container, dispatch } = mountReactDOM();
+  const render = async () => {
+    await act(() => root.render(createElement(HeaderControls, {})));
+    return rolesIn(menuOf(container)).find(item => item.getAttribute("href") === "piik://open-browser");
+  };
+  try {
+    Object.assign(window, { top: window });
+    expect(await render()).toBeUndefined();
+    Object.assign(window, { piikOpenInBrowser: true });
+    const link = (await render())!;
+    expect(link?.textContent).toContain(say("startup.openInBrowser"));
+    const click = vi.fn();
+    Object.assign(link, { click });
+    dispatch("keydown", link, " ");
+    expect(click).toHaveBeenCalledOnce();
+    Object.assign(window, { top: {} });
+    expect(await render()).toBeUndefined();
+  } finally { await act(() => root.unmount()); }
+});
+
 test("More moves focus through its commands and troubleshooting link in both directions", async () => {
   const { root, container, dispatch } = mountReactDOM();
   try {

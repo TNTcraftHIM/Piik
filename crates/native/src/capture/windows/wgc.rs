@@ -11,7 +11,7 @@ use crate::{
     },
     deadline::WaitableTimer,
 };
-use anyhow::{ensure, Result};
+use anyhow::Result;
 use std::{
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     sync::{
@@ -248,7 +248,7 @@ pub(super) fn capture(
     cursor: Option<bool>,
     delivered: &mut bool,
 ) -> Result<()> {
-    ensure!(GraphicsCaptureApi::is_supported()?, "screen capture unavailable");
+    super::check_capture_support().map_err(super::CaptureSupportFailure::error)?;
     let (device, context) = create_d3d_device()?;
     unsafe {
         let _ = context.cast::<ID3D11Multithread>()?.SetMultithreadProtected(true);

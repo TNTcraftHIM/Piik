@@ -38,7 +38,9 @@ const removableRoomSchema = z.object({ id, name: z.string().optional(), icon: ro
 const removableRoomPageSchema = z.object({ rooms: z.array(removableRoomSchema), nextCursor: id.nullable() });
 export type RemovableRoomPage = z.infer<typeof removableRoomPageSchema>;
 
-export const profilePageSchema = z.object({ profiles: z.array(userSchema), total: z.number().int().nonnegative(), nextCursor: id.nullable() });
+export const profilePageSchema = z.object({ profiles: z.array(userSchema), total: z.number().int().nonnegative(), nextCursor: id.nullable(),
+  /** People who have a picture that this reply leaves out. Everyone else's `avatar` is the whole answer. */
+  omittedAvatars: z.array(id).optional() });
 export type ProfilePage = z.infer<typeof profilePageSchema>;
 /** The room's writer decides reading, management, moderation and leaving. The site decides the rest. */
 export type Permission = "read" | "manage" | "moderate" | "leave" | "remove" | "create_room" | "manage_site";
@@ -155,9 +157,9 @@ export const watchSourceSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("website"), url: watchURLSchema.optional(), mediaUrl: watchURLSchema.optional() }),
 ]);
 export type WatchSource = z.infer<typeof watchSourceSchema>;
+const watchURLTooLong = (url: string) => utf8.encode(url).byteLength > MAX_WATCH_URL_BYTES;
 /** Validate a locally authored media address before submission. */
-export const sharableWatchURL = (url: string) => utf8.encode(url).byteLength <= MAX_WATCH_URL_BYTES
-  && watchURLSchema.safeParse(url).success;
+export const sharableWatchURL = (url: string) => !watchURLTooLong(url) && watchURLSchema.safeParse(url).success;
 const WATCH_EXPLICIT_SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
 const WATCH_HOST_PORT_PREFIX = /^[a-zA-Z0-9.-]+:\d+(?:[/?#]|$)/;
 /** True when the entered text begins with an explicit non-HTTP(S) scheme rather than a host:port prefix. */
@@ -166,14 +168,18 @@ export function hasUnsupportedWatchScheme(rawURL: string): boolean {
   return WATCH_EXPLICIT_SCHEME.test(address) && !WATCH_HOST_PORT_PREFIX.test(address) && !/^https?:/i.test(address);
 }
 /** Parse a person-entered watch address, defaulting a bare host/path to HTTPS while keeping full path, query, hash and explicit HTTP. */
-export function watchEntryURL(rawURL: string): URL | null {
+export function parseWatchAddress(rawURL: string): URL | "too_long" | null {
   const address = rawURL.trim();
   if (!address || address.startsWith("/")) return null;
   const hasScheme = WATCH_EXPLICIT_SCHEME.test(address) && !WATCH_HOST_PORT_PREFIX.test(address);
   const url = absoluteURL(hasScheme ? address : `https://${address}`);
-  if (!url || !sharableWatchURL(url.href)) return null;
+  if (!url || !watchURLSchema.safeParse(url.href).success) return null;
   if (!hasScheme && !url.hostname.includes(".") && url.hostname !== "localhost" && !url.hostname.startsWith("[")) return null;
-  return url;
+  return watchURLTooLong(url.href) ? "too_long" : url;
+}
+export function watchEntryURL(rawURL: string): URL | null {
+  const result = parseWatchAddress(rawURL);
+  return result === "too_long" ? null : result;
 }
 /** Complete a bare watch address with HTTPS on blur without altering explicit schemes or invalid entries. */
 export function completeWatchURL(rawURL: string): string {
@@ -380,7 +386,10 @@ export type ChannelAttachment = z.infer<typeof attachmentSchema>;
 export type ChannelFileKey = z.infer<typeof fileKeySchema>;
 export const fileKeyString = (key: ChannelFileKey) => JSON.stringify([key.roomId, key.messageSeq, key.attachmentId]);
 export type ChannelFilePlan = z.infer<typeof filePlanSchema>;
-export type ChannelUser = z.infer<typeof userSchema>;
+export type ChannelUser = z.infer<typeof userSchema> & {
+  /** Set by this page: the person has a picture which is still to be read, or could not be. */
+  avatarUnread?: "waiting" | "failed";
+};
 export type ChannelUserSummary = z.infer<typeof userSummarySchema>;
 export type ChannelRoom = z.infer<typeof roomSchema> & {
   /** Set by this page: the room was lost a moment ago, so it still looks as it did. */
@@ -513,7 +522,6 @@ export function noticeFanout(packet: ConversationPacket): number {
 }
 
 export type ConversationPacket = ConversationAddress & { command?: unknown; record?: unknown; notice?: unknown };
-export type RoomInvitationState = { state: "available"; url: string | null } | { state: "missing" };
 export interface MessageEdit { messageSeq: number; messageId: string; text: string; mentions: NonNullable<ChatOptions["mentions"]>; editedAt: number }
 export interface ConversationAddress { roomId: string; bindingId: string; sender: string; recipient: string; requestId: string }
 export type ConversationReply = ConversationAddress & { record:
@@ -575,7 +583,7 @@ export type ChannelCommand =
   | { type: "set_room_creation_policy"; policy: RoomCreationPolicy }
   | { type: "set_hosting_mode"; mode: HostingMode }
   | { type: "removable_rooms"; after?: string }
-  | { type: "profiles"; ids?: string[]; after?: string; query?: string }
+  | { type: "profiles"; ids?: string[]; after?: string; query?: string; omitAvatars?: boolean }
   | { type: "hide_offline_member"; userId: string }
   | { type: "input_register"; publicationId: string; flowId: string; secret: number[] }
   | { type: "accept_room_installation"; roomId: string; installation: string }

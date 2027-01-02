@@ -2,7 +2,7 @@ import { createContext, useCallback, useContext, useEffect, useId, useLayoutEffe
 import { debugError } from "../../lib/debug";
 import { exportDiagnostics, isAppDiagnosticHost, type DiagnosticApp, type DiagnosticExportCoverage, type DiagnosticExportOutcome } from "../../lib/diagnostic-export";
 import { addressFindings, appFindings, buildBugReportIssueUrl, formatFeedbackSummary, resolveLocalizedFeedbackFields,
-  siteFindings, type FeedbackClient, type FeedbackIssueInput, type Finding } from "../../lib/feedback-issue";
+  siteCheckLabel, siteFindings, type FeedbackClient, type FeedbackIssueInput, type Finding } from "../../lib/feedback-issue";
 import { runSelfCheck, type SelfCheckContext, type SelfCheckResult } from "../../lib/self-check";
 import { diagnosticExportResult, type ChannelHelpTopic } from "../../ui/diagnosis";
 import { useCopy, type CopyKey } from "../../ui/copy";
@@ -73,7 +73,7 @@ function ConnectionCheck({ scope, result, onResult }: {
     </div>
     {result && <div className="lr-report-check-results">
       <dl>
-        <CheckRow label="report.check.site" finding={siteFindings[result.channel.siteStatus]} />
+        <CheckRow label={siteCheckLabel(result.channel)} finding={siteFindings[result.channel.siteStatus]} />
         <CheckRow label="report.check.app" finding={appFindings[result.app.status]} />
         <CheckRow label="report.check.addresses" finding={addressFindings[result.iceGathering.outcome]} />
       </dl>

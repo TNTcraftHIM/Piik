@@ -46,7 +46,7 @@ use tokio::{
 };
 use tokio_tungstenite::tungstenite::{
     protocol::{frame::coding::CloseCode, CloseFrame, Role, WebSocketConfig},
-    Message as TungsteniteMessage,
+    error::CapacityError, Error as WsError, Message as TungsteniteMessage,
 };
 
 pub const HEALTH_MARKER: &str = "piik-tunnel";
@@ -63,14 +63,12 @@ pub const WS_CLOSE_UNSUPPORTED_DATA: u16 = 1003;
 pub const WS_CLOSE_MESSAGE_TOO_BIG: u16 = 1009;
 pub const WS_CLOSE_SUPERSEDED: u16 = 4409;
 
-// RFC 9113 §6.5.2 recommends at least 100 concurrent streams.
-pub const MAX_CONCURRENT_STREAMS: u32 = 100;
-// 256 KiB per-stream window sustains high-throughput uploads/downloads across 50 ms+ WAN RTTs,
-// while keeping `H2_INITIAL_CONN_WINDOW >= MAX_CONCURRENT_STREAMS * H2_INITIAL_STREAM_WINDOW`
-// so slow visitors stalling on response bodies cannot exhaust the tunnel-wide send window and
-// head-of-line block healthy visitors or signaling WebSockets on the same channel.
+// Preserve the existing budget for HTTP bodies that stall with a full stream window.
+// Leave at least one window for signaling even when every body stops reading.
 pub const H2_INITIAL_STREAM_WINDOW: u32 = 256 * 1024;
-pub const H2_INITIAL_CONN_WINDOW: u32 = MAX_CONCURRENT_STREAMS * H2_INITIAL_STREAM_WINDOW;
+const HTTP_BODY_WINDOW_BUDGET: u32 = 25 * 1024 * 1024;
+pub const H2_BODY_STREAMS: u32 = HTTP_BODY_WINDOW_BUDGET / H2_INITIAL_STREAM_WINDOW;
+pub const H2_INITIAL_CONN_WINDOW: u32 = HTTP_BODY_WINDOW_BUDGET + H2_INITIAL_STREAM_WINDOW;
 pub const H2_MAX_FRAME_SIZE: u32 = 32 * 1024;
 // v1 contract: binary tunnel messages are capped at 64 KiB; oversized messages close with 1009.
 pub const WS_MAX_FRAME_BYTES: usize = 64 * 1024;
@@ -442,11 +440,44 @@ pub async fn register_channel(
     channel_key: &str,
     join_key: Option<&str>,
 ) -> Result<RegisteredChannel, TunnelError> {
+    register(server, channel_key, join_key, false).await.map(|(registered, _)| registered)
+}
+
+// Only the immediate upgrade may reuse this registration's HTTP/1.1 pool.
+// Bind both destinations and credentials to the same attempt, never to the App.
+pub(crate) struct TunnelAttempt<'a> {
+    server: &'a str,
+    channel_key: &'a str,
+    client: Option<reqwest::Client>,
+}
+
+impl<'a> TunnelAttempt<'a> {
+    pub(crate) fn new(server: &'a str, channel_key: &'a str) -> Self {
+        Self { server, channel_key, client: None }
+    }
+
+    pub(crate) async fn register(mut self, join_key: Option<&str>) -> Result<(RegisteredChannel, Self), TunnelError> {
+        let (registered, client) = register(self.server, self.channel_key, join_key, true).await?;
+        self.client = Some(client);
+        Ok((registered, self))
+    }
+
+    pub(crate) async fn run(
+        self, visitor_origin: &str, router: Router,
+        on_connected: impl FnOnce() + Send + 'static, shutdown: watch::Receiver<bool>,
+    ) -> Result<(), TunnelError> {
+        run_attempt(self, visitor_origin, router, on_connected, shutdown, PING_INTERVAL, PONG_TIMEOUT, CONTROL_HTTP_TIMEOUT).await
+    }
+}
+
+async fn register(
+    server: &str, channel_key: &str, join_key: Option<&str>, upgrading: bool,
+) -> Result<(RegisteredChannel, reqwest::Client), TunnelError> {
     let base = validate_control_origin(server)?;
     let auth = bearer_header(channel_key)?;
     let url = url::Url::parse(&format!("{base}/v1/channel"))
         .map_err(|error| TunnelError::InvalidOrigin(error.to_string()))?;
-    let client = control_client(&url, false)?;
+    let client = control_client(&url, upgrading)?;
     let payload = RegisterRequest {
         join_key: join_key
             .filter(|value| !value.is_empty())
@@ -456,6 +487,7 @@ pub async fn register_channel(
         .map_err(|error| TunnelError::Transport(anyhow!("serialize register request: {error}")))?;
     let response = client
         .post(url)
+        .timeout(CONTROL_HTTP_TIMEOUT)
         .header(header::AUTHORIZATION, auth)
         .header(header::CONTENT_TYPE, "application/json")
         .body(encoded)
@@ -476,7 +508,7 @@ pub async fn register_channel(
     let registered: RegisteredChannel = serde_json::from_slice(&body)
         .map_err(|error| TunnelError::Transport(anyhow!("invalid register reply: {error}")))?;
     let origin = validate_visitor_origin(&registered.origin, &base)?;
-    Ok(RegisteredChannel { origin })
+    Ok((RegisteredChannel { origin }, client))
 }
 
 /// Permanently retire the channel owned by `channel_key` and disconnect any active tunnel.
@@ -777,24 +809,29 @@ pub async fn run_tunnel_session(
     on_connected: impl FnOnce() + Send + 'static,
     shutdown: watch::Receiver<bool>,
 ) -> Result<(), TunnelError> {
-    run_tunnel_session_with_timings(
-        server,
-        channel_key,
-        visitor_origin,
-        channel_router,
-        on_connected,
-        shutdown,
-        PING_INTERVAL,
-        PONG_TIMEOUT,
-        CONTROL_HTTP_TIMEOUT,
-    )
-    .await
+    TunnelAttempt::new(server, channel_key).run(visitor_origin, channel_router, on_connected, shutdown).await
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub(crate) async fn run_tunnel_session_with_timings(
     server: &str,
     channel_key: &str,
+    visitor_origin: &str,
+    channel_router: Router,
+    on_connected: impl FnOnce() + Send + 'static,
+    shutdown: watch::Receiver<bool>,
+    ping_interval: Duration,
+    pong_timeout: Duration,
+    control_timeout: Duration,
+) -> Result<(), TunnelError> {
+    run_attempt(TunnelAttempt::new(server, channel_key), visitor_origin, channel_router, on_connected,
+        shutdown, ping_interval, pong_timeout, control_timeout).await
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn run_attempt(
+    attempt: TunnelAttempt<'_>,
     visitor_origin: &str,
     channel_router: Router,
     on_connected: impl FnOnce() + Send + 'static,
@@ -803,6 +840,7 @@ pub(crate) async fn run_tunnel_session_with_timings(
     pong_timeout: Duration,
     control_timeout: Duration,
 ) -> Result<(), TunnelError> {
+    let TunnelAttempt { server, channel_key, client } = attempt;
     let (base, control_scheme, control_host, control_port) = parse_control_origin(server)?;
     let auth = bearer_header(channel_key)?;
     let (canonical_origin, expected_host, expected_port) =
@@ -837,7 +875,10 @@ pub(crate) async fn run_tunnel_session_with_timings(
     // One shared deadline across connect, WebSocket upgrade, and post-publish confirmation so
     // stalled hops cannot multiply the advertised setup timeout across sequential stages.
     let setup_deadline = Instant::now() + control_timeout;
-    let client = control_client(&url, true)?;
+    let client = match client {
+        Some(client) => client,
+        None => control_client(&url, true)?,
+    };
     let ws_key = generate_ws_key()?;
     let request = client
         .get(url)
@@ -896,13 +937,10 @@ pub(crate) async fn run_tunnel_session_with_timings(
             }
         }
     };
-    let mut ws_config = WebSocketConfig::default();
-    ws_config.max_message_size = Some(WS_MAX_MESSAGE_BYTES);
-    ws_config.max_frame_size = Some(WS_MAX_FRAME_BYTES);
     let ws = tokio_tungstenite::WebSocketStream::from_raw_socket(
         upgraded,
         Role::Client,
-        Some(ws_config),
+        Some(tunnel_socket_config()),
     )
     .await;
     let (ws_io, ws_state) = WsIo::new(ws);
@@ -912,7 +950,9 @@ pub(crate) async fn run_tunnel_session_with_timings(
         .enable_connect_protocol()
         .initial_stream_window_size(H2_INITIAL_STREAM_WINDOW)
         .initial_connection_window_size(H2_INITIAL_CONN_WINDOW)
-        .max_concurrent_streams(MAX_CONCURRENT_STREAMS)
+        // An idle channel WebSocket occupies a stream for its whole lifetime.
+        // Omit the setting explicitly. Hyper otherwise supplies its own fixed limit.
+        .max_concurrent_streams(None)
         .max_frame_size(H2_MAX_FRAME_SIZE)
         .keep_alive_interval(ping_interval)
         .keep_alive_timeout(pong_timeout)
@@ -985,74 +1025,10 @@ pub(crate) async fn run_tunnel_session_with_timings(
     outcome
 }
 
-/// Axum and tungstenite already implement Stream + Sink and convert Bytes to binary frames.
-/// Only the message variants, close codes and oversized-frame errors need translating.
-pub(crate) enum WsFrame {
-    Binary(Bytes),
-    Text,
-    Control,
-    Close(Option<u16>),
-}
-
-pub(crate) trait TunnelMessage: From<Bytes> + Send {
-    type Failure: std::error::Error + Send + Sync + 'static;
-    fn frame(self) -> WsFrame;
-    fn close(code: u16) -> Self;
-    fn oversized(error: &Self::Failure) -> bool;
-}
-
-impl TunnelMessage for TungsteniteMessage {
-    type Failure = tokio_tungstenite::tungstenite::Error;
-
-    fn frame(self) -> WsFrame {
-        match self {
-            Self::Binary(data) => WsFrame::Binary(data),
-            Self::Text(_) => WsFrame::Text,
-            Self::Ping(_) | Self::Pong(_) | Self::Frame(_) => WsFrame::Control,
-            Self::Close(frame) => WsFrame::Close(frame.map(|f| u16::from(f.code))),
-        }
-    }
-
-    fn close(code: u16) -> Self {
-        Self::Close(Some(CloseFrame {
-            code: CloseCode::from(code),
-            reason: Default::default(),
-        }))
-    }
-
-    fn oversized(error: &Self::Failure) -> bool {
-        matches!(
-            error,
-            Self::Failure::Capacity(
-                tokio_tungstenite::tungstenite::error::CapacityError::MessageTooLong { .. }
-            )
-        )
-    }
-}
-
-impl TunnelMessage for axum::extract::ws::Message {
-    type Failure = axum::Error;
-
-    fn frame(self) -> WsFrame {
-        match self {
-            Self::Binary(data) => WsFrame::Binary(data),
-            Self::Text(_) => WsFrame::Text,
-            Self::Ping(_) | Self::Pong(_) => WsFrame::Control,
-            Self::Close(frame) => WsFrame::Close(frame.map(|f| f.code)),
-        }
-    }
-
-    fn close(code: u16) -> Self {
-        Self::Close(Some(axum::extract::ws::CloseFrame {
-            code,
-            reason: Default::default(),
-        }))
-    }
-
-    fn oversized(error: &Self::Failure) -> bool {
-        let message = error.to_string();
-        message.contains("Message too long") || message.contains("too big")
-    }
+pub(crate) fn tunnel_socket_config() -> WebSocketConfig {
+    WebSocketConfig::default()
+        .max_frame_size(Some(WS_MAX_FRAME_BYTES))
+        .max_message_size(Some(WS_MAX_MESSAGE_BYTES))
 }
 
 // Hyper polls the same AsyncRead + AsyncWrite object. The driver can take
@@ -1066,11 +1042,9 @@ struct Socket<S> {
     saw_too_big: bool,
 }
 
-impl<S, M, E> Socket<S>
+impl<S> Socket<S>
 where
-    S: Stream<Item = Result<M, E>> + Sink<M, Error = E> + Unpin,
-    M: TunnelMessage<Failure = E>,
-    E: std::error::Error + Send + Sync + 'static,
+    S: Stream<Item = Result<TungsteniteMessage, WsError>> + Unpin,
 {
     fn poll_data(&mut self, cx: &mut TaskContext<'_>) -> Poll<io::Result<Option<Bytes>>> {
         let Some(ws) = self.ws.as_mut() else {
@@ -1082,19 +1056,20 @@ where
             match std::task::ready!(next) {
                 None => return Poll::Ready(Ok(None)),
                 Some(Err(error)) => {
-                    self.saw_too_big |= M::oversized(&error);
+                    self.saw_too_big |= matches!(error, WsError::Capacity(CapacityError::MessageTooLong { .. }));
                     return Poll::Ready(Err(io::Error::other(error)));
                 }
-                Some(Ok(message)) => match message.frame() {
-                    WsFrame::Binary(data) if !data.is_empty() => {
+                Some(Ok(message)) => match message {
+                    TungsteniteMessage::Binary(data) if !data.is_empty() => {
                         return Poll::Ready(Ok(Some(data)))
                     }
-                    WsFrame::Control | WsFrame::Binary(_) => continue,
-                    WsFrame::Close(code) => {
-                        self.inbound_close = code;
+                    TungsteniteMessage::Ping(_) | TungsteniteMessage::Pong(_)
+                    | TungsteniteMessage::Frame(_) | TungsteniteMessage::Binary(_) => continue,
+                    TungsteniteMessage::Close(frame) => {
+                        self.inbound_close = frame.map(|frame| frame.code.into());
                         return Poll::Ready(Ok(None));
                     }
-                    WsFrame::Text => {
+                    TungsteniteMessage::Text(_) => {
                         self.saw_text = true;
                         return Poll::Ready(Err(io::Error::new(
                             io::ErrorKind::InvalidData,
@@ -1112,11 +1087,9 @@ pub(crate) struct WsCloseState<S> {
     io_dropped: watch::Receiver<bool>,
 }
 
-impl<S, M, E> WsCloseState<S>
+impl<S> WsCloseState<S>
 where
-    S: Stream<Item = Result<M, E>> + Sink<M, Error = E> + Unpin,
-    M: TunnelMessage<Failure = E>,
-    E: std::error::Error + Send + Sync + 'static,
+    S: Stream<Item = Result<TungsteniteMessage, WsError>> + Unpin,
 {
     pub(crate) fn inbound_close_code(&self) -> Option<u16> {
         self.socket.lock().unwrap().inbound_close
@@ -1163,15 +1136,29 @@ where
         ws
     }
 
-    pub(crate) async fn close_with_code(&self, code: u16) {
-        if let Some(mut ws) = self.take() {
-            // SinkExt::send already flushes the frame.
-            let _ = time::timeout(GRACEFUL_CLOSE_TIMEOUT, ws.send(M::close(code))).await;
-        }
-    }
-
     pub(crate) fn detach(&self) {
         drop(self.take());
+    }
+}
+
+impl<T: AsyncRead + AsyncWrite + Unpin> WsCloseState<tokio_tungstenite::WebSocketStream<T>> {
+    pub(crate) async fn close_with_code(&self, code: u16) {
+        use tokio::io::AsyncWriteExt;
+        let Some(mut ws) = self.take() else { return };
+        let _ = time::timeout(GRACEFUL_CLOSE_TIMEOUT, async move {
+            let close = TungsteniteMessage::Close(Some(CloseFrame {
+                code: CloseCode::from(code),
+                reason: Default::default(),
+            }));
+            if ws.send(close).await.is_err() || code != WS_CLOSE_MESSAGE_TOO_BIG { return; }
+            // The decoder can stop at the frame header. A TCP reset from dropping
+            // unread payload can hide the Close. Half-close and discard in-flight
+            // bytes until EOF or the same deadline (RFC 6455 §7.1.1).
+            let mut io = ws.into_inner();
+            if io.shutdown().await.is_ok() {
+                let _ = tokio::io::copy(&mut io, &mut tokio::io::sink()).await;
+            }
+        }).await;
     }
 }
 
@@ -1213,11 +1200,9 @@ impl<S> WsIo<S> {
     }
 }
 
-impl<S, M, E> AsyncRead for WsIo<S>
+impl<S> AsyncRead for WsIo<S>
 where
-    S: Stream<Item = Result<M, E>> + Sink<M, Error = E> + Unpin,
-    M: TunnelMessage<Failure = E>,
-    E: std::error::Error + Send + Sync + 'static,
+    S: Stream<Item = Result<TungsteniteMessage, WsError>> + Unpin,
 {
     fn poll_read(
         mut self: Pin<&mut Self>,
@@ -1240,11 +1225,9 @@ where
     }
 }
 
-impl<S, M, E> AsyncWrite for WsIo<S>
+impl<S> AsyncWrite for WsIo<S>
 where
-    S: Stream<Item = Result<M, E>> + Sink<M, Error = E> + Unpin,
-    M: TunnelMessage<Failure = E>,
-    E: std::error::Error + Send + Sync + 'static,
+    S: Sink<TungsteniteMessage, Error = WsError> + Unpin,
 {
     fn poll_write(
         self: Pin<&mut Self>,
@@ -1267,7 +1250,7 @@ where
         std::task::ready!(ready).map_err(io::Error::other)?;
         let n = buf.len().min(WS_MAX_FRAME_BYTES);
         Pin::new(ws)
-            .start_send(M::from(Bytes::copy_from_slice(&buf[..n])))
+            .start_send(TungsteniteMessage::Binary(Bytes::copy_from_slice(&buf[..n])))
             .map_err(io::Error::other)?;
         Poll::Ready(Ok(n))
     }
@@ -1293,6 +1276,63 @@ where
 mod tests {
     use super::*;
     use axum::body::Body;
+
+    #[tokio::test(start_paused = true)]
+    async fn oversized_close_flushes_while_the_peer_is_still_writing() {
+        use futures_util::StreamExt;
+        use tokio::io::AsyncReadExt;
+        use tokio_tungstenite::WebSocketStream;
+
+        // The transport can hold the header but not the whole frame. Dropping it
+        // immediately after sending Close would interrupt the other end's write.
+        let (local, remote) = tokio::io::duplex(1024);
+        let config = tunnel_socket_config();
+        let socket = WebSocketStream::from_raw_socket(local, Role::Server, Some(config)).await;
+        let (mut io, close) = WsIo::new(socket);
+        let mut peer = WebSocketStream::from_raw_socket(remote, Role::Client, None).await;
+        let read = async move {
+            assert!(io.read_u8().await.is_err());
+            assert!(close.saw_oversized_message());
+            drop(io);
+            close.close_with_code(WS_CLOSE_MESSAGE_TOO_BIG).await;
+        };
+        let send = async move {
+            peer.send(TungsteniteMessage::Binary(vec![0; WS_MAX_MESSAGE_BYTES * 4].into()))
+                .await.unwrap();
+            let Some(Ok(TungsteniteMessage::Close(Some(frame)))) = peer.next().await else {
+                panic!("the peer must receive Close");
+            };
+            assert_eq!(u16::from(frame.code), WS_CLOSE_MESSAGE_TOO_BIG);
+        };
+        tokio::join!(read, send);
+    }
+
+    #[tokio::test(start_paused = true)]
+    async fn oversized_close_keeps_its_deadline_with_a_silent_or_continuous_sender() {
+        use tokio::io::{duplex, join, repeat, AsyncReadExt};
+        for continuous in [false, true] {
+            let (writer, mut peer) = duplex(1024);
+            let (idle, _keep_open) = duplex(1024);
+            let reader: Box<dyn AsyncRead + Unpin + Send> =
+                if continuous { Box::new(repeat(0)) } else { Box::new(idle) };
+            let ws = tokio_tungstenite::WebSocketStream::from_raw_socket(
+                join(reader, writer), Role::Server, Some(tunnel_socket_config()),
+            ).await;
+            let (io, close) = WsIo::new(ws);
+            drop(io);
+            let task = tokio::spawn(async move {
+                let start = Instant::now();
+                close.close_with_code(WS_CLOSE_MESSAGE_TOO_BIG).await;
+                start.elapsed()
+            });
+            // EOF on the write half proves the close frame was flushed before draining.
+            let mut frame = Vec::new();
+            peer.read_to_end(&mut frame).await.unwrap();
+            assert_eq!(frame, [0x88, 2, 0x03, 0xf1]); // FIN, Close, two-byte 1009
+            time::advance(GRACEFUL_CLOSE_TIMEOUT).await;
+            assert_eq!(task.await.unwrap(), GRACEFUL_CLOSE_TIMEOUT);
+        }
+    }
 
     #[test]
     fn generic_service_unavailable_does_not_imply_capacity_exhaustion() {

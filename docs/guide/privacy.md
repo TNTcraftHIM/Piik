@@ -32,6 +32,10 @@ By default, Piik App (across all launch modes) and standalone Piik Server serve 
 
 When a deployer enables mirroring via `PIIK_ASSET_BASE`, cross-origin mirror requests omit cookies, room identifiers, invitation fragments and the referring page URL. The mirror receives your IP address, the requested file paths and the channel origin in the CORS `Origin` header. If the mirror is unavailable or verification fails, the browser uses the channel’s own copy.
 
+Slow scripts and styles keep loading. After 10 seconds, you can use the page’s reload button to load the channel’s copy once in this tab if tab storage is available. This choice does not mark the mirror as failed.
+
+The tab remembers a failed mirror for that build. The channel homepage can also save a digest of the mirror and build in site storage so other tabs can skip the same failed download. Only the root page without a query or fragment saves this shared hint.
+
 ### Piik Tunnel
 
 Under **Public access → Automatic → Piik Tunnel**, expand **Piik Tunnel server address** to check or change the server. The default is `https://piik.cc`. The App connects to that server when the channel starts, including on automatic startup. In 3.2.1, an older temporary-address setup without a saved tunnel server or explicit provider record will connect to `piik.cc` on its next start. [How to keep using Cloudflare Tunnel before automatic startup](./getting-started.md#choose-an-app-mode)
@@ -53,7 +57,7 @@ Open **More options → Report a problem** on the page or the App launcher and s
 
 Reports exclude authentication secrets, invitation details that grant access, chat, files, media contents and input events. App keeps diagnostic logs for the current run and up to nine previous runs in the local profile, with a limit of 128 KiB per run.
 
-On a channel page, **Connection check** runs only when you select **Check**. It reads the current App connection status without searching for a local App. If the page isn’t connected to the channel, it requests `/healthz` from its own site. The browser also gathers ICE candidates and may contact STUN or TURN servers configured by the channel.
+On a channel page, **Connection check** runs only when you select **Check**. It reads the current App connection status without searching for a local App. It checks `/healthz` on its own site even when the channel is connected. The browser also gathers ICE candidates and may contact STUN or TURN servers configured by the channel.
 
 **Report on GitHub** opens GitHub's issue form with a short summary in its address: the Piik version, client, system and browser, the kind of problem and the result of a check you ran. GitHub receives the summary when the form opens. An issue you submit is public.
 

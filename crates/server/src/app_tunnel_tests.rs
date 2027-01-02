@@ -13,6 +13,62 @@ use axum::{
 use std::path::Path;
 use tokio::{net::TcpListener, time::timeout};
 
+#[tokio::test]
+async fn registration_reuses_only_the_first_upgrade_connection() -> Result<()> {
+    use axum::extract::ConnectInfo;
+    use std::net::SocketAddr;
+    use tokio::sync::mpsc;
+
+    for close in [false, true] {
+        let dir = tempfile::tempdir()?;
+        let listener = TcpListener::bind("127.0.0.1:0").await?;
+        let server = format!("http://{}", listener.local_addr()?);
+        let origin = "http://aaaaaaaaaaaaaaaa.localhost";
+        let (events, mut calls) = mpsc::unbounded_channel();
+        let registration = events.clone();
+        let router = Router::new()
+            .route("/v1/channel", post(move |ConnectInfo(peer): ConnectInfo<SocketAddr>, body: axum::body::Bytes| async move {
+                let sent: protocol::RegisterRequest = serde_json::from_slice(&body).unwrap();
+                assert_eq!(sent.join_key.as_deref(), Some("fixture"));
+                registration.send(("register", peer)).unwrap();
+                let mut reply = (StatusCode::CREATED, Json(json!({"origin":origin}))).into_response();
+                if close { reply.headers_mut().insert(header::CONNECTION, header::HeaderValue::from_static("close")); }
+                reply
+            }))
+            .route("/v1/tunnel", get(move |ConnectInfo(peer): ConnectInfo<SocketAddr>, headers: axum::http::HeaderMap| async move {
+                assert_eq!(headers[header::UPGRADE], "websocket");
+                events.send(("upgrade", peer)).unwrap();
+                // A terminal response leaves the socket reusable without contacting a visitor origin.
+                (StatusCode::FORBIDDEN, [(header::CONTENT_TYPE, PROBLEM_JSON_MEDIA_TYPE)], "{}")
+            }));
+        let node = tokio_util::task::AbortOnDropHandle::new(tokio::spawn(async move {
+            axum::serve(listener, router.into_make_service_with_connect_info::<SocketAddr>()).await.unwrap()
+        }));
+        let domain = Domain::open(&dir.path().join("domain"), Some("test"), "http://127.0.0.1:8080".into(), None, vec![])?;
+        let app = app_at(dir.path());
+        let mut view = app.tunnel.subscribe();
+        app.tunnel.attach(&app, server.clone(), Some("fixture".into()), domain, Router::new()).await?;
+        for retry in [false, true] {
+            if retry {
+                apply(&app, request(json!({"action":"retry","tunnelServer":server,"url":origin})), None).await.unwrap();
+            }
+            drop(timeout(Duration::from_secs(5), view.wait_for(|state| {
+                state.as_ref().is_some_and(|s| s.status["reason"] == "rejected")
+            })).await??);
+        }
+        let (first, post_peer) = calls.try_recv()?;
+        let (second, upgrade_peer) = calls.try_recv()?;
+        let (third, retry_peer) = calls.try_recv()?;
+        assert_eq!((first, second, third), ("register", "upgrade", "upgrade"));
+        assert_eq!(post_peer == upgrade_peer, !close);
+        assert_ne!(upgrade_peer, retry_peer);
+        app.tunnel.detach().await;
+        node.abort();
+        let _ = node.await;
+    }
+    Ok(())
+}
+
 #[tokio::test(start_paused = true)]
 async fn fixed_address_rechecks_only_a_missing_response_and_only_once() {
     use hosted::AddressCheck::{DifferentChannel, Unverified, Verified};

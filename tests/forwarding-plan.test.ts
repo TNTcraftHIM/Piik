@@ -243,6 +243,35 @@ function loadingPage(forwardingLimit: number) {
     load() { page.budget = new ForwardingBudget(); plan.rulesLoaded(); } };
 }
 
+test("the WASM plan separates refusals from capacity requests and respects revoked read access", () => {
+  const { state, screen } = loadingPage(0);
+  const [room] = state.channel.rooms, [file, own] = state.files;
+  const [source, viewer] = state.pairs;
+  state.pairs = [source, viewer];
+  const relay = viewer.outgoing.find(flow => flow.publicationId === screen)!;
+  const budget = new ForwardingBudget();
+  const apply = () => JSON.parse(budget.apply(0, state.sessions[0].id, JSON.stringify(state), true));
+  try {
+    const result = apply();
+    expect(result).toStrictEqual({
+      snapshot: {
+        pairs: [source, { ...viewer, outgoing: viewer.outgoing.filter(flow => flow !== relay) }],
+        files: [{ ...file, downstream: [] }, own], watchBytes: [],
+      },
+      commands: [
+        { type: "flow_state", state: "failed", pairId: viewer.id, flowId: relay.id },
+        { type: "byte_branch_refused", roomId: room.id, downstreamId: viewer.peerId,
+          target: { kind: "file", messageSeq: file.messageSeq, attachmentId: file.attachment.id, sourceId: file.sourceId } },
+      ],
+      capacity: [{ type: "relay_capacity", roomId: room.id, capacity: 0, requestId: expect.any(String) }],
+      pending: null, pendingReference: null,
+    });
+    budget.capacity_reply(result.capacity[0].requestId);
+    room.can = [];
+    expect(apply()).toMatchObject({ commands: [], capacity: [] });
+  } finally { budget.free(); }
+});
+
 test.each([true, false])("a plan that arrives before the runtime is held and applied once under the budget it brings (still connected: %s)", still => {
   const { plan, page, pictures, files, delivered, commands, screen, voice, viewers, apply, load } = loadingPage(1);
   plan.admit("me", false);

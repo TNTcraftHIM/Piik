@@ -9,6 +9,8 @@ import {
   MIRROR_SILENCE_MS,
   compileVerifiedWasm,
   externalAssetTarget,
+  mirrorUsable,
+  retryFromOrigin,
   sameOriginAssetUrl,
 } from "../src/client/lib/verified-asset";
 import { writeAssetIntegrity } from "../scripts/build-web.mjs";
@@ -149,6 +151,20 @@ describe("verified external static assets", () => {
     expect(calls).toHaveLength(0);
   });
 
+  it.each(["application/wasm", "application/octet-stream", "application/wasm; charset=binary"])(
+    "reads the site's WASM only once for %s", async mime => {
+      const response = new Response(MINIMAL_WASM, { headers: { "Content-Type": mime } });
+      const clone = vi.spyOn(response, "clone");
+      const stream = vi.spyOn(WebAssembly, "compileStreaming");
+      const fetch = vi.fn().mockResolvedValueOnce(response);
+      vi.stubGlobal("fetch", fetch);
+      expect(await compileVerifiedWasm("/assets/mod.wasm")).toBeInstanceOf(WebAssembly.Module);
+      expect(stream).toHaveBeenCalledTimes(mime === "application/wasm" ? 1 : 0);
+      expect(clone).not.toHaveBeenCalled();
+      expect(fetch).toHaveBeenCalledOnce();
+    },
+  );
+
   it("waits for a slow mirror while bytes keep arriving and leaves one that goes silent", async () => {
     vi.useFakeTimers();
     vi.stubGlobal("location", new URL("https://room.trycloudflare.com/"));
@@ -192,6 +208,44 @@ describe("verified external static assets", () => {
     expect(urls).toEqual([`${MIRROR}/assets/mod.wasm`, "https://room.trycloudflare.com/assets/mod.wasm"]);
   });
 
+  it("retries on the origin once without sharing a failure or losing an earlier tab decision", () => {
+    const entry = "a".repeat(43);
+    const previous = "b".repeat(43);
+    const reload = vi.fn();
+    const shared = vi.fn();
+    const storage = new Map<string, string>();
+    vi.stubGlobal("location", { pathname: "/", search: "", hash: "", reload });
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem: shared });
+    vi.stubGlobal("sessionStorage", {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+      removeItem: (key: string) => storage.delete(key),
+    });
+
+    retryFromOrigin();
+    expect(reload).toHaveBeenCalledOnce();
+    expect(mirrorUsable(entry)).toBe(false);
+    expect(storage.has(MIRROR_FAILED_KEY)).toBe(false);
+    expect(mirrorUsable(entry)).toBe(true);
+
+    for (const value of [previous, "!" + previous]) {
+      storage.set(MIRROR_FAILED_KEY, value);
+      retryFromOrigin();
+      expect(mirrorUsable(entry)).toBe(false);
+      expect(mirrorUsable(entry)).toBe(true);
+      expect(mirrorUsable(previous)).toBe(false);
+    }
+    expect(shared).not.toHaveBeenCalled();
+  });
+
+  it("still honors a manual reload when tab storage becomes unavailable", () => {
+    const reload = vi.fn();
+    vi.stubGlobal("location", { hash: "#r=fixture", reload });
+    vi.stubGlobal("sessionStorage", { getItem: () => null, setItem: () => { throw new Error("denied"); } });
+    retryFromOrigin();
+    expect(reload).toHaveBeenCalledOnce();
+  });
+
   it("leaves the mirror once for a module it dropped, but not for other startup failures or without storage", async () => {
     vi.resetModules();
     const storage = new Map<string, string>();
@@ -209,7 +263,7 @@ describe("verified external static assets", () => {
     vi.stubGlobal("location", location);
     vi.stubGlobal("sessionStorage", { getItem: (key: string) => storage.get(key) ?? null, setItem: (key: string, value: string) => void storage.set(key, value) });
     const bootReady = vi.fn();
-    const view = Object.assign(new EventTarget(), { location, top: {}, __PIIK_ASSETS__: { base: MIRROR, integrity: {} }, __piikBootReady: bootReady });
+    const view = Object.assign(new EventTarget(), { location, top: {}, __PIIK_ASSETS__: { base: MIRROR, entry: "fixture", integrity: {} }, __piikBootReady: bootReady });
     vi.stubGlobal("window", view);
     // Vite reports a module it could not load before the import rejects.
     const droppedModule = () => {
@@ -226,7 +280,7 @@ describe("verified external static assets", () => {
       expect(bootReady).toHaveBeenCalledTimes(1);
 
       await mountApp(async () => { throw droppedModule(); });
-      expect(storage.get(MIRROR_FAILED_KEY)).toBe("1");
+      expect(storage.get(MIRROR_FAILED_KEY)).toBe("!fixture");
       expect(reload).toHaveBeenCalledTimes(1);
       expect(bootReady).toHaveBeenCalledTimes(2);
 

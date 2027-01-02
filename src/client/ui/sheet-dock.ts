@@ -52,7 +52,8 @@ export function placeSurface(element: HTMLElement, slot: Element | null) {
   const document = element.ownerDocument, view = document.defaultView;
   if (!view) return;
   const frame = slot?.closest("[data-app-shell]");
-  const bounds = surfaceViewport(document), rtl = element.matches(":dir(rtl)");
+  const bounds = surfaceViewport(document);
+  const rtl = view.getComputedStyle(element).direction === "rtl";
   const docked = slot && frame && view.innerWidth > PHONE_WIDTH ? dock(view, slot, frame, bounds, rtl) : null;
   const top = docked?.top ?? bounds.top, bottom = docked?.bottom ?? bounds.bottom;
   element.style.setProperty("--dialog-available-height", `${bottom - top}px`);

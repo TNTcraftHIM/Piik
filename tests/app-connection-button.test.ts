@@ -193,21 +193,87 @@ describe("App connection entry", () => {
       expect(page.open).not.toHaveBeenCalled();
     } finally { await page.close(); }
   });
-  it("says that the App cannot reach the channel, offers no other App and tries again on return", async () => {
+  it.each([
+    ["app_channel_unreachable", "client.connect.channelUnreachable"],
+    ["owner_mismatch", "channel.error.ownerMismatch"],
+  ] as const)("keeps the App handshake reason %s and retries the same App on return", async (code, message) => {
     const url = "http://127.0.0.1:39721/app";
     const discovery = { health: vi.fn(async () => ({ managementURL: url })), connect: vi.fn(async () => url), compatibilityIssue: () => null };
-    const onConnected = vi.fn().mockRejectedValue(new Error("app_channel_unreachable"));
-    const page = await mount({ connected: false, onConnected, discovery });
+    const onConnected = vi.fn().mockRejectedValueOnce(new Error(code)).mockResolvedValue(undefined);
+    const page = await mount({ connected: false, connectedPort: 39721, onConnected, discovery });
     try {
-      const reason = t("en", "client.connect.channelUnreachable");
+      const reason = t("en", message);
       expect(page.button().getAttribute("aria-description")).toBe(reason);
       expect(page.container.textContent).toContain(reason);
       expect(page.container.textContent).not.toContain(t("en", "client.connect.unavailable"));
       expect(page.container.textContent).not.toContain(t("en", "client.connect.download"));
       await act(async () => { window.dispatchEvent(new Event("focus")); });
       expect(onConnected).toHaveBeenCalledTimes(2);
+      expect(discovery.connect).toHaveBeenLastCalledWith(expect.objectContaining({ port: 39721 }));
+      expect(page.container.textContent).not.toContain(reason);
+      expect(page.open).not.toHaveBeenCalled();
     } finally { await page.close(); }
   });
+  it("says that a linked App has lost the channel once its return takes long, without a press that could not help", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const discovery = { health: vi.fn(async () => null), connect: vi.fn(async () => null), compatibilityIssue: () => null };
+    const props = { discovery, connected: false, controlConnected: true, connectedPort: 39721 };
+    const page = await mount(props);
+    const says = (key: Parameters<typeof t>[1]) => page.container.textContent!.includes(t("en", key));
+    try {
+      Object.assign(window, { setTimeout, clearTimeout });
+      await act(async () => { await vi.advanceTimersByTimeAsync(9_000); });
+      expect(says("client.connect.channelLost")).toBe(false);
+      await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+      expect(says("client.connect.channelLost")).toBe(true);
+      expect(says("common.retry")).toBe(false);
+      await page.render({ ...props, connected: true });
+      expect(says("client.connect.channelLost")).toBe(false);
+      expect(page.button().getAttribute("aria-label")).toBe(t("en", "client.connect.ready"));
+      // Each loss has its own ordinary time.
+      await page.render(props);
+      expect(says("client.connect.channelLost")).toBe(false);
+      expect(discovery.connect).not.toHaveBeenCalled();
+    } finally { await page.close(); vi.useRealTimers(); }
+  });
+
+  it("gives a different linked App its own wait without restarting the same App on render", async () => {
+    vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout", "performance"] });
+    const discovery = { health: vi.fn(async () => null), connect: vi.fn(async () => null), compatibilityIssue: () => null };
+    const props = { discovery, connected: false, controlConnected: true, connectedPort: 39721 };
+    const page = await mount(props);
+    const lost = () => page.container.textContent!.includes(t("en", "client.connect.channelLost"));
+    const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    try {
+      await advance(9_999);
+      await page.render({ ...props });
+      expect(lost()).toBe(false);
+      await advance(1);
+      expect(lost()).toBe(true);
+      await page.render({ ...props, connectedPort: 39722 });
+      expect(lost()).toBe(false);
+      await advance(9_999);
+      expect(lost()).toBe(false);
+      await advance(1);
+      expect(lost()).toBe(true);
+      expect(discovery.connect).not.toHaveBeenCalled();
+    } finally { await page.close(); vi.useRealTimers(); }
+  });
+
+
+  it("offers a newer App the page that matches it", async () => {
+    const reload = vi.fn(), failure = new Error("site-update");
+    const discovery = { health: vi.fn(async () => null), connect: vi.fn(async () => { throw failure; }), compatibilityIssue: (error: unknown) => error === failure ? "site-update" as const : null };
+    const page = await mount({ connected: false, discovery });
+    try {
+      Object.assign(window, { location: Object.assign(new URL("https://site.example"), { reload }) });
+      await page.click(page.button());
+      const refresh = Array.from(page.container.getElementsByTagName("button")).find(element => element.textContent === t("en", "common.refresh"))!;
+      await page.click(refresh);
+      expect(reload).toHaveBeenCalledOnce();
+    } finally { await page.close(); }
+  });
+
   it("requires site admission, then verifies approval from the opened App before the owner reports ready", async () => {
     const site = "https://site.example", url = "http://127.0.0.1:39721/app";
     const health = vi.fn<() => Promise<{ managementURL: string } | null>>().mockResolvedValue(null);
@@ -808,6 +874,11 @@ it("keeps source enumeration failures distinct from access denial and App recove
   const outdated = render({ kind: "failed", error: "app-update" });
   expect(outdated).toContain(t("en", "client.connect.appUpdateRequired"));
   expect(outdated).toContain("#app-and-page-versions-are-incompatible");
+  const missing = t("en", "channel.error.captureWorkerExecutableMissing");
+  expect(render({ kind: "failed", error: "capture_worker_executable_missing" })).toContain(missing);
+  expect(renderToStaticMarkup(createElement(FailedShareRow, {
+    id: "new", title: "Screen", error: "capture_worker_executable_missing", onDismiss() {},
+  }))).toContain(missing);
   const failed = render({ kind: "failed", error: "capture_targets_failed" });
   expect(failed).toContain(t("en", "host.sourcePicker.failed"));
   expect(failed).toContain("#app-windows-or-screens-are-missing");

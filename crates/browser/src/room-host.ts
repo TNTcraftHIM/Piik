@@ -1,44 +1,11 @@
-import init, { attachment_result, project_message, create_room_policy, edit_result, HistoryPage, history_page_size, merge_restored_room_policy, message_retry_key, prepare_confirmation, reaction_result, RoomHost } from "../pkg/piik_browser.js";
+import { attachment_result, project_message, create_room_policy, edit_result, HistoryPage, history_page_size, merge_restored_room_policy, message_retry_key, prepare_confirmation, reaction_result, RoomHost } from "../pkg/piik_writer.js";
+import { initializeWriter } from "./runtime";
 import { debugEvent, debugOperation, debugSample, registerDebugCollector } from "../../../src/client/lib/debug";
-import { compileVerifiedWasm } from "../../../src/client/lib/verified-asset";
-export { AttachmentHash, BackupHistoryImport, CopyHistoryImport, ByteDelivery, DomainArchiveCheck, ForwardingBudget, InputRouting, LimitedCopies, attachment_limits, attachment_media_type, backup_metadata, backup_record_bytes, decode_control, encode_control, verify_conversation } from "../pkg/piik_browser.js";
-const browserWasmURL = new URL("../pkg/piik_browser_bg.wasm", import.meta.url).href;
-let initialization: Promise<void> | undefined;
-let download: AbortController | undefined;
-
-/** A manual reconnect replaces the download, keeping all callers on one initialization. */
-export function retryRuntimeDownload(): void {
-  download?.abort();
-}
-
-export function initializeRuntime(): Promise<void> {
-  return initialization ??= (async () => {
-    for (;;) {
-      download = new AbortController();
-      const { signal } = download;
-      try {
-        const module = typeof window !== "undefined" && window.__PIIK_ASSETS__
-          ? await compileVerifiedWasm(browserWasmURL, signal)
-          : new Request(browserWasmURL, { signal });
-        const core = await init({ module_or_path: module });
-        // Instantiation can succeed even if the file lacks the room exports the page needs.
-        if (typeof core.verify_conversation !== "function" || typeof core.roomhost_new !== "function") {
-          throw new Error("room_runtime_unavailable");
-        }
-        return;
-      } catch (error) {
-        if (!signal.aborted) throw error;
-      } finally {
-        download = undefined;
-      }
-    }
-  })().catch(error => {
-    initialization = undefined;
-    throw error;
-  });
-}
 import type { ChannelCommand, ChannelMessage, ChatOptions, ConversationAddress, ConversationNotice, ConversationReply, RoomSettings, RoomSummary, ConversationPacket, ReactionEvent, MessageReactions } from "../../../src/client/channel/protocol";
 import { validBackupSequence, type BackupHistoryRow, type RetainedMessage, type BrowserRoomSnapshot, type BrowserRoomStage, type HostDispatchOptions, type HostedRoom, type PeerDelivery } from "./hosting-contract";
+export { initializeRuntime, retryRuntimeDownload, initializeWriter } from "./runtime";
+export { AttachmentHash, ByteDelivery, ForwardingBudget, InputRouting, LimitedCopies, attachment_limits, attachment_media_type, decode_control, encode_control, verify_conversation } from "../pkg/piik_browser.js";
+export { BackupHistoryImport, CopyHistoryImport, DomainArchiveCheck, backup_metadata, backup_record_bytes } from "../pkg/piik_writer.js";
 
 export interface NewRoomPolicy extends RoomSettings {
   id: string; creatorId: string;
@@ -287,7 +254,7 @@ class RoomBackup implements BrowserRoomSnapshot, BrowserRoomStage {
 }
 
 export async function createRoomPolicy(input: NewRoomPolicy): Promise<string> {
-  await initializeRuntime();
+  await initializeWriter();
   return create_room_policy(JSON.stringify(input));
 }
 
@@ -329,13 +296,13 @@ export class BrowserRoomHost implements HostedRoom {
   }
 
   static async open(databaseName: string, policy: string, beforeCreate?: () => void): Promise<BrowserRoomHost> {
-    await initializeRuntime();
+    await initializeWriter();
     const room = new RoomHost(policy);
     return this.loadRoom(databaseName, room.room_id(), room, beforeCreate);
   }
 
   static async openExisting(databaseName: string, id: string): Promise<BrowserRoomHost> {
-    await initializeRuntime();
+    await initializeWriter();
     return this.loadRoom(databaseName, id);
   }
 
@@ -433,7 +400,7 @@ export class BrowserRoomHost implements HostedRoom {
 
   /** The archive owner supplies a Core-validated policy and canonical rows. */
   static async stage(databaseName: string, policy: string): Promise<BrowserRoomStage> {
-    await initializeRuntime();
+    await initializeWriter();
     const roomId: string = JSON.parse(policy).id;
     const complete = debugOperation("storage", "room-stage", { backend: "indexeddb", roomId });
     let db: IDBDatabase | undefined;

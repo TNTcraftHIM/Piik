@@ -23,7 +23,7 @@ export function mountReactDOM() {
   vi.stubGlobal("document", page);
   vi.stubGlobal("IS_REACT_ACT_ENVIRONMENT", true);
   const root = createRoot(container as unknown as HTMLElement);
-  const dispatch = (type: "click" | "change" | "submit" | "invalid" | "cancel" | "pointerdown" | "pointerup" | "pointercancel" | "pointermove" | "pointerout" | "keydown" | "focusin" | "focusout" | "scroll",
+  const dispatch = (type: "click" | "toggle" | "change" | "submit" | "invalid" | "cancel" | "pointerdown" | "pointerup" | "pointercancel" | "pointermove" | "pointerout" | "keydown" | "focusin" | "focusout" | "scroll",
     target: unknown, key?: string, extra?: { keyCode: number } | { relatedTarget: unknown }
       | (Pick<PointerEvent, "clientX" | "clientY" | "pointerId"> & { pointerType?: string })) => {
     const event = { type, target, key, button: 0, ...extra };

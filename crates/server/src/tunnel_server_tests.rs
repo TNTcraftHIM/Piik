@@ -7,9 +7,9 @@ use crate::tunnel_protocol::{
     decode_channel_key, generate_channel_key, parse_authority_for_scheme, parse_retry_after,
     register_channel, retire_channel, run_tunnel_session, run_tunnel_session_with_timings,
     validate_control_origin, validate_visitor_origin, TunnelError,
-    PROBLEM_VERSION_RETIRED,
+    PROBLEM_VERSION_RETIRED, WS_MAX_MESSAGE_BYTES,
 };
-use axum::extract::ws::Message as AxumWsMessage;
+use axum::extract::ws::{Message as AxumWsMessage, WebSocketUpgrade};
 use axum::routing::{get, post};
 use futures_util::{SinkExt, StreamExt};
 use std::sync::atomic::{AtomicBool, Ordering as AtomicOrdering};
@@ -226,6 +226,71 @@ async fn visitor_http_get(
     let headers = resp.headers().clone();
     let text = resp.text().await.unwrap();
     (status, headers, text)
+}
+
+#[test]
+fn only_the_publisher_can_limit_the_number_of_channel_sockets() {
+    let old = VisitorBudget::new(2);
+    let ws = old.try_acquire(true).unwrap();
+    let http = old.try_acquire(false).unwrap();
+    for channel in [true, false] {
+        let limit = old.try_acquire(channel).err().unwrap();
+        assert_eq!(limit, VisitorLimit::Publisher);
+        let response = limit.response();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(response.headers()["piik-tunnel-status"], "busy");
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        assert!(response.headers().contains_key(header::RETRY_AFTER));
+    }
+    drop(ws);
+    let replacement = old.try_acquire(true).unwrap();
+    drop((http, replacement));
+    assert_eq!(old.peer.as_ref().unwrap().available_permits(), 2);
+    assert_eq!(old.bodies.available_permits(), H2_BODY_STREAMS as usize);
+
+    let modern = VisitorBudget::new(usize::MAX);
+    let open: Vec<_> = (0..=H2_BODY_STREAMS * 2).map(|_| modern.try_acquire(true).unwrap()).collect();
+    assert!(modern.peer.is_none());
+    assert_eq!(modern.bodies.available_permits(), H2_BODY_STREAMS as usize);
+    drop(open);
+}
+
+#[test]
+fn control_unavailability_does_not_signal_visitor_capacity() {
+    let response = unavailable_response();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(!response.headers().contains_key("piik-tunnel-status"));
+    let mut headers = HeaderMap::new();
+    headers.insert("piik-tunnel-status", HeaderValue::from_static("busy"));
+    let reply = filter_response_headers(&headers, Response::builder()).body(Body::empty()).unwrap();
+    assert!(!reply.headers().contains_key("piik-tunnel-status"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_a_stalled_visitor_write_releases_the_upgraded_stream() {
+    use tokio::io::{duplex, AsyncReadExt, AsyncWriteExt};
+
+    let (mut reader, visitor) = duplex(1);
+    let (upstream, mut writer) = duplex(32);
+    let bridge = crate::web::copy_to_visitor(visitor, upstream, VISITOR_WRITE_TIMEOUT);
+    tokio::pin!(bridge);
+    assert!(futures_util::poll!(&mut bridge).is_pending());
+    time::advance(VISITOR_WRITE_TIMEOUT * 2).await;
+    writer.write_all(b"abc").await.unwrap();
+    assert!(futures_util::poll!(&mut bridge).is_pending());
+    time::advance(VISITOR_WRITE_TIMEOUT - Duration::from_millis(1)).await;
+    assert_eq!(reader.read_u8().await.unwrap(), b'a');
+    assert!(futures_util::poll!(&mut bridge).is_pending());
+    time::advance(Duration::from_millis(2)).await;
+    assert!(futures_util::poll!(&mut bridge).is_pending());
+    // A still-open visitor can send without draining its received bytes.
+    reader.write_u8(b'x').await.unwrap();
+    assert!(futures_util::poll!(&mut bridge).is_pending());
+    assert_eq!(writer.read_u8().await.unwrap(), b'x');
+    time::advance(VISITOR_WRITE_TIMEOUT).await;
+    assert_eq!(bridge.await.unwrap_err().kind(), std::io::ErrorKind::TimedOut);
+    assert_eq!(reader.read_u8().await.unwrap(), b'b');
+    assert_eq!(reader.read(&mut [0]).await.unwrap(), 0);
 }
 
 #[test]
@@ -557,6 +622,12 @@ async fn v1_control_routes_healthz_rfc9457_grease_and_non_problem_json_isolation
     // 3. Join key errors + malformed auth + oversized body + unknown-field grease on POST /v1/channel.
     let key_a = generate_channel_key().unwrap();
     let key_unknown = generate_channel_key().unwrap();
+    let plain = client.get(format!("{control_origin}/v1/tunnel"))
+        .bearer_auth(&key_a).send().await.unwrap();
+    assert_eq!(plain.status(), StatusCode::UPGRADE_REQUIRED);
+    assert_eq!(plain.headers()[header::CONNECTION], "Upgrade");
+    assert_eq!(plain.headers()[header::UPGRADE], "websocket");
+    assert_eq!(plain.headers()[header::CONTENT_TYPE], PROBLEM_JSON_MEDIA_TYPE);
     assert!(matches!(
         register_channel(&control_origin, &key_a, None).await,
         Err(TunnelError::InvalidJoinKey)
@@ -1096,7 +1167,7 @@ async fn hostile_tunnel_cannot_bypass_visitor_guard_publish_confirmation_or_conn
         let host_ok = expected_host.clone();
         let orig_ok = visitor_origin.clone();
         let ctrl_host = control_host.clone();
-        move |ws: WebSocketUpgrade| {
+        move |request: Request| {
             let slot = result_slot.clone();
             let host_ok = host_ok.clone();
             let orig_ok = orig_ok.clone();
@@ -1104,8 +1175,9 @@ async fn hostile_tunnel_cannot_bypass_visitor_guard_publish_confirmation_or_conn
             let confirmed_before_valid_inner = confirmed_before_valid_inner.clone();
             let confirmed_check = confirmed_check.clone();
             async move {
-                ws.on_upgrade(move |socket| async move {
-                    let (ws_io, _ws_state) = WsIo::new(socket);
+                let (response, upgrade) = tunnel_upgrade(request).unwrap();
+                tokio::spawn(async move {
+                    let (ws_io, _ws_state) = WsIo::new(tunnel_socket(upgrade.await.unwrap()).await);
                     let (mut sender, conn) = hyper::client::conn::http2::Builder::new(TokioExecutor::new())
                         .handshake::<_, ObservedUploadBody>(TokioIo::new(ws_io))
                         .await
@@ -1218,7 +1290,8 @@ async fn hostile_tunnel_cannot_bypass_visitor_guard_publish_confirmation_or_conn
                         ));
                     }
                     conn_task.abort();
-                })
+                });
+                response
             }
         }
     });
@@ -1346,6 +1419,22 @@ async fn pre_publish_settings_gate_rejects_non_8441_peer_without_evicting_incumb
 
 #[tokio::test]
 async fn ws_tunnel_closes_with_1003_on_text_1009_on_oversized_and_1001_on_shutdown() {
+    async fn expect_close(
+        mut ws: tokio_tungstenite::WebSocketStream<tokio_tungstenite::MaybeTlsStream<tokio::net::TcpStream>>,
+        expected: u16,
+    ) {
+        let code = time::timeout(Duration::from_secs(3), async {
+            while let Some(item) = ws.next().await {
+                let message = item.unwrap_or_else(|err| panic!("reading close {expected}: {err:?}"));
+                if let WsMessage::Close(frame) = message {
+                    return frame.map(|frame| u16::from(frame.code));
+                }
+            }
+            None
+        }).await.unwrap();
+        assert_eq!(code, Some(expected));
+    }
+
     let dir = tempfile::tempdir().unwrap();
     let (server_addr, control_origin, stop_server, server_task) = start_tunnel_server(dir.path(), None).await;
     let key = generate_channel_key().unwrap();
@@ -1359,6 +1448,7 @@ async fn ws_tunnel_closes_with_1003_on_text_1009_on_oversized_and_1001_on_shutdo
             header::AUTHORIZATION,
             HeaderValue::from_str(&format!("Bearer {key}")).unwrap(),
         );
+        req.headers_mut().insert(header::CONNECTION, HeaderValue::from_static("keep-alive,\tUpgrade"));
         let (ws, resp) = tokio_tungstenite::connect_async(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::SWITCHING_PROTOCOLS);
         ws
@@ -1367,49 +1457,28 @@ async fn ws_tunnel_closes_with_1003_on_text_1009_on_oversized_and_1001_on_shutdo
     // 1. Text frame -> 1003 Unsupported Data.
     let mut ws_text = open_ws().await;
     ws_text.send(WsMessage::Text("illegal".into())).await.unwrap();
-    let close_code = time::timeout(Duration::from_secs(3), async {
-        while let Some(item) = ws_text.next().await {
-            if let Ok(WsMessage::Close(Some(frame))) = item {
-                return Some(u16::from(frame.code));
-            }
-        }
-        None
-    })
-    .await
-    .unwrap();
-    assert_eq!(close_code, Some(WS_CLOSE_UNSUPPORTED_DATA));
+    expect_close(ws_text, WS_CLOSE_UNSUPPORTED_DATA).await;
 
     // 2. Oversized >64 KiB binary message -> 1009 Message Too Big.
     let mut ws_big = open_ws().await;
-    let _ = ws_big
+    ws_big
         .send(WsMessage::Binary(vec![0u8; WS_MAX_MESSAGE_BYTES + 1024].into()))
-        .await;
-    let big_code = time::timeout(Duration::from_secs(3), async {
-        while let Some(item) = ws_big.next().await {
-            if let Ok(WsMessage::Close(Some(frame))) = item {
-                return Some(u16::from(frame.code));
-            }
-        }
-        None
-    })
-    .await
-    .unwrap();
-    assert_eq!(big_code, Some(WS_CLOSE_MESSAGE_TOO_BIG));
+        .await.unwrap();
+    expect_close(ws_big, WS_CLOSE_MESSAGE_TOO_BIG).await;
+
+    // Two valid frames are still subject to the same message limit.
+    use tokio_tungstenite::tungstenite::protocol::frame::{coding::{Data, OpCode}, Frame};
+    let mut fragmented = open_ws().await;
+    for (opcode, size, last) in [(Data::Binary, WS_MAX_MESSAGE_BYTES, false), (Data::Continue, 1, true)] {
+        let frame = Frame::message(vec![0; size], OpCode::Data(opcode), last);
+        fragmented.send(WsMessage::Frame(frame)).await.unwrap();
+    }
+    expect_close(fragmented, WS_CLOSE_MESSAGE_TOO_BIG).await;
 
     // 3. Tunnel shutdown closes an open tunnel with 1001 Going Away.
-    let mut ws_shut = open_ws().await;
+    let ws_shut = open_ws().await;
     let _ = stop_server.send(());
-    let shut_code = time::timeout(Duration::from_secs(3), async {
-        while let Some(item) = ws_shut.next().await {
-            if let Ok(WsMessage::Close(Some(frame))) = item {
-                return Some(u16::from(frame.code));
-            }
-        }
-        None
-    })
-    .await
-    .unwrap();
-    assert_eq!(shut_code, Some(u16::from(CloseCode::Away)));
+    expect_close(ws_shut, u16::from(CloseCode::Away)).await;
     server_task.await.unwrap().unwrap();
 }
 
@@ -1751,15 +1820,16 @@ async fn pong_timeout_fires_at_exact_pong_deadline_before_next_ping_tick() {
     let app = Router::new().fallback({
         let freeze_for_app = freeze_rx.clone();
         let hold_for_app = hold_rx.clone();
-        move |ws: WebSocketUpgrade| {
+        move |request: Request| {
             let mut freeze = freeze_for_app.clone();
             let mut hold = hold_for_app.clone();
             let ctrl_host = control_host.clone();
             async move {
-                ws.on_upgrade(move |socket| async move {
+                let (response, upgrade) = tunnel_upgrade(request).unwrap();
+                tokio::spawn(async move {
                     // Use raw `h2::client` (not `hyper`, which spawns the h2 driver onto
                     // `TokioExecutor`) so stopping polling `conn` genuinely stops PONG replies.
-                    let (ws_io, _ws_state) = WsIo::new(socket);
+                    let (ws_io, _ws_state) = WsIo::new(tunnel_socket(upgrade.await.unwrap()).await);
                     let Ok((sender, mut conn)) =
                         h2::client::Builder::new().handshake::<_, Bytes>(ws_io).await
                     else {
@@ -1791,7 +1861,8 @@ async fn pong_timeout_fires_at_exact_pong_deadline_before_next_ping_tick() {
                         }
                     }
                     wait_flag(&mut hold).await;
-                })
+                });
+                response
             }
         }
     });
@@ -2253,6 +2324,112 @@ async fn slow_visitors_never_hol_block_tunnel_and_permit_cap_is_isolated_per_cha
     server_task.await.unwrap().unwrap();
 }
 
+#[tokio::test]
+async fn a_stopped_response_window_preserves_channel_progress_and_returns_its_permit() {
+    use futures_util::stream;
+    use std::convert::Infallible;
+
+    let server_dir = tempfile::tempdir().unwrap();
+    let domain_dir = tempfile::tempdir().unwrap();
+    let permits = Arc::new(std::sync::OnceLock::new());
+    let (pause, paused, resume) = AsyncTestBarrier::new();
+    let hooks = TestHooks {
+        visitor_permits: Some(permits.clone()),
+        before_visitor_body: Some(pause),
+        skip_operator_ipc: true,
+        ..Default::default()
+    };
+    let (addr, control, stop_server, server_task) =
+        start_tunnel_server_with_hooks(server_dir.path(), hooks).await;
+    assert!(addr.ip().is_loopback());
+    let key = generate_channel_key().unwrap();
+    let reg = register_channel(&control, &key, None).await.unwrap();
+    let host = origin_host_port(&reg.origin);
+    let domain = crate::domain::Domain::open(
+        domain_dir.path(), Some("test-owner"), "http://127.0.0.1:8787".into(),
+        Some(reg.origin.clone()), vec![],
+    ).unwrap();
+
+    // One DATA window, then two small chunks. Hyper holds the second until
+    // capacity returns; it cannot poll the third while that write is pending.
+    let (polls, mut observed) = tokio::sync::mpsc::unbounded_channel();
+    let router = domain.channel_router(Router::new().route("/held", get(move || {
+        let polls = polls.clone();
+        async move {
+            let chunks = [H2_INITIAL_STREAM_WINDOW as usize, 1, 1];
+            let body = stream::iter(chunks.into_iter().enumerate().map(move |(index, len)| {
+                polls.send(index).unwrap();
+                Ok::<_, Infallible>(Bytes::from(vec![b'x'; len]))
+            }));
+            Response::builder().header("x-test-hold-body", "1").body(Body::from_stream(body)).unwrap()
+        }
+    })));
+    let (ready_tx, ready_rx) = oneshot::channel();
+    let (stop, stopped) = watch::channel(false);
+    let origin = reg.origin.clone();
+    let tunnel = tokio::spawn(async move {
+        run_tunnel_session(&control, &key, &origin, router, move || {
+            let _ = ready_tx.send(());
+        }, stopped).await
+    });
+    // The timeout is only a deadlock guard. No sleep or transfer rate
+    // determines whether a response stalled.
+    time::timeout(Duration::from_secs(15), async {
+        ready_rx.await.unwrap();
+        let permits = &permits.get().unwrap().bodies;
+        let mut req = format!("ws://{addr}/channel").into_client_request().unwrap();
+        req.headers_mut().insert(header::HOST, HeaderValue::from_str(&host).unwrap());
+        req.headers_mut().insert(header::ORIGIN, HeaderValue::from_str(&reg.origin).unwrap());
+        let (mut socket, _) = tokio_tungstenite::connect_async(req).await.unwrap();
+        let join = serde_json::json!({"type":"join", "name":"Visitor",
+            "major":piik_core::PRODUCT_VERSION.major, "minor":piik_core::PRODUCT_VERSION.minor});
+        socket.send(WsMessage::Text(join.to_string().into())).await.unwrap();
+        let welcome = socket.next().await.unwrap().unwrap().into_text().unwrap();
+        assert_eq!(serde_json::from_str::<serde_json::Value>(&welcome).unwrap()["type"], "welcome");
+
+        let slow = visitor_http_get(addr, &host, "/held", &[]);
+        let check = async {
+            paused.await.unwrap();
+            assert_eq!(observed.recv().await, Some(0));
+            assert_eq!(observed.recv().await, Some(1));
+            assert_eq!(permits.available_permits(), H2_BODY_STREAMS as usize - 1);
+            let (status, _, body) = visitor_http_get(addr, &host, "/healthz", &[]).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(body, crate::domain::HEALTH_MARKER);
+
+            // Omit ids to exercise a real directory turn on the existing socket.
+            socket.send(WsMessage::Text(r#"{"type":"profiles","requestId":"directory"}"#.into())).await.unwrap();
+            loop {
+                match socket.next().await.unwrap().unwrap() {
+                    WsMessage::Ping(_) => socket.flush().await.unwrap(),
+                    WsMessage::Text(text) => {
+                        let event: serde_json::Value = serde_json::from_str(&text).unwrap();
+                        if event["type"] != "reply" { continue; }
+                        assert_eq!(event["requestId"], "directory");
+                        assert_eq!(event["result"]["type"], "profiles");
+                        break;
+                    }
+                    _ => panic!("unexpected signaling frame"),
+                }
+            }
+            assert!(matches!(observed.try_recv(), Err(tokio::sync::mpsc::error::TryRecvError::Empty)));
+            resume.send(()).unwrap();
+            assert_eq!(observed.recv().await, Some(2));
+        };
+        let ((status, _, body), ()) = tokio::join!(slow, check);
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body.as_bytes(), vec![b'x'; H2_INITIAL_STREAM_WINDOW as usize + 2]);
+        drop(permits.acquire_many(H2_BODY_STREAMS).await.unwrap());
+        socket.close(None).await.unwrap();
+        drop(socket);
+    }).await.expect("held HTTP body must not block signaling, healthy HTTP, or permit recovery");
+
+    let _ = stop.send(true);
+    tunnel.await.unwrap().unwrap();
+    let _ = stop_server.send(());
+    server_task.await.unwrap().unwrap();
+}
+
 #[test]
 fn tunnel_storage_preserves_future_version_bytes_and_uses_wal_full() {
     let future_dir = tempfile::tempdir().unwrap();
@@ -2306,10 +2483,11 @@ fn tunnel_rate_limit_collapses_ipv6_slash64_bounds_map_reclaims_and_caps_slash48
     assert!(reg
         .check_and_record(first_v6, &config, start)
         .is_ok());
-    let wait = reg
+    let limited = reg
         .check_and_record(sibling_v6, &config, start + Duration::from_secs(10))
         .unwrap_err();
-    assert_eq!(wait, Duration::from_secs(50));
+    assert_eq!(limited, RegistrationLimit::Rate(Duration::from_secs(50)));
+    assert_eq!(limited.into_response().status(), StatusCode::TOO_MANY_REQUESTS);
 
     // Fill the table to capacity at t=0 (all expire at t=60s).
     reg.registrations.entries.clear();
@@ -2331,9 +2509,14 @@ fn tunnel_rate_limit_collapses_ipv6_slash64_bounds_map_reclaims_and_caps_slash48
     }
 
     let fresh_ip: IpAddr = "198.51.100.88".parse().unwrap();
-    assert!(reg
+    let full = reg
         .check_and_record(fresh_ip, &config, start + MINUTE - Duration::from_secs(1))
-        .is_err());
+        .unwrap_err();
+    assert_eq!(full, RegistrationLimit::TableFull(Duration::from_secs(1)));
+    let response = full.into_response();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    let delay = parse_retry_after(response.headers(), UNIX_EPOCH).unwrap();
+    assert!((Duration::from_secs(1)..=Duration::from_secs(2)).contains(&delay));
 
     // Exact expiry reclaims immediately.
     assert!(reg
@@ -2357,9 +2540,10 @@ fn tunnel_rate_limit_collapses_ipv6_slash64_bounds_map_reclaims_and_caps_slash48
     let excess_subnet: IpAddr = format!("2001:db8:cafe:{:x}::1", IPV6_PREFIX48_LIMIT_MULTIPLIER)
         .parse()
         .unwrap();
-    assert!(reg
-        .check_and_record(excess_subnet, &config, t_v6)
-        .is_err());
+    assert_eq!(
+        reg.check_and_record(excess_subnet, &config, t_v6),
+        Err(RegistrationLimit::Rate(MINUTE))
+    );
     assert_eq!(
         reg.registrations.entries.len(),
         entries_before_v6 + IPV6_PREFIX48_LIMIT_MULTIPLIER as usize
@@ -2369,6 +2553,31 @@ fn tunnel_rate_limit_collapses_ipv6_slash64_bounds_map_reclaims_and_caps_slash48
     assert!(reg
         .check_and_record(other_v6, &config, t_v6)
         .is_ok());
+}
+
+#[test]
+fn full_registration_tables_preserve_existing_budgets() {
+    let config = TunnelConfig::from_lookup(
+        |key| (key == "PIIK_TUNNEL_DOMAIN").then(|| "example.test".into()),
+        TunnelOverrides::default(),
+    ).unwrap();
+    let now = Instant::now();
+    let known: IpAddr = "2001:db8:1::1".parse().unwrap();
+    let fresh: IpAddr = "2001:db8:2::1".parse().unwrap();
+    for (primary, aggregate) in [(1, 2), (2, 1)] {
+        let mut reg = RegisterRateLimiter {
+            registrations: RateLimitTable::new(primary),
+            registrations_v6_48: RateLimitTable::new(aggregate),
+        };
+        reg.check_and_record(known, &config, now).unwrap();
+        assert_eq!(reg.check_and_record(fresh, &config, now), Err(RegistrationLimit::TableFull(MINUTE)));
+        assert_eq!(reg.registrations.entries.len(), 1);
+        assert_eq!(reg.registrations_v6_48.entries.len(), 1);
+        reg.check_and_record(known, &config, now).unwrap();
+        assert_eq!(reg.registrations.entries[&normalize_rate_limit_key(known)].used, 2);
+        assert_eq!(reg.registrations_v6_48.entries[&ipv6_prefix_48(known).unwrap()].used, 2);
+        reg.check_and_record(fresh, &config, now + MINUTE).unwrap();
+    }
 }
 
 #[tokio::test]
@@ -2438,6 +2647,15 @@ async fn start_tunnel_server_with_hooks(
 
 #[tokio::test]
 async fn retire_during_handshake_prevents_tunnel_publication() {
+    check_retirement_before_publish(false).await;
+}
+
+#[tokio::test]
+async fn operator_revoke_during_handshake_prevents_tunnel_publication() {
+    check_retirement_before_publish(true).await;
+}
+
+async fn check_retirement_before_publish(operator: bool) {
     let dir = tempfile::tempdir().unwrap();
     let (before_publish, entered_rx, release_tx) = AsyncTestBarrier::new();
     let (server_addr, control_origin, stop_server, server_task) = start_tunnel_server_with_hooks(
@@ -2453,17 +2671,19 @@ async fn retire_during_handshake_prevents_tunnel_publication() {
     let host = origin_host_port(&reg.origin);
 
     let (_tunnel_stop_tx, tunnel_stop_rx) = watch::channel(false);
+    let confirmed = Arc::new(AtomicBool::new(false));
     let tunnel_task = tokio::spawn({
         let ctrl = control_origin.clone();
         let key = key.clone();
         let orig = reg.origin.clone();
+        let confirmed = confirmed.clone();
         async move {
             run_tunnel_session(
                 &ctrl,
                 &key,
                 &orig,
                 channel_router("leaked", None),
-                || {},
+                move || { confirmed.store(true, AtomicOrdering::SeqCst); },
                 tunnel_stop_rx,
             )
             .await
@@ -2475,12 +2695,19 @@ async fn retire_during_handshake_prevents_tunnel_publication() {
         .expect("tunnel must finish probe and hit pre-publish barrier")
         .unwrap();
 
-    retire_channel(&control_origin, &key).await.unwrap();
-    let _ = release_tx.send(());
+    if operator {
+        assert_eq!(revoke_channel(dir.path(), &reg.origin).await.unwrap(),
+            RevokeOutcome::Revoked(origin_id(&reg.origin)));
+    } else {
+        retire_channel(&control_origin, &key).await.unwrap();
+    }
+    release_tx.send(()).expect("publish must still be waiting for retirement");
     let _ = time::timeout(Duration::from_secs(3), tunnel_task)
         .await
         .expect("retired tunnel must exit promptly after publish rejection")
         .unwrap();
+    assert!(!confirmed.load(AtomicOrdering::SeqCst), "retired tunnel was confirmed");
+    assert!(matches!(register_channel(&control_origin, &key, None).await, Err(TunnelError::Retired)));
 
     let (st, _, _) = visitor_http_get(server_addr, &host, "/whoami", &[]).await;
     assert_eq!(st, StatusCode::NOT_FOUND);
@@ -2588,15 +2815,31 @@ async fn tunnel_shutdown_drains_upgrade_and_blocking_tasks_for_immediate_reopen(
         .unwrap();
 }
 
+#[test]
+fn only_backup_writes_wait_for_the_writer() {
+    for path in ["/channel/backup", "/channel/rooms/backup", "/channel/rooms/a%20b/backup"] {
+        assert!(backup_submission(&Method::PUT, path));
+        assert!(!backup_submission(&Method::GET, path));
+        assert!(!backup_submission(&Method::POST, path));
+    }
+    assert!(backup_submission(&Method::POST, "/channel/rooms/copy"));
+    for path in ["/channel/rooms/copy", "/channel/rooms/a/b/backup", "/channel/rooms/a%2Fb/backup", "/other/backup"] {
+        assert!(!backup_submission(&Method::PUT, path));
+    }
+}
+
 #[tokio::test]
 async fn tunnel_slow_streaming_upload_exceeds_header_timeout_and_stalled_upload_times_out() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     let dir = tempfile::tempdir().unwrap();
+    let slot = Arc::new(std::sync::OnceLock::new());
     let (server_addr, control_origin, stop_server, server_task) = start_tunnel_server_with_hooks(
         dir.path(),
         TestHooks {
+            visitor_permits: Some(slot.clone()),
             upstream_header_timeout: Some(Duration::from_millis(250)),
+            writer_reply_timeout: Some(Duration::from_secs(1)),
             upload_idle_timeout: Some(Duration::from_millis(350)),
             ..Default::default()
         },
@@ -2608,7 +2851,18 @@ async fn tunnel_slow_streaming_upload_exceeds_header_timeout_and_stalled_upload_
     let (ready_tx, ready_rx) = oneshot::channel::<()>();
     let ready_slot = Arc::new(StdMutex::new(Some(ready_tx)));
     let (tunnel_stop_tx, tunnel_stop_rx) = watch::channel(false);
+    async fn delayed_reply(body: Body) -> StatusCode {
+        axum::body::to_bytes(body, 1024).await.unwrap();
+        time::sleep(Duration::from_millis(500)).await;
+        StatusCode::CONFLICT
+    }
     let upload_router = Router::new()
+        .route("/channel/backup", get(delayed_reply).put(delayed_reply))
+        .route("/channel/rooms/copy", post(delayed_reply))
+        .route("/channel/rooms/backup", axum::routing::put(|body: Body| async move {
+            axum::body::to_bytes(body, 1024).await.unwrap();
+            std::future::pending::<StatusCode>().await
+        }))
         .route("/healthz", get(|| async { crate::domain::HEALTH_MARKER }))
         .route("/whoami", get(|| async { "ok" }))
         .route(
@@ -2698,6 +2952,29 @@ async fn tunnel_slow_streaming_upload_exceeds_header_timeout_and_stalled_upload_
         "expected 408 Request Timeout for stalled visitor upload, got: {stalled_reply:?}"
     );
 
+    // After upload, the writer's delayed error must reach the visitor. Downloads still time out.
+    for (method, path, expected) in [
+        (Method::PUT, "/channel/backup", StatusCode::CONFLICT),
+        (Method::POST, "/channel/rooms/copy", StatusCode::CONFLICT),
+        (Method::GET, "/channel/backup", StatusCode::GATEWAY_TIMEOUT),
+    ] {
+        let body = if method == Method::GET { Vec::new() } else { vec![1] };
+        let (status, _, _) = time::timeout(
+            Duration::from_secs(3),
+            visitor_http_request(server_addr, &host_header, method, path, &[], body),
+        ).await.unwrap();
+        assert_eq!(status, expected);
+    }
+
+    // A writer that never answers must release the upstream stream and body budget.
+    let budget = slot.get().unwrap();
+    let (status, _, _) = time::timeout(
+        Duration::from_secs(3),
+        visitor_http_request(server_addr, &host_header, Method::PUT, "/channel/rooms/backup", &[], vec![1]),
+    ).await.unwrap();
+    assert_eq!(status, StatusCode::GATEWAY_TIMEOUT);
+    drop(time::timeout(Duration::from_secs(3), budget.bodies.acquire_many(H2_BODY_STREAMS)).await.unwrap().unwrap());
+
     // 3. Subsequent visitor requests remain healthy.
     let (st, _, body) = visitor_http_get(server_addr, &host_header, "/whoami", &[]).await;
     assert_eq!(st, StatusCode::OK);
@@ -2726,44 +3003,31 @@ async fn real_domain_router_serves_healthz_and_channel_ws_over_rfc8441_tunnel() 
     let (server_addr, control_origin, stop_server, server_task) =
         start_tunnel_server_with_hooks(server_dir.path(), hooks).await;
     assert!(server_addr.ip().is_loopback());
-    let key = generate_channel_key().unwrap();
-    let reg = register_channel(&control_origin, &key, None).await.unwrap();
-    let host = origin_host_port(&reg.origin);
-
-    let domain = crate::domain::Domain::open(
-        domain_dir.path(),
-        Some("test-owner"),
-        "http://127.0.0.1:8787".into(),
-        Some(reg.origin.clone()),
-        vec![],
-    )
-    .unwrap();
-    let router = domain.channel_router(Router::new());
-
     let (ready_tx, ready_rx) = oneshot::channel();
     let (shut_tx, shut_rx) = watch::channel(false);
-    let tunnel = tokio::spawn({
-        let ctrl = control_origin.clone();
-        let key = key.clone();
-        let orig = reg.origin.clone();
-        async move {
-            run_tunnel_session(
-                &ctrl,
-                &key,
-                &orig,
-                router,
-                move || {
-                    let _ = ready_tx.send(());
-                },
-                shut_rx,
-            )
-            .await
-        }
+    let tunnel = tokio::spawn(async move {
+        let key = generate_channel_key().unwrap();
+        let (reg, attempt) = crate::tunnel_protocol::TunnelAttempt::new(&control_origin, &key)
+            .register(None).await.unwrap();
+        let domain = crate::domain::Domain::open(
+            domain_dir.path(),
+            Some("test-owner"),
+            "http://127.0.0.1:8787".into(),
+            Some(reg.origin.clone()),
+            vec![],
+        )
+        .unwrap();
+        let router = domain.channel_router(Router::new());
+        let published = reg.origin.clone();
+        attempt.run(&reg.origin, router, move || {
+            let _ = ready_tx.send(published);
+        }, shut_rx).await
     });
-    time::timeout(Duration::from_secs(5), ready_rx)
+    let origin = time::timeout(Duration::from_secs(5), ready_rx)
         .await
         .expect("real Domain tunnel must confirm readiness")
         .unwrap();
+    let host = origin_host_port(&origin);
 
     // 1. Real Domain /healthz over native H2 tunnel.
     let (st, _, body) = visitor_http_get(server_addr, &host, "/healthz", &[]).await;
@@ -2771,16 +3035,15 @@ async fn real_domain_router_serves_healthz_and_channel_ws_over_rfc8441_tunnel() 
     assert_eq!(body, crate::domain::HEALTH_MARKER);
 
     // 2. Real Domain /channel WebSocket over RFC 8441 Extended CONNECT receives typed Welcome!
-    // Reserve all but one real visitor permit. Keep production HTTP/2 settings unchanged.
+    // Saturating HTTP body windows must not reject a new signaling socket.
     let permits = slot.get().unwrap();
-    let reserved = time::timeout(Duration::from_secs(5), permits.acquire_many(MAX_CONCURRENT_STREAMS - 1))
+    assert!(permits.peer.is_none(), "the current App should omit SETTINGS_MAX_CONCURRENT_STREAMS");
+    let reserved = time::timeout(Duration::from_secs(5), permits.bodies.acquire_many(H2_BODY_STREAMS))
         .await.unwrap().unwrap();
-    // Let the preceding health response release its own permit, too.
-    drop(time::timeout(Duration::from_secs(5), permits.acquire()).await.unwrap().unwrap());
     let visitor = || {
         let mut req = format!("ws://{server_addr}/channel").into_client_request().unwrap();
         req.headers_mut().insert(header::HOST, HeaderValue::from_str(&host).unwrap());
-        req.headers_mut().insert(header::ORIGIN, HeaderValue::from_str(&reg.origin).unwrap());
+        req.headers_mut().insert(header::ORIGIN, HeaderValue::from_str(&origin).unwrap());
         tokio_tungstenite::connect_async(req)
     };
     let (mut ws, resp) = time::timeout(Duration::from_secs(5), visitor()).await.unwrap().unwrap();
@@ -2805,25 +3068,24 @@ async fn real_domain_router_serves_healthz_and_channel_ws_over_rfc8441_tunnel() 
     let text = first.into_text().unwrap();
     let parsed: serde_json::Value = serde_json::from_str(&text).unwrap();
     assert_eq!(parsed["type"], "welcome");
-    assert_eq!(permits.available_permits(), 0);
-    let full = time::timeout(Duration::from_secs(5), visitor()).await.unwrap().unwrap_err();
-    let tokio_tungstenite::tungstenite::Error::Http(response) = full else {
-        panic!("the full tunnel should return an HTTP response");
-    };
-    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    assert_eq!(permits.bodies.available_permits(), 0);
 
+    let (status, headers, body) = visitor_http_get(server_addr, &host, "/healthz", &[]).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+    assert!(!headers.contains_key("piik-tunnel-status"));
+    assert!(headers.contains_key(header::RETRY_AFTER));
+    assert!(body.is_empty());
+
+    drop(reserved);
     ws.close(None).await.unwrap();
     drop(ws);
-    // Wait for the bridge to finish, without guessing when its task will run.
-    let returned = time::timeout(Duration::from_secs(5), permits.acquire()).await.unwrap().unwrap();
-    drop(returned);
-    let (st, _, body) = time::timeout(
+    let (st, headers, body) = time::timeout(
         Duration::from_secs(5), visitor_http_get(server_addr, &host, "/healthz", &[]),
     ).await.unwrap();
     assert_eq!(st, StatusCode::OK);
     assert_eq!(body, crate::domain::HEALTH_MARKER);
-    drop(reserved);
+    assert!(!headers.contains_key("piik-tunnel-status"));
 
     // 3. Spoofing local Origin (http://127.0.0.1:8787) over tunnel is rejected with 403.
     let mut spoof_req = format!("ws://{server_addr}/channel")
@@ -2897,6 +3159,17 @@ async fn delayed_publish_past_setup_deadline_does_not_evict_healthy_incumbent() 
     assert_eq!(st, StatusCode::OK);
     assert_eq!(body, "incumbent");
 
+    // Establish this stream on the incumbent before the newcomer takes the registry lock.
+    let mut req = format!("ws://{server_addr}/channel").into_client_request().unwrap();
+    req.headers_mut().insert(header::HOST, HeaderValue::from_str(&host).unwrap());
+    req.headers_mut().insert(header::ORIGIN, HeaderValue::from_str(&reg.origin).unwrap());
+    let mut visitor = time::timeout(CONTROL_HTTP_TIMEOUT, async {
+        let (mut ws, _) = tokio_tungstenite::connect_async(req).await.unwrap();
+        assert_eq!(ws.next().await.unwrap().unwrap(),
+            WsMessage::Text(format!("hello:incumbent:{}", reg.origin).into()));
+        ws
+    }).await.expect("incumbent WebSocket must connect");
+
     // 2. Arm blocking barrier right before `live.lock()` inside publish and spawn newcomer.
     let (barrier, entered_rx, release_tx) = SyncTestBarrier::new();
     *publish_slot.lock().unwrap() = Some(barrier);
@@ -2928,6 +3201,16 @@ async fn delayed_publish_past_setup_deadline_does_not_evict_healthy_incumbent() 
         .unwrap()
         .expect("newcomer must reach publish blocking closure");
 
+    // Keep the registry held until both replies arrive. The timeout only bounds a deadlock.
+    time::timeout(CONTROL_HTTP_TIMEOUT, async {
+        let (st, _, body) = visitor_http_get(server_addr, &host, "/whoami", &[]).await;
+        assert_eq!(st, StatusCode::OK);
+        assert_eq!(body, "incumbent");
+        visitor.send(WsMessage::Text("held".into())).await.unwrap();
+        let echo = visitor.next().await.unwrap().unwrap();
+        assert_eq!(echo, WsMessage::Text("echo:held".into()));
+    }).await.expect("visitor traffic must progress before the registry is released");
+
     // 3. Outer `select!` must time out at `setup_deadline` even while blocking closure is stalled.
     let newcomer_res = time::timeout(Duration::from_secs(3), newcomer_task)
         .await
@@ -2942,7 +3225,8 @@ async fn delayed_publish_past_setup_deadline_does_not_evict_healthy_incumbent() 
     // 4. Release the stalled publish closure; its in-lock `setup_deadline`/cancel re-check must
     //    refuse to insert or evict the incumbent. Synchronize via a registry-backed call so we
     //    know the blocking closure has fully run past `live.lock()` and released `state.registry`.
-    let _ = release_tx.send(());
+    release_tx.send(()).expect("publish barrier must still hold the registry");
+    drop(visitor);
     let recheck = register_channel(&control_origin, &key, None).await.unwrap();
     assert_eq!(recheck.origin, reg.origin);
 
@@ -3155,6 +3439,11 @@ async fn hosted_web_mode_serves_official_ui_and_hardens_tunnel() {
     assert!(!off_body.contains("official-ui"));
     assert!(!off_body.contains("class=\"about\""));
     assert_eq!(off_hdr.get(header::REFERRER_POLICY).unwrap(), "no-referrer");
+    assert!(!off_hdr.contains_key("piik-tunnel-status"));
+    let (status, headers, body) = visitor_http_get(server_addr, &host, "/healthz", &[]).await;
+    assert_eq!(status, StatusCode::NOT_FOUND);
+    assert_eq!(headers["piik-tunnel-status"], "offline");
+    assert!(body.is_empty());
 
     // 2. Connect a hostile App trying to serve phishing HTML/SVG/JS/3xx/malicious headers on every route.
     let hostile_static_hits = Arc::new(AtomicUsize::new(0));
@@ -4470,6 +4759,12 @@ async fn tunnel_local_html_pages_and_5_locale_default_404_work_end_to_end() {
     let reg = register_channel(&control_origin, &key, None).await.unwrap();
     let host = origin_host_port(&reg.origin);
 
+    for (path, expected) in [("/healthz", Some("offline")), ("/channel/identity", None)] {
+        let (status, headers, body) = visitor_http_get(server_addr, &host, path, &[]).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(headers.get("piik-tunnel-status").map(|v| v.to_str().unwrap()), expected);
+        assert!(body.is_empty());
+    }
     let (sub_st, _, sub_body) =
         visitor_http_get(server_addr, &host, "/_pages/0", &[("accept", "text/html")]).await;
     assert_eq!(sub_st, StatusCode::NOT_FOUND);

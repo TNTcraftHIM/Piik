@@ -125,6 +125,7 @@ const captureSourcesSchema = z.object({ sources: z.array(z.looseObject({ kind: z
     if (invalid && !selectable.length) ctx.addIssue({ code: "custom", message: "invalid capture sources" });
     return selectable;
   }),
+  windowsCaptureUnavailable: z.boolean().optional(),
   windowIcons: z.record(z.string(), z.unknown()).optional().catch(undefined),
   cloakedWindows: z.array(z.string()).transform(ids => new Set(ids)).optional().catch(undefined),
   codecs: advertisedCodecs,
@@ -1038,7 +1039,7 @@ export class ChannelApp {
       // Respect the App’s slots, with one for older Apps and at most two outstanding requests from this page.
       this.previewLimit = Math.min(2, sources.previewConcurrency ?? 1);
       this.previewBatch.stopped = true;
-      this.previewBatch = { stopped: false };
+      this.previewBatch = { stopped: sources.windowsCaptureUnavailable === true };
       this.activationURL = sources.activationURL;
       this.renderEndpoints = sources.renderEndpoints ?? undefined;
       this.processAudioExclusion = sources.processAudioExclusion;
@@ -1051,7 +1052,7 @@ export class ChannelApp {
     } catch (error) {
       // OS errors and schema exceptions can contain local source descriptions.
       const code = error instanceof z.ZodError ? "invalid_response" : error instanceof Error ? error.message : "";
-      const known = ["invalid_response", "app_disconnected", "request_cancelled", "capture_targets_failed", "permission_denied"];
+      const known = ["invalid_response", "app_disconnected", "request_cancelled", "capture_targets_failed", "capture_worker_executable_missing", "permission_denied"];
       complete(known.includes(code) ? code : "native_error");
       throw error;
     }
@@ -1084,7 +1085,8 @@ export class ChannelApp {
       signal?.addEventListener("abort", cancel, { once: true });
       try {
         const result = previewSchema.parse(await pending);
-        return signal?.aborted || batch.stopped ? null : result;
+        // A sibling crash stops new work. Only a refreshed catalog retires this image.
+        return signal?.aborted || batch !== this.previewBatch ? null : result;
       } catch (error) {
         // A driver crash can repeat for every visible source. A new catalog
         // starts a fresh batch. A single closed window only loses its own image.

@@ -148,13 +148,78 @@ fn unnamed_member_and_site_prompt_round_trip_through_the_domain_archive() {
     }
 }
 
+const PROFILE_AVATAR: &str = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==";
+
+// Compare the wire result so a missing avatar field differs from an explicit null.
+fn check_avatar_omission(core: &mut Authority, connection: Uuid, mut query: Value, now: u64) -> Value {
+    query["type"] = json!("profiles");
+    query["requestId"] = json!("read");
+    let mut read = |query| {
+        let effects = apply(core, connection, query, now);
+        let [(target, Event::Reply { request_id, result: result @ ReplyResult::Profiles { .. }, .. })] =
+            effects.events.as_slice() else { panic!("expected one profile reply") };
+        assert_eq!(*target, connection);
+        assert_eq!(request_id, "read");
+        serde_json::to_value(result).unwrap()
+    };
+    let full = read(query.clone());
+    assert!(full.get("omittedAvatars").is_none());
+    query["omitAvatars"] = json!(false);
+    assert_eq!(read(query.clone()), full);
+
+    let mut expected = full.clone();
+    let mut omitted = Vec::new();
+    for profile in expected["profiles"].as_array_mut().unwrap() {
+        if profile.get_mut("avatar").unwrap().take().is_string() {
+            omitted.push(profile["id"].clone());
+        }
+    }
+    if !omitted.is_empty() {
+        expected["omittedAvatars"] = Value::Array(omitted);
+    }
+    query["omitAvatars"] = json!(true);
+    assert_eq!(read(query), expected);
+    full
+}
+
+#[test]
+fn omitted_avatars_follow_directory_scope_and_current_profile_versions() {
+    let mut core = Authority::new("owner".into(), vec![]).unwrap();
+    core.set_hosting_mode(piik_core::wire::HostingMode::Lightweight);
+    core.set_room_creation_policy(piik_core::wire::RoomCreationPolicy::InviteOnly);
+    core.set_room_scoped_presence(true);
+    let owner = Uuid::new_v4();
+    let (_, _, initial) = join(&mut core, owner, true, 0);
+    let owner_id = initial.users[0].id;
+    let guest = Uuid::new_v4();
+    let (_, _, state) = join(&mut core, guest, false, 0);
+    let guest_id = state.users[0].id;
+    let image = PROFILE_AVATAR;
+    apply(&mut core, owner, json!({"type":"set_profile","name":"Outside","avatar":image}), 1);
+    let scoped = check_avatar_omission(&mut core, guest, json!({}), 1);
+    assert_eq!(scoped["total"], 1);
+    assert_eq!(scoped["profiles"][0]["id"], json!(guest_id));
+    assert_eq!(check_avatar_omission(&mut core, guest, json!({"query":"Outside"}), 1)["total"], 0);
+
+    // A known author remains resolvable by ID outside the current directory.
+    let lookup = json!({"ids":[owner_id]});
+    let first = check_avatar_omission(&mut core, guest, lookup.clone(), 1);
+    assert_eq!(first["profiles"][0]["avatar"], image);
+    apply(&mut core, owner, json!({"type":"set_profile","avatar":null}), 2);
+    let cleared = check_avatar_omission(&mut core, guest, lookup.clone(), 2);
+    assert_eq!(cleared["profiles"][0]["avatar"], Value::Null);
+    assert_ne!(cleared["profiles"][0]["version"], first["profiles"][0]["version"]);
+    apply(&mut core, owner, json!({"type":"set_profile","avatar":image}), 3);
+    assert_eq!(check_avatar_omission(&mut core, guest, lookup, 3), first);
+}
+
 #[test]
 fn retained_profiles_are_read_in_bounded_pages_without_consuming_live_identity_capacity() {
     let mut core = Authority::new("owner".into(), vec![]).unwrap();
     let owner = Uuid::new_v4();
     let (_, _, initial) = join(&mut core, owner, true, 0);
     let owner_id = initial.users[0].id;
-    let image = "data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==";
+    let image = PROFILE_AVATAR;
     let mut retained = Vec::new();
     for index in 0..75 {
         let connection = Uuid::new_v4();
@@ -180,6 +245,10 @@ fn retained_profiles_are_read_in_bounded_pages_without_consuming_live_identity_c
     assert_eq!(current.len(), 1);
     assert_eq!(current[0].avatar.as_deref(), Some(image));
     let original_version = current[0].version.clone();
+    let mixed = check_avatar_omission(&mut core, owner, json!({"ids":[hidden, owner_id, hidden, Uuid::new_v4()]}), 0);
+    assert_eq!(mixed["total"], 2);
+    assert_eq!(mixed["profiles"].as_array().unwrap().iter().filter(|p| p["avatar"] == image).count(), 1);
+    check_avatar_omission(&mut core, owner, json!({"ids":[]}), 0);
     let mut cursor = None;
     let mut listed = Vec::new();
     loop {
@@ -200,6 +269,8 @@ fn retained_profiles_are_read_in_bounded_pages_without_consuming_live_identity_c
                 _ => None,
             })
             .unwrap();
+        let full = check_avatar_omission(&mut core, owner, json!({"after": cursor, "query":"  FRIEND "}), 0);
+        assert_eq!(full, json!({"type":"profiles","profiles":profiles,"total":total,"nextCursor":next}));
         assert_eq!(total, 75);
         assert!(profiles.len() <= piik_core::PROFILE_PAGE_SIZE);
         listed.extend(profiles.into_iter().map(|profile| profile.id));
@@ -924,7 +995,7 @@ fn offline_member_cleanup_hides_from_directory_retains_identity_and_relists_on_r
         .events
         .into_iter()
         .find_map(|(_, event)| match event {
-            Event::Reply { result: ReplyResult::Profiles { profiles, total, next_cursor }, .. } => {
+            Event::Reply { result: ReplyResult::Profiles { profiles, total, next_cursor, .. }, .. } => {
                 Some((profiles, total, next_cursor))
             }
             _ => None,

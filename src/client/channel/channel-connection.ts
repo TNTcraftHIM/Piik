@@ -14,7 +14,15 @@ const reconnectFloorMs = 500;
 /** The longest base delay before reconnecting; each wait adds up to as much again at random. */
 const reconnectCeilingMs = 4_000;
 
-interface WelcomeWait { readonly since: number; woken: boolean }
+type LocalSignal = Extract<ChannelCommand, { type: "signal" }>;
+/** Measure the opening socket first, then give the actual Join its own reply time. */
+interface WelcomeWait {
+  readonly since: number;
+  sent?: { at: number; identified: boolean };
+  woken: boolean;
+}
+const waitingForWelcome = (wait: WelcomeWait) => performance.now() - (wait.sent?.at ?? wait.since);
+type ConnectionLoss = "closed" | "unanswered" | "stalled";
 
 /** One socket's join, which the session builds from the identity it holds as the socket is created. */
 export interface JoinAttempt {
@@ -31,7 +39,7 @@ export interface ChannelConnectionPort {
   media(): Pick<ChannelMedia, "currentLocalCandidate" | "resync" | "replayIce">;
   /** The session's one entry for requests, which the liveness read goes through like every other owner's. */
   request: ChannelRequest;
-  canReplaceAttempt(): boolean;
+  canRetryJoin(wait: Readonly<WelcomeWait>): boolean;
   /** Starts the next attempt through the session's page-lifetime entry. */
   connect(): void;
   /** The socket closed under the session, which fails what waited on it, shows the wait and begins recovery. */
@@ -58,14 +66,19 @@ export class ChannelConnection {
   private welcomedAt?: number;
   /** A reconnect waiting out its delay, which wake() may start at once. */
   private retry: { timer: ReturnType<typeof setTimeout>; connect(): void } | null = null;
-  /** The socket whose liveness checkLiveness() is checking, so one check runs at a time. */
+  /** At most one read probe per socket. */
   private livenessCheck?: WebSocket;
+  /** During backpressure, watch the outstanding sends in place of a read probe. */
+  private queued?: { since: number; bytes: number };
   /** One attempt from its socket to its Welcome. */
   private awaitingWelcome?: WelcomeWait;
+  /** One automatic replacement until the next Welcome. */
+  private retriedWelcome = false;
   // Live trickle (including an end marker) cannot overtake a queued replay.
   private readonly awaitingReplay = new Set<string>();
   private offlinePeers = new Set<string>();
-  private offlineCandidates: Extract<ChannelCommand, { type: "signal" }>[] = [];
+  // A gathering burst on one pair must not consume another pair's trickle budget.
+  private readonly offlineCandidates = new Map<string, LocalSignal[]>();
 
   constructor(private readonly session: ChannelConnectionPort) {}
 
@@ -86,6 +99,7 @@ export class ChannelConnection {
   }
 
   private openSocket(socket: WebSocket, attempt: () => JoinAttempt): void {
+    this.clearQueueWait();
     const decoder = new ChannelEventDecoder();
     const join = attempt();
     if (this.socket !== socket) return;
@@ -94,6 +108,7 @@ export class ChannelConnection {
     this.session.patch({ connection: this.session.view().sessionId ? "reconnecting" : "connecting" });
     socket.onopen = async () => {
       if (this.socket !== socket || this.session.closed()) return;
+      debugEvent("channel", "connection-opened", { waitedMs: this.diagnosticState()?.waitedMs });
       await join.open(() => this.socket === socket && !this.session.closed());
     };
     socket.onmessage = ({ data }) => {
@@ -119,8 +134,11 @@ export class ChannelConnection {
         return;
       }
       if (!event) return;
+      this.clearQueueWait();
       if (event.type === "welcome") {
+        this.retriedWelcome = false;
         this.answersEveryRequest = event.answersEveryRequest === true;
+        debugEvent("channel", "connection-welcomed", { waitedMs: this.diagnosticState()?.waitedMs });
         this.awaitingWelcome = undefined;
       }
       try {
@@ -142,10 +160,11 @@ export class ChannelConnection {
 
   /** The current socket is lost, closed or given up: what waited on it fails, the wait shows, and the next attempt
    *  waits out the reconnect delay, which starts again from the first after a connection that lasted. */
-  private lose(cause: "closed" | "unanswered", close?: { code: number; wasClean: boolean }): void {
+  private lose(cause: ConnectionLoss, close?: { code: number; wasClean: boolean }): void {
     this.recordLoss(cause, close);
     // Count only the connection lifetime, excluding recovery and cleanup.
     if (this.welcomedAt !== undefined && performance.now() - this.welcomedAt >= 5_000) this.retryFloorMs = reconnectFloorMs;
+    this.clearQueueWait();
     this.socket = null;
     this.awaitingWelcome = undefined;
     // A listener notified of the loss can immediately close or replace this connection.
@@ -153,8 +172,19 @@ export class ChannelConnection {
     this.session.lost();
   }
 
+  get anonymousJoinSentAt(): number | undefined {
+    const sent = this.awaitingWelcome?.sent;
+    return sent?.identified ? undefined : sent?.at;
+  }
+
+  /** For the report: how long this attempt has waited for its Welcome, and whether its socket has opened. */
+  diagnosticState(): { waitedMs: number; opened: boolean } | null {
+    return this.awaitingWelcome
+      ? { waitedMs: performance.now() - this.awaitingWelcome.since, opened: this.socket?.readyState === WebSocket.OPEN } : null;
+  }
+
   /** For the report: a connection that had its Welcome, or an attempt that never got one. */
-  private recordLoss(cause: "closed" | "unanswered" | "replaced", close?: { code: number; wasClean: boolean }): void {
+  private recordLoss(cause: ConnectionLoss | "replaced", close?: { code: number; wasClean: boolean }): void {
     if (this.welcomedAt === undefined) debugEvent("channel", "connection-attempt-failed", { cause, ...close });
     else debugEvent("channel", "connection-lost", { cause, ...close, lastedMs: performance.now() - this.welcomedAt });
   }
@@ -174,7 +204,13 @@ export class ChannelConnection {
   /** True once the open socket accepts the command. The peer has yet to confirm it. */
   write(command: ChannelCommand & { requestId?: string }): boolean {
     if (this.socket?.readyState !== WebSocket.OPEN) return false;
+    // A new send can conceal progress between heartbeats. Compare before adding it, then include its bytes.
+    if (this.queued && this.socket.bufferedAmount < this.queued.bytes) this.clearQueueWait();
     this.socket.send(encodeChannelCommand(command));
+    if (command.type === "join" && this.awaitingWelcome) {
+      this.awaitingWelcome.sent = { at: performance.now(), identified: command.credential !== undefined };
+    }
+    if (this.queued) this.queued.bytes = this.socket.bufferedAmount;
     if (command.type === "flow_state") {
       const { pairId, flowId, state } = command;
       debugEvent("channel", "flow-state-sent", { pairId, flowId, state });
@@ -193,10 +229,10 @@ export class ChannelConnection {
     const offline = new Set(state.sessions.filter(s => !s.online).map(s => s.id));
     const previous = this.offlinePeers;
     this.offlinePeers = new Set(state.pairs.filter(p => offline.has(p.peerId)).map(p => p.id));
-    if (restoring || !this.offlineCandidates.length) return;
+    if (restoring || !this.offlineCandidates.size) return;
     const admitted = new Set(state.pairs.map(p => p.id));
     for (const pair of this.awaitingReplay) if (!admitted.has(pair)) this.awaitingReplay.delete(pair);
-    this.offlineCandidates = this.offlineCandidates.filter(c => admitted.has(c.pairId));
+    for (const pair of this.offlineCandidates.keys()) if (!admitted.has(pair)) this.offlineCandidates.delete(pair);
     for (const pair of previous) if (!this.offlinePeers.has(pair)) this.resumePeer(pair);
   }
 
@@ -210,15 +246,14 @@ export class ChannelConnection {
   }
 
   private candidateReplay(pairId: string): ReplayCandidates | undefined {
-    if (!this.offlineCandidates.some(command => command.pairId === pairId)) return;
+    if (!this.offlineCandidates.has(pairId)) return;
     this.awaitingReplay.add(pairId);
     const socket = this.socket;
     const sentWithOffer = new WeakSet<ChannelCommand>();
     return (sdp, phase) => {
       if (this.offlinePeers.has(pairId) || this.socket !== socket || socket?.readyState !== WebSocket.OPEN || this.session.view().connection !== "connected") return;
       this.awaitingReplay.delete(pairId);
-      this.offlineCandidates = this.offlineCandidates.filter(command => {
-        if (command.pairId !== pairId) return true;
+      this.retainCandidates(pairId, command => {
         const candidate = command.payload.candidate;
         if (!candidate || !this.session.media().currentLocalCandidate(pairId, candidate)) return false;
         if (candidateGeneration({sdp}, candidate) !== candidate.usernameFragment) return true;
@@ -240,24 +275,43 @@ export class ChannelConnection {
     if (ice) this.holdCandidate(command);
   }
 
-  private holdCandidate(command: Extract<ChannelCommand, { type: "signal" }>): void {
+  private retainCandidates(pairId: string, keep: (command: LocalSignal) => boolean): void {
+    const remaining = this.offlineCandidates.get(pairId)?.filter(keep);
+    if (remaining?.length) this.offlineCandidates.set(pairId, remaining);
+    else this.offlineCandidates.delete(pairId);
+  }
+
+  private holdCandidate(command: LocalSignal): void {
     const ice = command.payload.candidate;
-    if (!ice || this.offlineCandidates.length >= MAX_PENDING_SIGNALS) return;
+    if (!ice) return;
+    const { pairId } = command;
+    let queue = this.offlineCandidates.get(pairId) ?? [];
     // A cached answer can retain its trickle across another interruption.
-    const held = this.offlineCandidates.some(previous => {
+    const held = queue.some(previous => {
       const prior = previous.payload.candidate;
-      return previous.pairId === command.pairId && prior && prior.usernameFragment === ice.usernameFragment
+      return prior && prior.usernameFragment === ice.usernameFragment
         && prior.sdpMid === ice.sdpMid && prior.sdpMLineIndex === ice.sdpMLineIndex
         && prior.origin === ice.origin && prior.candidate === ice.candidate;
     });
-    if (!held) this.offlineCandidates.push(command);
+    if (held) return;
+    // A restart may have replaced a full generation before the signaling socket returns.
+    if (queue.length >= MAX_PENDING_SIGNALS) {
+      if (queue.every(previous => previous.payload.candidate?.usernameFragment === ice.usernameFragment)) return;
+      queue = queue.filter(this.currentCandidate);
+      if (queue.length >= MAX_PENDING_SIGNALS) return;
+    }
+    queue.push(command);
+    this.offlineCandidates.set(pairId, queue);
   }
+
+  private readonly currentCandidate = ({ pairId, payload }: LocalSignal): boolean => {
+    return !!payload.candidate && this.session.media().currentLocalCandidate(pairId, payload.candidate);
+  };
 
   /** The resumed session keeps its pairs: each renegotiates and replays the held candidates that are still current. */
   resync(): void {
     this.awaitingReplay.clear();
-    this.offlineCandidates = this.offlineCandidates.filter(({pairId, payload}) =>
-      payload.candidate && this.session.media().currentLocalCandidate(pairId, payload.candidate));
+    for (const pair of this.offlineCandidates.keys()) this.retainCandidates(pair, this.currentCandidate);
     this.session.media().resync(pairId => this.candidateReplay(pairId));
   }
 
@@ -265,13 +319,14 @@ export class ChannelConnection {
   forgetCandidates(): void {
     this.awaitingReplay.clear();
     this.offlinePeers.clear();
-    this.offlineCandidates = [];
+    this.offlineCandidates.clear();
   }
 
   reconnect = (): void => {
     if (this.retry) clearTimeout(this.retry.timer);
     this.retry = null;
     const old = this.socket;
+    this.clearQueueWait();
     this.socket = null;
     if (old) this.recordLoss("replaced");
     old?.close();
@@ -289,34 +344,52 @@ export class ChannelConnection {
     }
     const pending = this.awaitingWelcome;
     if (pending && !document.hidden) {
-      if (performance.now() - pending.since >= LONG_WAIT_MS && this.session.canReplaceAttempt()) {
+      pending.woken = true;
+      if (waitingForWelcome(pending) >= LONG_WAIT_MS && this.session.canRetryJoin(pending)) {
+        this.retriedWelcome = true;
         this.reconnect();
-      } else {
-        pending.woken = true;
       }
       return;
     }
     this.checkLiveness();
   };
 
-  /** An open connection must answer a read that changes nothing within that read's own deadline, which already allows
-   *  for the server's largest frames ahead of the reply. Frames that keep arriving show only the way down, so a
-   *  connection that leaves the read unanswered is lost and joins again after the reconnect delay. One check runs at a
-   *  time and only while the page is shown, so a timer that a hidden or frozen page fires late condemns nothing; queued
-   *  sends defer it, as the read would only wait behind them. */
+  private clearQueueWait = (): void => {
+    if (!this.queued) return;
+    this.queued = undefined;
+    document.removeEventListener("visibilitychange", this.clearQueueWait);
+  };
+
+  /** A visible page probes an empty queue. For a backed-up socket, allow the same
+   *  reply window for either a received event or bytes leaving the browser queue.
+   *  Once a probe goes out, only its own reply can satisfy it. */
   checkLiveness = (): void => {
     const socket = this.socket;
     if (!socket || document.hidden) return;
     const pending = this.awaitingWelcome;
-    // A wake before Welcome merits one later check. Allow a full reply window and stagger automatic
-    // retries just like a lost liveness read. The next attempt does not inherit the wake.
-    if (pending?.woken && performance.now() - pending.since >= channelReplyTimeout
-      && this.session.canReplaceAttempt()) {
+    // A wake keeps its own recovery path. Otherwise only replace a safe attempt once.
+    if (pending && waitingForWelcome(pending) >= channelReplyTimeout
+      && (pending.woken || !this.retriedWelcome)
+      && this.session.canRetryJoin(pending)) {
+      this.retriedWelcome = true;
       this.lose("unanswered");
       socket.close();
       return;
     }
-    if (this.livenessCheck === socket || this.session.view().connection !== "connected" || socket.bufferedAmount > 0) return;
+    if (this.livenessCheck === socket || this.session.view().connection !== "connected" || socket.readyState !== WebSocket.OPEN) return;
+    const bytes = socket.bufferedAmount;
+    if (bytes > 0) {
+      const now = performance.now();
+      if (!this.queued || bytes < this.queued.bytes) {
+        if (!this.queued) document.addEventListener("visibilitychange", this.clearQueueWait);
+        this.queued = { since: now, bytes };
+      } else if (now - this.queued.since >= channelReplyTimeout) {
+        this.lose("stalled");
+        socket.close();
+      }
+      return;
+    }
+    this.clearQueueWait();
     this.livenessCheck = socket;
     const hiding = new AbortController();
     const hidden = () => { if (document.hidden) hiding.abort(); };
@@ -334,11 +407,13 @@ export class ChannelConnection {
 
   /** Ends the connection for the session's close: no further attempt starts, and an open socket says leave first. */
   leave(): void {
+    this.retriedWelcome = false;
     this.awaitingWelcome = undefined;
     if (this.retry) clearTimeout(this.retry.timer);
     this.retry = null;
     this.write({ type: "leave" });
     const socket = this.socket;
+    this.clearQueueWait();
     this.socket = null;
     socket?.close();
   }

@@ -452,6 +452,7 @@ fn domain_metadata_requires_owner_and_commits_before_broadcast_then_reopens() {
     let authority = Authority::new("owner".into(), vec![]).unwrap();
     let identity = authority.identity();
     let mut hub = Hub {
+        pressure: TurnPressure::default(),
         generation: 0,
         launch_tickets: BTreeMap::new(),
         _directory_owner: None,
@@ -539,6 +540,7 @@ fn retired_or_closing_connections_cannot_execute_queued_requests() {
     let authority = Authority::new("owner".into(), vec![]).unwrap();
     let identity = authority.identity();
     let mut hub = Hub {
+        pressure: TurnPressure::default(),
         generation: 0,
         launch_tickets: BTreeMap::new(),
         _directory_owner: None,
@@ -582,8 +584,8 @@ fn retired_or_closing_connections_cannot_execute_queued_requests() {
 
     let mut closing = Endpoint::join(&mut hub, "invite");
     // Keep the receiver alive, as the real writer does while flushing its queue.
-    let close = hub.clients[&closing.id].close.subscribe();
-    hub.clients[&closing.id].close.send(true).unwrap();
+    let close = hub.clients[&closing.id].output.close.subscribe();
+    hub.clients[&closing.id].output.close.send(true).unwrap();
     assert!(*close.borrow());
     let saved = serde_json::to_value(hub.storage.load().unwrap().unwrap()).unwrap();
     closing.request(
@@ -650,6 +652,7 @@ fn directory_save_failure_cannot_restore_a_room_hosts_revoked_flows() {
     let authority = Authority::new("owner".into(), vec![]).unwrap();
     let identity = authority.identity();
     let mut hub = Hub {
+        pressure: TurnPressure::default(),
         generation: 0,
         launch_tickets: BTreeMap::new(),
         _directory_owner: None,
@@ -975,7 +978,7 @@ async fn conversation_confirmation_keeps_healthy_readers_state_in_turn_order() {
         hub.apply(disconnected);
         reader.drain();
         observer.drain();
-        let closing = hub.clients[&reader.id].close.subscribe();
+        let closing = hub.clients[&reader.id].output.close.subscribe();
         (host, reader, observer, packet, page, history, closing)
     };
 
@@ -1005,7 +1008,7 @@ async fn conversation_confirmation_keeps_healthy_readers_state_in_turn_order() {
     let page_reply = dispatch_request(&domain, host.id, request(page));
     page_reply.await;
     // The writer is still in the registry while its socket drains previously accepted output.
-    domain.hub.lock().unwrap().clients[&host.id].close.send_replace(true);
+    domain.hub.lock().unwrap().clients[&host.id].output.close.send_replace(true);
     dispatch_request(&domain, reader.id, request(history)).await;
     assert!(host.take_events().is_empty());
     assert!(reader.drain().iter().any(|event| event["type"] == "conversation"
@@ -1187,7 +1190,7 @@ use tokio_tungstenite::{
 };
 type Socket = WebSocketStream<MaybeTlsStream<TcpStream>>;
 
-async fn event(socket: &mut Socket) -> Event {
+async fn event<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(socket: &mut WebSocketStream<S>) -> Event {
     loop {
         match socket.next().await.unwrap().unwrap() {
             Message::Text(text) => return serde_json::from_str(&text).unwrap(),
@@ -1211,7 +1214,7 @@ async fn state_when(socket: &mut Socket, predicate: impl Fn(&Snapshot) -> bool) 
     .await
     .expect("server room state")
 }
-async fn send_request(socket: &mut Socket, mut value: Value) {
+async fn send_request<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(socket: &mut WebSocketStream<S>, mut value: Value) {
     if value["type"] == "join" {
         value["canUsePeerTransport"] = json!(true);
         value["major"] = json!(PRODUCT_VERSION.major);
@@ -3456,7 +3459,7 @@ async fn room_backup_http_restores_native_history_and_reopens_named_imports() {
         loop {
             match event(&mut owner).await {
                 Event::Reply {
-                    result: ReplyResult::Profiles { mut profiles, total: 1, next_cursor: None },
+                    result: ReplyResult::Profiles { mut profiles, total: 1, next_cursor: None, .. },
                     ..
                 } => break profiles.pop().unwrap(),
                 Event::Error { code, .. } | Event::Reply { result: ReplyResult::Error { code }, .. } => panic!("profile read failed: {code}"),
@@ -4236,7 +4239,7 @@ async fn staged_copy_waits_for_writer_or_releases_scratch_on_leave() {
     let archive = copy_archive(&json!({"kind":"room_copy","version":2,"authors":{},"retainedFiles":[]}), "",
         &json!({"type":"create_room","room":{"name":"Queued copy","icon":"couch","access":"public","hidden":false}}));
 
-    for leave in [true, false] {
+    for outcome in ["leave", "created", "shutdown"] {
         let (creator, headers) = copy_creator(&domain);
         let occupied = writer.reserve().await.unwrap();
         let handles = writer.strong_count();
@@ -4249,7 +4252,8 @@ async fn staged_copy_waits_for_writer_or_releases_scratch_on_leave() {
             }
         }).await.unwrap();
         assert_eq!(domain.room_restore.available_permits(), 0);
-        if leave {
+        let check = crate::backup::observe_scratch_release(&domain.tmp_dir, &domain.room_restore);
+        if outcome == "leave" {
             creator.request(&mut domain.hub.lock().unwrap(), json!({"type":"leave"}));
             let (status, error) = tokio::time::timeout(Duration::from_secs(5), request).await.unwrap().unwrap().unwrap_err();
             assert_eq!(status, StatusCode::CONFLICT);
@@ -4264,9 +4268,20 @@ async fn staged_copy_waits_for_writer_or_releases_scratch_on_leave() {
             assert_eq!(room.name, "Queued copy");
             assert!(!room.creator_id.is_nil());
             drop((snapshot, scratch));
-            assert!(result.send(Ok(room)).is_ok());
-            assert_eq!(request.await.unwrap().unwrap().status(), StatusCode::CREATED);
+            if outcome == "shutdown" {
+                // Hold the writer reply open so shutdown wins after handoff.
+                domain.close_clients().await;
+                let (status, error) = tokio::time::timeout(Duration::from_secs(5), request).await.unwrap().unwrap().unwrap_err();
+                assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+                assert_eq!(error.0["error"], "room_creation_unconfirmed");
+                assert_eq!(error.0["roomId"], room.id);
+                assert!(result.is_closed());
+            } else {
+                assert!(result.send(Ok(room)).is_ok());
+                assert_eq!(request.await.unwrap().unwrap().status(), StatusCode::CREATED);
+            }
         }
+        check();
         assert_eq!(domain.room_restore.available_permits(), 1);
     }
 }
@@ -4302,7 +4317,7 @@ async fn copy_rechecks_the_client_and_room_writer_at_handoff() {
         }).await.unwrap();
         let (replacement, _receiver) = mpsc::channel(1);
         match failure {
-            "closed client" => { domain.hub.lock().unwrap().clients[&creator.id].close.send_replace(true); }
+            "closed client" => { domain.hub.lock().unwrap().clients[&creator.id].output.close.send_replace(true); }
             "replaced writer" => domain.set_room_commands(Some(replacement)),
             _ => commands.close(),
         }
@@ -4821,7 +4836,16 @@ async fn hosted_creation_reservation_follows_writer_outcome() {
 
 #[test]
 fn room_read_ahead_only_admits_empty_probes_and_stops_at_leave_or_capacity() {
+    let (events, mut queue) = mpsc::unbounded_channel();
+    let output = Client::new(events, watch::channel(false).0).output;
     let mut pending = ReadAhead::default();
+    let wake = r#"{"type":"profiles","requestId":"wake","ids":[]}"#;
+    pending.receive(wake.into(), &output);
+    assert!(pending.frames.is_empty());
+    assert_eq!(queue.try_recv().unwrap().frames.len(), 1);
+    pending.receive(r#"{"type":"profiles","ids":[],"requestId":"probe","omitAvatars":true}"#.into(), &output);
+    assert!(pending.frames.is_empty());
+    assert_eq!(queue.try_recv().unwrap().frames.len(), 1);
     for ordered in [
         json!({"type":"profiles","ids":[]}),
         json!({"type":"profiles","requestId":"all"}),
@@ -4829,44 +4853,87 @@ fn room_read_ahead_only_admits_empty_probes_and_stops_at_leave_or_capacity() {
         json!({"type":"profiles","requestId":"search","ids":[],"query":""}),
         json!({"type":"profiles","requestId":"page","ids":[],"after":Uuid::new_v4()}),
         json!({"type":"profiles","requestId":"named","ids":[Uuid::new_v4()]}),
+        json!({"type":"profiles","requestId":"names","omitAvatars":true}),
+        json!({"type":"profiles","requestId":"some","ids":[Uuid::new_v4()],"omitAvatars":true}),
     ] {
         let text = ordered.to_string();
-        assert!(pending.queue_or_probe(text.clone().into()).is_none());
+        pending.receive(text.clone().into(), &output);
         assert_eq!(pending.pop().unwrap().as_str(), text);
     }
     // The queued frame must not retain the socket's backing allocation.
     let mut backing = String::with_capacity(piik_core::wire::CHANNEL_MESSAGE_BYTES);
     backing.push_str("{}");
-    assert!(pending.queue_or_probe(backing.into()).is_none());
+    pending.receive(backing.into(), &output);
     assert_eq!(pending.frames[0].capacity(), pending.bytes);
     for _ in 1..ReadAhead::MAX_FRAMES {
         assert!(pending.can_read());
-        assert!(pending.queue_or_probe("{}".into()).is_none());
+        pending.receive("{}".into(), &output);
     }
     assert!(!pending.can_read());
     pending.pop().unwrap();
     assert!(pending.can_read());
-    assert!(pending.queue_or_probe(" ".repeat(piik_core::wire::CHANNEL_MESSAGE_BYTES).into()).is_none());
+    let padded = wake.to_owned() + &" ".repeat(piik_core::wire::CHANNEL_MESSAGE_BYTES - wake.len());
+    pending.receive(padded.into(), &output);
     pending.pop().unwrap();
     assert!(!pending.can_read(), "large frames are limited by bytes as well as count");
     while pending.pop().is_some() {}
     assert_eq!(pending.bytes, 0);
-    assert!(pending.can_read());
-    assert!(pending.queue_or_probe(r#"{"type":"leave"}"#.into()).is_none());
-    assert!(!pending.can_read());
+    assert!(queue.try_recv().is_err());
+    for frame in [
+        r#"{"type":"leave"}"#.to_owned(),
+        format!(r#"{{"extra":"{}","type":"le\u0061ve"}}"#, "x".repeat(PROBE_BYTES)),
+        format!(r#"{{"type":"profiles","type":"leave","extra":"{}"}}"#, "x".repeat(PROBE_BYTES)),
+    ] {
+        assert!(pending.can_read());
+        pending.receive(frame.into(), &output);
+        assert!(!pending.can_read());
+        pending.pop().unwrap();
+    }
+}
+
+#[test]
+fn a_probe_can_follow_several_large_projections_but_cannot_fill_the_output_queue() {
+    let (events, mut queue) = mpsc::unbounded_channel();
+    let output = Client::new(events, watch::channel(false).0).output;
+    let mut pending = ReadAhead::default();
+    // Model the wire size of a 30-person room without retaining a second
+    // decoded copy of the large payload while the current turn is pending.
+    let large = json!({"type":"profiles","ids":[],"requestId":"padded","extra":"x".repeat(300_000)}).to_string();
+    for _ in 0..6 {
+        pending.receive(large.clone().into(), &output);
+        assert!(pending.can_read());
+    }
+    let id = "\u{1}".repeat(piik_core::wire::ID_BYTES);
+    let text = json!({"type":"profiles","ids":[],"requestId":id}).to_string();
+    assert!(text.len() <= PROBE_BYTES);
+    pending.receive(text.into(), &output);
+    assert_eq!(pending.frames.len(), 6);
+    let first = queue.try_recv().unwrap();
+    let decoded: Value = serde_json::from_str(&first.frames[0].0).unwrap();
+    assert_eq!(decoded["requestId"], id);
+    assert!(first.first_reply.is_none());
+    let available = output.probes.available_permits();
+    let rest = output.probes.try_acquire_many(available as u32).unwrap();
+    let wake = r#"{"type":"profiles","ids":[],"requestId":"next"}"#;
+    pending.receive(wake.into(), &output);
+    assert_eq!(pending.frames.back().unwrap(), wake);
+    assert!(queue.try_recv().is_err());
+    assert!(!*output.close.borrow());
+    drop((first, rest));
+    assert_eq!(output.probes.available_permits(), ReadAhead::MAX_FRAMES);
 }
 
 // This is the same request the page sends when it regains visibility. It
 // must finish before the writer is released, even behind an ordered edit.
-async fn probe_during_room_work(socket: &mut Socket) {
+async fn probe_during_room_work<S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin>(socket: &mut WebSocketStream<S>) {
     send_request(socket, json!({"type":"profiles","requestId":"wake","ids":[]})).await;
     tokio::time::timeout(Duration::from_secs(3), async {
         loop {
             if let Event::Reply { request_id, room_id, result } = event(socket).await {
                 assert_eq!(request_id, "wake", "only the liveness check may bypass room work");
                 assert!(room_id.is_none());
-                assert!(matches!(result, ReplyResult::Profiles { profiles, total: 0, next_cursor: None }
-                    if profiles.is_empty()));
+                assert!(matches!(result, ReplyResult::Profiles { profiles, total: 0, next_cursor: None, omitted_avatars }
+                    if profiles.is_empty() && omitted_avatars.is_empty()));
                 break;
             }
         }
@@ -4891,6 +4958,91 @@ async fn deployment_identity_check_waits_for_the_channel_writer_without_a_login(
 }
 
 #[tokio::test]
+async fn empty_profile_probe_survives_a_busy_domain_after_welcome() {
+    let folder = tempfile::tempdir().unwrap();
+    let domain = Domain::open(folder.path(), Some("owner"), "http://localhost".into(), None, vec![]).unwrap();
+    let mut socket = in_memory_owner(&domain).await;
+    // Only this socket can queue on the writer. No expiry loop or other client runs here.
+    let held = domain.turns.acquire().await.unwrap();
+    let idle = Arc::strong_count(&domain.turns);
+    for id in ["first", "second"] {
+        send_request(&mut socket, json!({"type":"profiles","requestId":id})).await;
+    }
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while Arc::strong_count(&domain.turns) == idle { tokio::task::yield_now().await; }
+    }).await.expect("the first directory read must queue before the probe");
+
+    tokio::time::pause();
+    probe_during_room_work(&mut socket).await;
+    let mut pings = 0;
+    let blocked = tokio::time::timeout(Duration::from_secs(30), async {
+        loop {
+            assert!(matches!(socket.next().await.unwrap().unwrap(), Message::Ping(_)));
+            socket.flush().await.unwrap(); // Tungstenite queued the Pong.
+            pings += 1;
+        }
+    }).await;
+    assert!(blocked.is_err() && pings >= 5);
+    tokio::time::resume();
+    drop(held);
+    for expected in ["first", "second"] {
+        let reply = tokio::time::timeout(Duration::from_secs(3), event(&mut socket)).await.unwrap();
+        assert!(matches!(reply, Event::Reply { request_id, result: ReplyResult::Profiles { .. }, .. } if request_id == expected));
+    }
+    drop(socket);
+    domain.tasks.close();
+    tokio::time::timeout(Duration::from_secs(3), domain.tasks.wait()).await.unwrap();
+}
+
+#[tokio::test]
+async fn channel_turn_blocks_welcome_but_not_upgrade_or_static_files() {
+    let folder = tempfile::tempdir().unwrap();
+    let domain = Domain::open(folder.path(), Some("owner"), "http://localhost".into(), None, vec![]).unwrap();
+    let web = tempfile::tempdir().unwrap();
+    let files = [("index.html", "<link rel=stylesheet href=/assets/site.css>"), ("assets/site.css", "body{}")];
+    std::fs::create_dir(web.path().join("assets")).unwrap();
+    for (path, body) in files {
+        std::fs::write(web.path().join(path), body).unwrap();
+    }
+    // Only Join can queue a turn here. Serve the production routes without the expiry timer.
+    let routes = domain.channel_router(crate::web::frontend(web.path()).unwrap());
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let address = listener.local_addr().unwrap();
+    let (stop, stopped) = oneshot::channel();
+    let service = tokio::spawn(crate::web::serve_http(listener, routes, crate::web::HttpEntry::Channel, async {
+        let _ = stopped.await;
+    }));
+
+    let held = domain.turns.acquire().await.unwrap();
+    let mut guest = tokio::time::timeout(Duration::from_secs(3), open_socket(address)).await.expect("HTTP 101");
+    let idle = Arc::strong_count(&domain.turns);
+    send_request(&mut guest, json!({"type":"join","name":"Guest"})).await;
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while Arc::strong_count(&domain.turns) == idle { tokio::task::yield_now().await; }
+    }).await.expect("Join must queue on the writer");
+
+    let client = loopback_client();
+    for (path, body) in [("", files[0].1), files[1]] {
+        let response = client.get(format!("http://{address}/{path}")).send().await.unwrap();
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.text().await.unwrap(), body);
+    }
+    {
+        let welcome = event(&mut guest);
+        tokio::pin!(welcome);
+        assert!(futures_util::poll!(&mut welcome).is_pending());
+        drop(held);
+        assert!(matches!(tokio::time::timeout(Duration::from_secs(3), welcome).await.unwrap(), Event::Welcome { .. }));
+    }
+
+    drop((client, guest));
+    stop.send(()).unwrap();
+    service.await.unwrap().unwrap();
+    domain.tasks.close();
+    tokio::time::timeout(Duration::from_secs(3), domain.tasks.wait()).await.unwrap();
+}
+
+#[tokio::test]
 async fn queued_create_and_probe_do_not_block_another_join() {
     let folder = tempfile::tempdir().unwrap();
     let domain = Domain::open_with_options(
@@ -4910,21 +5062,12 @@ async fn queued_create_and_probe_do_not_block_another_join() {
     });
     let (mut owner, _, _) = connect(address, "owner", "Owner").await;
     let held = domain.turns.acquire().await.unwrap();
-    let idle = Arc::strong_count(&domain.turns);
     send_request(&mut owner, json!({
         "type":"create_room", "requestId":"create", "room":{
             "name":"Living room","icon":"couch","access":"public","hidden":false
         }
     })).await;
-    send_request(&mut owner, json!({"type":"profiles","requestId":"wake","ids":[]})).await;
-
-    // Each pending acquire_owned holds one Arc. Release only once read-ahead
-    // has polled the probe behind the still-queued first turn of creation.
-    tokio::time::timeout(Duration::from_secs(3), async {
-        while Arc::strong_count(&domain.turns) < idle + 2 {
-            tokio::task::yield_now().await;
-        }
-    }).await.expect("creation and probe did not both queue");
+    probe_during_room_work(&mut owner).await;
     drop(held);
 
     let guest = tokio::time::timeout(Duration::from_secs(3), async {
@@ -4932,19 +5075,14 @@ async fn queued_create_and_probe_do_not_block_another_join() {
         guest
     }).await.expect("a queued probe stalled Welcome on another connection");
     tokio::time::timeout(Duration::from_secs(3), async {
-        let mut created = false;
-        let mut probed = false;
-        while !created || !probed {
+        loop {
             if let Event::Reply { request_id, result, .. } = event(&mut owner).await {
-                match (request_id.as_str(), result) {
-                    ("create", ReplyResult::RoomCreated { .. }) => created = true,
-                    ("wake", ReplyResult::Profiles { profiles, total: 0, next_cursor: None })
-                        if profiles.is_empty() => probed = true,
-                    _ => panic!("unexpected reply for {request_id}"),
-                }
+                assert_eq!(request_id, "create");
+                assert!(matches!(result, ReplyResult::RoomCreated { .. }));
+                return;
             }
         }
-    }).await.expect("both creator requests must settle");
+    }).await.expect("the queued creation must settle");
     drop((owner, guest));
     stop.send(()).unwrap();
     service.await.unwrap();
@@ -5182,7 +5320,7 @@ fn one_disconnect_turn_delivers_all_room_inputs_in_order() {
             member.drain();
         }
     }
-    let closing = hub.clients[&writer.id].close.subscribe();
+    let closing = hub.clients[&writer.id].output.close.subscribe();
     assert!(!*closing.borrow());
     assert!(writer.drain().is_empty());
     let turn = hub.authority.disconnect(member.id, now());
@@ -5234,9 +5372,206 @@ async fn queue_age_reaches_the_reply_after_earlier_frames_and_ping() {
     });
     tokio::pin!(sink);
     let mut ping = queued + WS_PING_INTERVAL;
-    assert!(send_batch(&mut sink, batch, &mut closing, &client.budget, &mut None, &mut ping).await);
+    assert!(send_batch(&mut sink, batch, &mut closing, &client.output.budget, &mut None, &mut ping).await);
     assert_eq!(*seen.lock().unwrap(), [("state", 0), ("ping", 6), ("reply", 6)]);
-    assert_eq!(client.budget.available_permits(), PENDING_BYTES);
+    assert_eq!(client.output.budget.available_permits(), PENDING_BYTES);
+}
+
+async fn in_memory_socket(domain: &Domain) -> WebSocketStream<tokio::io::DuplexStream> {
+    use hyper_util::{rt::TokioIo, service::TowerToHyperService};
+
+    let router = Router::new().route("/channel", get(upgrade)).with_state(domain.clone());
+    let (client, server) = tokio::io::duplex(64 * 1024);
+    let http = tokio::spawn(hyper::server::conn::http1::Builder::new()
+        .serve_connection(TokioIo::new(server), TowerToHyperService::new(router)).with_upgrades());
+    let mut request = "ws://localhost/channel".into_client_request().unwrap();
+    request.headers_mut().insert("Origin", "http://localhost".parse().unwrap());
+    let (socket, _) = tokio_tungstenite::client_async(request, client).await.unwrap();
+    http.await.unwrap().unwrap();
+    socket
+}
+
+async fn in_memory_owner(domain: &Domain) -> WebSocketStream<tokio::io::DuplexStream> {
+    let mut socket = in_memory_socket(domain).await;
+    send_request(&mut socket, json!({"type":"join","ownerKey":"owner","name":"Owner"})).await;
+    assert!(matches!(event(&mut socket).await, Event::Welcome { .. }));
+    socket
+}
+
+#[tokio::test]
+async fn peer_close_receives_its_websocket_acknowledgement() {
+    use tokio_tungstenite::tungstenite::protocol::{frame::coding::CloseCode, CloseFrame};
+    let folder = tempfile::tempdir().unwrap();
+    let domain = Domain::open(folder.path(), Some("owner"), "http://localhost".into(), None, vec![]).unwrap();
+    for mut socket in [in_memory_owner(&domain).await, in_memory_socket(&domain).await] {
+        let frame = CloseFrame { code: CloseCode::Normal, reason: "leaving".into() };
+        socket.close(Some(frame.clone())).await.unwrap();
+        let reply = tokio::time::timeout(WS_SHUTDOWN_DRAIN, socket.next()).await.unwrap();
+        assert_eq!(reply.unwrap().unwrap(), Message::Close(Some(frame)));
+    }
+    domain.tasks.close();
+    tokio::time::timeout(WS_SHUTDOWN_DRAIN, domain.tasks.wait()).await.unwrap();
+}
+
+#[tokio::test]
+async fn a_probe_cannot_replace_admission_or_bypass_leave() {
+    let folder = tempfile::tempdir().unwrap();
+    let domain = Domain::open(folder.path(), Some("owner"), "http://localhost".into(), None, vec![]).unwrap();
+    let mut socket = in_memory_socket(&domain).await;
+    let probe = json!({"type":"profiles","requestId":"wake","ids":[]});
+    // Even after reading the first frame, a failed Join leaves this client
+    // unauthenticated until it retries successfully.
+    let db = rusqlite::Connection::open(folder.path().join("channel.sqlite")).unwrap();
+    db.execute_batch("CREATE TRIGGER reject_member BEFORE INSERT ON domain_user BEGIN SELECT RAISE(ABORT,'held'); END;").unwrap();
+    send_request(&mut socket, json!({"type":"join","name":"Guest"})).await;
+    assert!(matches!(event(&mut socket).await, Event::Error { code, .. } if code == "storage_failed"));
+    send_request(&mut socket, probe.clone()).await;
+    assert!(matches!(event(&mut socket).await, Event::Error { code, .. } if code == "join_required"));
+    db.execute_batch("DROP TRIGGER reject_member").unwrap();
+
+    let mut socket = in_memory_owner(&domain).await;
+    let held = domain.turns.acquire().await.unwrap();
+    send_request(&mut socket, json!({"type":"invalid","requestId":"bad"})).await;
+    send_request(&mut socket, json!({"type":"profiles","requestId":"before"})).await;
+    probe_during_room_work(&mut socket).await;
+    send_request(&mut socket, json!({"type":"leave","requestId":"bye"})).await;
+    send_request(&mut socket, probe).await;
+    drop(held);
+    let mut replies = Vec::new();
+    while let Some(Ok(frame)) = tokio::time::timeout(Duration::from_secs(3), socket.next()).await.unwrap() {
+        match frame {
+            Message::Text(text) => if let Event::Reply { request_id, .. } = serde_json::from_str(&text).unwrap() {
+                replies.push(request_id);
+            },
+            Message::Close(_) => break,
+            _ => {}
+        }
+    }
+    assert_eq!(replies, ["bad", "before", "bye"]);
+}
+
+#[test]
+fn liveness_replies_obey_the_same_output_budget_and_close_signal() {
+    let (events, mut queue) = mpsc::unbounded_channel();
+    let client = Client::new(events, watch::channel(false).0);
+    let output = client.output.clone();
+    assert!(output.answer_probe("first"));
+    let reply = queue.try_recv().unwrap();
+    assert_eq!(output.budget.available_permits(), PENDING_BYTES - frame_budget_cost(reply.frames[0].0.len()));
+    let rest = client.output.budget.try_acquire_many(output.budget.available_permits() as u32).unwrap();
+    assert!(!output.answer_probe("full"));
+    assert!(output.budget.is_closed() && !client.is_open());
+    assert!(queue.try_recv().is_err());
+    drop((rest, reply));
+    assert_eq!(output.budget.available_permits(), PENDING_BYTES);
+
+    let (events, mut queue) = mpsc::unbounded_channel();
+    let client = Client::new(events, watch::channel(false).0);
+    client.output.close.send_replace(true);
+    assert!(!client.output.answer_probe("late"));
+    assert!(queue.try_recv().is_err());
+    assert_eq!(client.output.budget.available_permits(), PENDING_BYTES);
+}
+
+#[tokio::test]
+async fn writer_timeout_without_close_cancels_queued_edits_and_retires_the_client() {
+    let folder = tempfile::tempdir().unwrap();
+    let domain = Domain::open(folder.path(), Some("owner"), "http://localhost".into(), None, vec![]).unwrap();
+    let mut socket = in_memory_owner(&domain).await;
+    let (connection, output) = domain.hub.lock().unwrap().clients.iter()
+        .next().map(|(&id, client)| (id, client.output.clone())).unwrap();
+    let held = domain.turns.acquire().await.unwrap();
+    for name in ["First", "Second"] {
+        send_request(&mut socket, json!({"type":"set_profile","requestId":name,"name":name})).await;
+    }
+    // A reply to a later probe proves the reader has accepted both edits.
+    probe_during_room_work(&mut socket).await;
+
+    // Keep the client open but stop reading. Fill the 64 KiB duplex pipe
+    // without exhausting the socket budget or reaching the read deadline.
+    tokio::time::pause();
+    let started = tokio::time::Instant::now();
+    domain.hub.lock().unwrap().send(connection, Event::Error {
+        code: "x".repeat(128 * 1024), room_id: None,
+    });
+    tokio::time::timeout(WS_WRITE_TIMEOUT + Duration::from_secs(1), output.events.closed())
+        .await.expect("stalled writer did not release its receiver");
+    assert!(started.elapsed() >= WS_WRITE_TIMEOUT && started.elapsed() < WS_READ_TIMEOUT);
+    assert!(!output.budget.is_closed());
+    tokio::time::resume();
+    drop(held);
+    domain.tasks.close();
+    tokio::time::timeout(Duration::from_secs(3), domain.tasks.wait()).await.expect("session cleanup");
+    let hub = domain.hub.lock().unwrap();
+    assert!(!hub.clients.contains_key(&connection));
+    assert!(hub.authority.session_for_connection(connection).is_none());
+    assert_eq!(output.budget.available_permits(), PENDING_BYTES);
+    assert_eq!(hub.authority.owner_name(), Some("Owner"));
+}
+
+#[tokio::test]
+async fn shutdown_refuses_edits_of_a_socket_that_has_closed() {
+    let folder = tempfile::tempdir().unwrap();
+    let domain = Domain::open(folder.path(), Some("owner"), "http://localhost".into(), None, vec![]).unwrap();
+    let mut socket = in_memory_owner(&domain).await;
+    let outbound = domain.hub.lock().unwrap().clients.values().next().unwrap().output.events.clone();
+    let held = domain.turns.acquire().await.unwrap();
+    for name in ["First", "Second", "Third"] {
+        send_request(&mut socket, json!({"type":"set_profile","requestId":name,"name":name})).await;
+    }
+    probe_during_room_work(&mut socket).await;
+    tokio::time::pause();
+    socket.close(None).await.unwrap();
+    tokio::time::timeout(WS_PING_INTERVAL * 2, outbound.closed()).await.expect("writer exit after Close");
+    tokio::time::resume();
+    // Queue shutdown behind the first edit and before the next. The output
+    // receiver is gone, so sending a notification alone cannot seal the queue.
+    let closing = domain.close_clients();
+    tokio::pin!(closing);
+    assert!(futures_util::poll!(&mut closing).is_pending());
+    drop(held);
+    closing.await;
+    domain.tasks.close();
+    tokio::time::timeout(Duration::from_secs(3), domain.tasks.wait()).await.expect("session cleanup");
+    assert_eq!(domain.hub.lock().unwrap().authority.owner_name(), Some("First"));
+}
+
+#[tokio::test]
+async fn queued_profile_edits_commit_in_order_after_a_websocket_close() {
+    let folder = tempfile::tempdir().unwrap();
+    let domain = Domain::open(folder.path(), Some("owner"), "http://localhost".into(), None, vec![]).unwrap();
+    let owner = domain.identity().1;
+    let mut observer = Endpoint::join(&mut domain.hub.lock().unwrap(), "invite");
+    let mut socket = in_memory_owner(&domain).await;
+    let outbound = domain.hub.lock().unwrap().clients.iter()
+        .find(|(id, _)| **id != observer.id).unwrap().1.output.events.clone();
+    let held = domain.turns.acquire().await.unwrap();
+    observer.drain();
+    let idle = Arc::strong_count(&domain.turns);
+    for name in ["First", "Second"] {
+        let edit = json!({"type":"set_profile","requestId":name,"name":name});
+        socket.send(Message::Text(edit.to_string().into())).await.unwrap();
+    }
+    tokio::time::timeout(Duration::from_secs(3), async {
+        while Arc::strong_count(&domain.turns) == idle { tokio::task::yield_now().await; }
+    }).await.expect("first edit must be waiting for the writer");
+
+    // A Ping after receiving Close ends the writer. Keep the permit until
+    // the receiver has gone, so the test covers writer-first cancellation.
+    tokio::time::pause();
+    socket.close(None).await.unwrap();
+    tokio::time::timeout(WS_PING_INTERVAL * 2, outbound.closed()).await.expect("writer exit after Close");
+    tokio::time::resume();
+    drop(held);
+    domain.tasks.close();
+    tokio::time::timeout(Duration::from_secs(3), domain.tasks.wait()).await.expect("session cleanup");
+
+    let mut names: Vec<_> = observer.take_events().into_iter().filter_map(|event| match event {
+        Event::State { state } => state.users.into_iter().find(|user| user.id == owner).map(|user| user.name),
+        _ => None,
+    }).collect();
+    names.dedup(); // Disconnect may publish the last name again.
+    assert_eq!(names, ["First", "Second"]);
 }
 
 #[tokio::test]
@@ -5315,7 +5650,7 @@ fn matching_broadcasts_share_bytes_but_charge_each_writer_until_flush() {
     assert_ne!(a.frames[0].0, owner.frames[0].0);
     assert_eq!(a.frames[0].0, b.frames[0].0);
     assert!(std::ptr::eq(a.frames[0].0.as_str(), b.frames[0].0.as_str()));
-    let remaining = |id| hub.clients[&id].budget.available_permits();
+    let remaining = |id| hub.clients[&id].output.budget.available_permits();
     let charged = PENDING_BYTES - frame_budget_cost(a.frames[0].0.len());
     assert_eq!((remaining(first.id), remaining(second.id)), (charged, charged));
     drop(a);
@@ -5365,10 +5700,10 @@ fn two_equal_removals_are_distinct_transitions_even_in_one_batch() {
     assert_eq!(batch.frames[0].0, batch.frames[1].0);
     assert_eq!(serde_json::from_str::<Value>(&batch.frames[0].0).unwrap(),
         json!({"type":"state_patch","patch":[{"op":"remove","path":"/subscriptions/0"}]}));
-    client.budget = Arc::new(Semaphore::new(0));
+    client.output.budget = Arc::new(Semaphore::new(0));
     state.subscriptions.clear();
     client.enqueue(vec![Event::State { state }], None, None);
-    assert!(*client.close.borrow());
+    assert!(*client.output.close.borrow());
     assert!(queue.try_recv().is_err());
 }
 
@@ -5379,7 +5714,7 @@ fn pending_payload_budget_closes_only_the_recipient_that_stops_draining() {
     let client = || {
         let (events, queue) = mpsc::unbounded_channel();
         let mut client = Client::new(events, watch::channel(false).0);
-        client.budget = Arc::new(Semaphore::new(2 * size));
+        client.output.budget = Arc::new(Semaphore::new(2 * size));
         (client, queue)
     };
     let (mut slow, mut slow_queue) = client();
@@ -5391,11 +5726,50 @@ fn pending_payload_budget_closes_only_the_recipient_that_stops_draining() {
     drop(healthy_queue.try_recv().unwrap());
     slow.enqueue(vec![event()], None, None);
     healthy.enqueue(vec![event()], None, None);
-    assert!(*slow.close.borrow() && !*healthy.close.borrow());
+    assert!(*slow.output.close.borrow() && !*healthy.output.close.borrow());
     assert_eq!(healthy_queue.try_recv().unwrap().frames.len(), 1);
-    assert_eq!(slow.budget.available_permits(), 0);
+    assert_eq!(slow.output.budget.available_permits(), 0);
     drop(in_flight);
-    assert_eq!(slow.budget.available_permits(), 2 * size);
+    assert_eq!(slow.output.budget.available_permits(), 2 * size);
+}
+
+#[tokio::test]
+async fn oversized_welcome_closes_without_a_wire_error_and_reports_only_the_reason() {
+    use piik_native::diagnostics;
+
+    diagnostics::install().unwrap();
+    let recorded = |baseline, frame: &str, reason: &str| {
+        let expected = json!({"event":"channel_frame_rejected","frame":frame,"reason":reason});
+        diagnostics::session_tail_after(baseline, baseline).unwrap_or_default().iter().any(|entry| {
+            let event = serde_json::to_value(entry).unwrap();
+            event["detail"]["message"].as_str().and_then(|s| serde_json::from_str::<Value>(s).ok())
+                .as_ref() == Some(&expected)
+        })
+    };
+    let folder = tempfile::tempdir().unwrap();
+    let domain = Domain::open(folder.path(), Some("owner"), "http://localhost".into(), None, vec![]).unwrap();
+    let mut socket = in_memory_socket(&domain).await;
+    // Pad only the outgoing snapshot, after the HTTP origin check. No large inbound frame.
+    domain.hub.lock().unwrap().invitation.send_replace(super::Invitation::Available(
+        "x".repeat(piik_core::wire::CHANNEL_MESSAGE_BYTES),
+    ));
+    let baseline = diagnostics::current_sequence();
+    send_request(&mut socket, json!({"type":"join","ownerKey":"owner","name":"Owner","canPatchState":true})).await;
+    let next = tokio::time::timeout(Duration::from_secs(5), socket.next()).await.unwrap();
+    assert!(matches!(next, Some(Ok(Message::Close(_)))));
+    domain.tasks.close();
+    tokio::time::timeout(Duration::from_secs(5), domain.tasks.wait()).await.unwrap();
+    assert!(domain.hub.lock().unwrap().clients.is_empty());
+    assert!(recorded(baseline, "welcome", "oversize"));
+
+    // A non-serializable event follows the same close path but has no encoded size.
+    let (events, mut queue) = mpsc::unbounded_channel();
+    let (close, _closing) = watch::channel(false);
+    let mut client = Client::new(events, close);
+    let baseline = diagnostics::current_sequence();
+    client.enqueue(vec![Event::Unknown], None, None);
+    assert!(!client.is_open() && queue.try_recv().is_err());
+    assert!(recorded(baseline, "other", "encode_failed"));
 }
 
 #[test]
@@ -5417,14 +5791,14 @@ fn pending_payload_budget_fits_two_max_size_frames_and_closes_on_third() {
     let mut client = Client::new(events, close);
 
     client.enqueue(vec![max_frame(), max_frame()], None, None);
-    assert!(!*client.close.borrow(), "exactly two full-size frames must fit within PENDING_BYTES");
+    assert!(!*client.output.close.borrow(), "exactly two full-size frames must fit within PENDING_BYTES");
     let batch = queue.try_recv().unwrap();
     assert_eq!(batch.frames.len(), 2);
-    assert_eq!(client.budget.available_permits(), 0);
+    assert_eq!(client.output.budget.available_permits(), 0);
 
     client.enqueue(vec![Event::Error { code: "third".into(), room_id: None }], None, None);
-    assert!(*client.close.borrow(), "a third frame beyond two full-size frames must close the slow peer");
-    assert!(client.budget.is_closed());
+    assert!(*client.output.close.borrow(), "a third frame beyond two full-size frames must close the slow peer");
+    assert!(client.output.budget.is_closed());
     drop(batch);
 }
 
@@ -5476,7 +5850,7 @@ async fn shutdown_interrupts_in_flight_write_and_shares_one_drain_deadline() {
     let (events, mut queue) = mpsc::unbounded_channel();
     let (close_tx, mut close_rx) = watch::channel(false);
     let mut client = Client::new(events, close_tx.clone());
-    let budget = client.budget.clone();
+    let budget = client.output.budget.clone();
     client.enqueue(
         vec![
             Event::Error { code: "first".into(), room_id: None },
@@ -5558,7 +5932,6 @@ async fn ws_writer_interleaves_due_ping_within_and_across_batches_without_pingin
             let tag = match &item {
                 axum::extract::ws::Message::Text(_) => "text",
                 axum::extract::ws::Message::Ping(_) => "ping",
-                axum::extract::ws::Message::Close(_) => "close",
                 _ => "other",
             };
             self.frames.lock().unwrap().push((tag, self.start.elapsed()));
@@ -5583,6 +5956,7 @@ async fn ws_writer_interleaves_due_ping_within_and_across_batches_without_pingin
         }
 
         fn poll_close(self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<Result<(), Self::Error>> {
+            self.frames.lock().unwrap().push(("close", self.start.elapsed()));
             self.poll_flush(cx)
         }
     }
@@ -5592,7 +5966,7 @@ async fn ws_writer_interleaves_due_ping_within_and_across_batches_without_pingin
     let (events, queue) = mpsc::unbounded_channel();
     let (close_tx, close_rx) = watch::channel(false);
     let mut client = Client::new(events, close_tx.clone());
-    let budget = client.budget.clone();
+    let budget = client.output.budget.clone();
 
     // Batch 1: two slow 14s frames in the SAME batch.
     client.enqueue(

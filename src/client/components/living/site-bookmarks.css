@@ -29,7 +29,9 @@ html[data-piik-native-window="system"] .lr-site-bookmark-body > .c3-settings-pan
 .lr-site-bookmark-open .lr-input { display: flex; min-width: 0; width: 100%; box-sizing: border-box; }
 .lr-site-bookmark-open input { width: 100%; min-width: 0; }
 .lr-site-bookmark-target { overflow-wrap: anywhere; }
-.lr-site-bookmark-open, .lr-site-bookmark-open ~ p { scroll-margin-block-end: 12px; }
+.lr-site-bookmark-open, .lr-site-bookmark-open ~ :is(p, .lr-site-open-failure) { scroll-margin-block-end: 12px; }
+.lr-site-open-failure { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px; }
+.lr-site-open-failure > .c3-settings-error { margin: 0; }
 /* The address needs 14rem and the longest action needs up to 12rem with its gap.
    Keep Open, Allow and open, Cancel and Retry on the same row throughout editing. */
 @container invitation (width < 26rem) {

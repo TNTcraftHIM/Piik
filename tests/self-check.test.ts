@@ -12,6 +12,7 @@ import {
   type FeedbackClient,
 } from "../src/client/lib/feedback-issue";
 import type { ChannelHelpTopic } from "../src/client/ui/diagnosis";
+import { currentSiteHealth } from "../src/client/channel/site-health";
 import { runSelfCheck } from "../src/client/lib/self-check";
 import { exportBrowserDebug } from "../src/client/lib/debug";
 import { en } from "../src/client/locales/en";
@@ -94,6 +95,8 @@ beforeEach(() => {
   FakePeerConnection.behavior = pc => { pc.completeGathering(); };
   FakePeerConnection.constructError = FakePeerConnection.offerError = null;
   vi.stubGlobal("RTCPeerConnection", FakePeerConnection);
+  vi.stubGlobal("location", new URL("https://site.invalid"));
+  vi.stubGlobal("fetch", vi.fn(async () => new Response("piik-channel")));
 });
 afterEach(() => { vi.useRealTimers(); vi.unstubAllGlobals(); });
 const open = new AbortController().signal;
@@ -120,7 +123,7 @@ describe("runSelfCheck", () => {
     expect((await runSelfCheck(scope, open)).app.status).toBe("not-connected");
     const pending = await runSelfCheck({ ...scope, appControlConnected: true }, open);
     expect(pending.app.status).toBe("reused-pending");
-    expect(pending.suggestedTopics).toContain("app");
+    expect(pending.suggestedTopics).toContain("appConnection");
     // A lost App is the channel's own error and brings its own guide.
     expect((await runSelfCheck({ ...scope, channelError: "app_disconnected" }, open)).suggestedTopics).toContain("appConnection");
   });
@@ -137,15 +140,60 @@ describe("runSelfCheck", () => {
     expect(FakePeerConnection.instances.every(pc => pc.closed && !pc.createdChannels.length)).toBe(true);
   });
 
+  it.each([
+    ["busy", "busy", "channel.siteEntry.tunnelBusy"],
+    [null, "unavailable", "client.bookmarks.serviceUnavailable"],
+  ] as const)("reports a 503 with marker %s consistently in feedback", async (marker, status, copy) => {
+    vi.stubGlobal("location", new URL("https://site.invalid/"));
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, {
+      status: 503, headers: marker ? { "Piik-Tunnel-Status": marker } : undefined,
+    })));
+    const selfCheck = await runSelfCheck({ channelConnection: "reconnecting" }, open);
+    expect(selfCheck.channel.siteStatus).toBe(status);
+    expect(formatSelfCheckSummary(selfCheck)).toContain("site-check=" + status);
+    const summary = formatFeedbackSummary({ selfCheck }, key => en[key]!);
+    expect(summary).toContain(en[copy]);
+    expect(summary).not.toContain(en["report.check.siteUnreachable"]);
+  });
+
+  it.each([
+    [503, "busy", "busy", "channel.siteEntry.tunnelBusy"],
+    [503, null, "unavailable", "client.bookmarks.serviceUnavailable"],
+    [404, "offline", "offline", "client.bookmarks.channelOffline"],
+  ] as const)("keeps HTTP %i (%s) separate from the open socket", async (code, marker, status, copy) => {
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, {
+      status: code, headers: marker ? { "Piik-Tunnel-Status": marker } : undefined,
+    })));
+    const selfCheck = await runSelfCheck({ channelConnection: "connected" }, open);
+    expect(selfCheck.channel).toEqual({ connection: "connected", siteStatus: status });
+    expect(selfCheck.suggestedTopics).toContain("site");
+    expect(formatFeedbackSummary({ selfCheck }, key => en[key]!)).toContain(en["connection.siteService"] + " · " + en[copy]);
+  });
+
+  it("shares an in-flight connection help probe and keeps checking if help closes", async () => {
+    const help = new AbortController();
+    let reply!: (response: Response) => void;
+    const fetch = vi.fn((_url: URL, { signal }: { signal: AbortSignal }) => new Promise<Response>((resolve, reject) => {
+      reply = resolve;
+      signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+    }));
+    vi.stubGlobal("fetch", fetch);
+    const first = currentSiteHealth(help.signal);
+    const check = runSelfCheck({ channelConnection: "connected" }, open);
+    await Promise.resolve();
+    help.abort();
+    reply(new Response("piik-channel"));
+    await first;
+    expect((await check).channel.siteStatus).toBe("reused-connected");
+    expect(fetch).toHaveBeenCalledOnce();
+  });
+
   it("reuses live channel connection, live App state, and channel ICE servers without adding public servers", async () => {
     FakePeerConnection.behavior = (pc) => {
       pc.emitCandidate({ candidate: "candidate:1 1 udp 2122260223 192.168.1.42 54321 typ host", type: "host", protocol: "udp" });
       pc.emitCandidate({ candidate: "candidate:2 1 udp 1686052607 203.0.113.9 62000 typ srflx raddr 192.168.1.42 rport 54321", type: "srflx", protocol: "udp" });
       pc.completeGathering();
     };
-    const request = vi.fn();
-    vi.stubGlobal("location", new URL("https://site.invalid"));
-    vi.stubGlobal("fetch", request);
     const channelIce: RTCIceServer[] = [{ urls: "stun:selfhosted.invalid:3478" }];
 
     const result = await runSelfCheck({
@@ -154,7 +202,6 @@ describe("runSelfCheck", () => {
       iceServers: channelIce,
     }, open);
 
-    expect(request).not.toHaveBeenCalled();
     expect(FakePeerConnection.instances).toHaveLength(1);
     expect(FakePeerConnection.instances[0]!.config?.iceServers).toEqual(channelIce);
     expect(FakePeerConnection.instances[0]!.closed).toBe(true);
@@ -191,7 +238,14 @@ describe("runSelfCheck", () => {
     expect(result.suggestedTopics).toEqual([]);
   });
 
-  it("checks same-origin /healthz only when channel is disconnected and gives neutral gathering-incomplete on timeout", async () => {
+  it("does not call a channel connected that stopped answering before its socket noticed", async () => {
+    vi.stubGlobal("fetch", vi.fn(async () => { throw new TypeError("Failed to fetch"); }));
+    const result = await runSelfCheck({ channelConnection: "connected" }, open);
+    expect(result.channel).toEqual({ connection: "connected", siteStatus: "unreachable" });
+    expect(result.suggestedTopics).toContain("site");
+  });
+
+  it("checks same-origin /healthz and gives neutral gathering-incomplete on timeout", async () => {
     vi.useFakeTimers({ toFake: ["setTimeout", "clearTimeout"] });
     let external = false;
     FakePeerConnection.behavior = (pc) => {

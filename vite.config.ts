@@ -1,11 +1,40 @@
 import react from "@vitejs/plugin-react";
 import { productVersionDefine } from "./scripts/release-version.mjs";
+import { fileURLToPath } from "node:url";
 import { defineConfig } from "vite";
 import { buildFilmControls } from "./scripts/build-film-controls.mjs";
 
 // Keep the repository root available for the shared UI previews, website and film.
 // The Rust domain owns signaling and health; Vite serves the frontend.
 const server = `http://127.0.0.1:${process.env.PIIK_PORT ?? 8791}`;
+
+// Group static dependencies, leaving the dynamic entry modules themselves to Rolldown.
+// Start at the HTML so Vite's preload polyfill stays in the same file as the bootstrap.
+type ModuleReader = (id: string) => { importedIds: readonly string[] } | null;
+let homes: Map<string, string> | undefined;
+function pageChunk(id: string, build: { getModuleInfo: ModuleReader }): string | null {
+  if (!homes) {
+    const graph = (file: string, dependenciesOnly = false) => {
+      const root = fileURLToPath(new URL(file, import.meta.url)).replaceAll("\\", "/");
+      const modules = new Set([root]);
+      for (const module of modules) {
+        for (const next of build.getModuleInfo(module)?.importedIds ?? []) modules.add(next);
+      }
+      if (dependenciesOnly) modules.delete(root);
+      return modules;
+    };
+    const channel = graph("./src/client/pages/ChannelPage.tsx", true);
+    const launcher = graph("./src/client/pages/AppLauncherPage.tsx");
+    const runtime = graph("./crates/browser/src/room-host.ts");
+    homes = new Map();
+    for (const module of channel) {
+      // The room runtime starts alongside the channel and must not depend on its UI.
+      if (!runtime.has(module)) homes.set(module, launcher.has(module) ? "shared" : "channel");
+    }
+    for (const module of graph("./index.html")) homes.set(module, "index");
+  }
+  return homes.get(id) ?? null;
+}
 
 export default defineConfig({
   define: productVersionDefine(process.env.PIIK_BUILD_VERSION),
@@ -50,6 +79,7 @@ export default defineConfig({
   },
   build: {
     manifest: "vite-manifest.json",
+    rolldownOptions: { output: { codeSplitting: { includeDependenciesRecursively: false, groups: [{ name: pageChunk, debugName: "pages" }] } } },
     outDir: "build/channel-web",
     emptyOutDir: true,
   },

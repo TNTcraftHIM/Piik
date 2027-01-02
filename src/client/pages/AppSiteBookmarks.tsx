@@ -1,12 +1,13 @@
 import { Fragment, useEffect, useEffectEvent, useId, useRef, useState, useSyncExternalStore, type ComponentProps, type ReactNode } from "react";
+import { CopyAction } from "../components/living/LauncherForm";
 import { BrandMark } from "../components/living/BrandMark";
 import type { LauncherOpening } from "../components/living/LauncherWorkspace";
 import { SiteManagement, type SiteManagementProps } from "../components/living/SiteManagement";
-import { Btn } from "../components/living/primitives";
+import { Btn, Cap } from "../components/living/primitives";
 import { ChannelSettingsActions, ChannelSettingsDialog } from "../channel/components/ChannelSettingsDialog";
 import { Glyph } from "../ui/icons";
 import { useCopy, type CopyKey } from "../ui/copy";
-import { completeSiteAddress, invalidSiteAddressMessage, isQuickTunnelAddress, openLauncherSite, siteEntryError, siteEntryURL } from "../lib/site-address";
+import { browserFallbackAddress, completeSiteAddress, invalidSiteAddressMessage, isQuickTunnelAddress, openLauncherSite, siteEntryError, siteEntryURL } from "../lib/site-address";
 import type { useSiteBookmarks } from "../lib/use-site-bookmarks";
 import { debugSample, registerDebugCollector } from "../lib/debug";
 import "../components/living/site-bookmarks.css";
@@ -22,6 +23,21 @@ type BookmarkView = {
   opening?: LauncherOpening;
 };
 type LauncherPlace = NonNullable<ComponentProps<typeof SiteManagement>["launcher"]>["place"];
+
+/** An embedded window may route a new tab back into the App. Offer a copy there. */
+type OpenFailure = { message: CopyKey; address?: string };
+function OpenFailureNote({ id, failure: { message, address } }: { id?: string; failure: OpenFailure }) {
+  const { t } = useCopy();
+  const target = address && browserFallbackAddress(address);
+  const embedded = window.piikNativeWindow || window.piikAndroidLauncher;
+  return <div id={id} className="lr-site-open-failure">
+    <p className="c3-settings-error" role="alert">{t(message)}</p>
+    {target && (embedded ? <CopyAction action="common.copyLink" value={target} /> :
+      <a className="lr-btn is-dense is-quiet" href={target} target="_blank" rel="noopener noreferrer">
+        <Glyph name="globe" size={16} /><Cap k="startup.openInBrowser" />
+      </a>)}
+  </div>;
+}
 
 /** Only the local launcher owns this directory and explicit main-window requests. */
 export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = false, nativeBookmarkWindow, appSettings, render, onManagementClosed, saved, ...access }: {
@@ -44,7 +60,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
   const [address, setAddress] = useState(entry.startup ?? "");
   const [externalOpen, setExternalOpen] = useState(() => entry.open ? siteEntryURL(entry.open)?.href : undefined);
   const [pending, setPending] = useState<URL | "launcher">();
-  const [openError, setOpenError] = useState<CopyKey | undefined>(entry.open && !externalOpen ? invalidSiteAddressMessage(entry.open) : undefined);
+  const [openError, setOpenError] = useState<OpenFailure | undefined>(entry.open && !externalOpen ? { message: invalidSiteAddressMessage(entry.open) } : undefined);
   const [openingSite, setOpeningSite] = useState<LauncherOpening>();
   const opening = openingSite !== undefined;
   const [cancelling, setCancelling] = useState(false);
@@ -69,7 +85,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
   const openAction = openError ? "common.retry" : returning ? "client.bookmarks.returnLauncher"
     : destination && !approved(destination) ? "client.bookmarks.allowAndOpen"
     : windowNavigation ? "client.bookmarks.switchConfirm" : "client.connect.openSite";
-  const invalidAddress = openError === "client.bookmarks.invalidAddress" || openError === "client.bookmarks.roomCode";
+  const invalidAddress = openError?.message === "client.bookmarks.invalidAddress" || openError?.message === "client.bookmarks.roomCode";
   const inlineOpen = !pending && !externalOpen;
   const retryInvitation = inlineOpen && !!openError && !invalidAddress;
   const cancelInvitation = inlineOpen && opening;
@@ -90,6 +106,8 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
         target.scrollIntoView({ block: "nearest" });
       }
     };
+    // The field was disabled while the address opened, so a failure comes back to a page without that focus.
+    if (openError) target.scrollIntoView({ block: "nearest" });
     const observer = new view.ResizeObserver(reveal);
     observer.observe(target);
     form.addEventListener("focusin", reveal);
@@ -106,7 +124,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
     readPending: saved.reading(),
     openPending: Boolean(openRequest.current),
     loadError,
-    openError,
+    openError: openError?.message,
   })));
   useEffect(() => registerDebugCollector("launcher-bookmarks", collectBookmarks), []);
   useEffect(() => () => {
@@ -149,7 +167,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
     if (busy || openRequest.current) return;
     const url = siteEntryURL(value);
     setOpenError(undefined);
-    if (!url) { setOpenError(invalidSiteAddressMessage(value)); return; }
+    if (!url) { setOpenError({ message: invalidSiteAddressMessage(value) }); return; }
     if (!listed) setAddress(completeSiteAddress(value));
     if (confirmSwitch) { setPending(url); return; }
     if (listed) setAddress(value);
@@ -201,8 +219,8 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
     } catch (error) {
       if (signal.aborted) return;
       const reason = error instanceof Error && error.message;
-      if (returning) setOpenError("client.bookmarks.returnFailed");
-      else setOpenError(siteEntryError(reason, siteEntryURL(target)) ?? "client.bookmarks.openFailed");
+      if (returning) setOpenError({ message: "client.bookmarks.returnFailed" });
+      else setOpenError({ message: siteEntryError(reason, siteEntryURL(target)) ?? "client.bookmarks.openFailed", address: target });
     }
     finally {
       if (openRequest.current === controller) {
@@ -266,7 +284,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
       {t("client.bookmarks.openAccessHint", { origin: grantOrigin })}
     </p>}
     {inlineOpen && opening && !render && <p role="status">{t("channel.siteEntry.checkingSite")}</p>}
-    {inlineOpen && openError && <p id={promptId} className="c3-settings-error" role="alert">{t(openError)}</p>}
+    {inlineOpen && openError && <OpenFailureNote id={promptId} failure={openError} />}
   </>;
   return <>
     {render ? render({ addDisabled: busy || opening || !bookmarks, add, directory: compact => editor(compact ? "rail" : "sidebar"), visited: visited.length > 0 && directory("visited"), invitationForm, opening: openingSite })
@@ -285,7 +303,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
             {windowNavigation && <p id={promptId}>{t("client.bookmarks.appSwitchHint")}</p>}
             {!externalApproved && <p>{t("client.sites.appHint")}</p>}
           </>}
-          {openError && <p className="c3-settings-error" role="alert">{t(openError)}</p>}
+          {openError && <OpenFailureNote failure={openError} />}
         </div>
         <div className="lr-client-approval-actions">
           <Btn icon="x" quiet title="common.cancel" cap="common.cancel" onClick={cancelExternalOpen} />
@@ -315,7 +333,7 @@ export function AppSiteBookmarks({ windowNavigation, entryURL, closeOnOpen = fal
           <p>{t("client.bookmarks.appSwitchHint")}</p>
           {!returning && <p>{t(approved(pending) ? "client.sites.allowed" : "client.sites.appHint")}</p>}
         </div>}
-        {openError && <p className="c3-settings-error" role="alert">{t(openError)}</p>}
+        {openError && <OpenFailureNote failure={openError} />}
       </div>
       <ChannelSettingsActions>
         <Btn icon="x" size="compact" quiet title="common.cancel" cap="common.cancel" onClick={cancelNavigation} />

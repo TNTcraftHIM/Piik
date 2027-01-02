@@ -3,6 +3,7 @@ import { useEffect, useEffectEvent, useMemo, useRef, useState, useSyncExternalSt
 import { readRoomPreferences, saveRoomPreferences } from "../lib/room-preferences";
 import { panelWindowAPI, useSurfaceDocument } from "../ui/panel-window";
 import { isComposingOrAltGraph } from "../ui/shortcut-key";
+import { useTouchOnly } from "../ui/touch-only";
 import type { BackgroundVoiceShortcuts } from "./app-link";
 import type { ChannelController } from "./types";
 import { useBackgroundVoiceShortcuts } from "./use-background-voice-shortcuts";
@@ -54,16 +55,6 @@ function observeInputFocus(changed: () => void) {
 }
 
 const idle = () => () => {};
-
-const touchInput = "(hover: none) and (pointer: coarse) and (not (any-pointer: fine))";
-function observeTouchInput(changed: () => void) {
-  const query = window.matchMedia?.(touchInput);
-  query?.addEventListener("change", changed);
-  return () => query?.removeEventListener("change", changed);
-}
-const touchOnly = () => window.matchMedia?.(touchInput).matches ?? false;
-/** A phone or tablet without a mouse or trackpad: a setting for keys has no use there. */
-export const useTouchOnly = () => useSyncExternalStore(observeTouchInput, touchOnly, () => false);
 
 /** Room composition owns one set of handlers; docks and settings share these bindings. */
 export function useChannelVoiceShortcuts(channel: ChannelController, ownerDocument?: Document) {

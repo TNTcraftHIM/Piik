@@ -11,6 +11,7 @@
 .c3-room-members { font-size: var(--type-caption-size); line-height: var(--type-caption-line); }
 /* Room settings read from the start, so a help sits under the message it explains, as a settings error's guide does. */
 :is(.c3-room-member, .c3-settings-offline) .c3-diagnosis-help { justify-items: start; }
+.c3-settings-offline > p + .lr-btn { margin-block-start: 8px; }
 .c3-locked-room { display: grid; grid-template-columns: minmax(0, 1fr); align-content: safe center; justify-items: center; overflow-y: auto; gap: 14px; padding: 28px; min-width: 0; text-align: center; }
 .c3-locked-room > svg { color: var(--muted); }
 .c3-locked-room h3 { font-size: var(--type-heading-size); line-height: var(--type-heading-line); }

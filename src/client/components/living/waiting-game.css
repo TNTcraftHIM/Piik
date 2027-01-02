@@ -1,0 +1,10 @@
+.c3-waiting-game { display: grid; place-items: center; max-inline-size: 100%; pointer-events: auto; }
+/* The figure answers the pointer as a friend on the couch does. */
+.c3-waiting-piika { display: grid; place-items: center; padding: 0; border: 0; border-radius: var(--control-radius); background: none; color: inherit; cursor: pointer; transition: var(--control-motion); }
+.c3-waiting-piika:disabled { cursor: default; opacity: 1; }
+.c3-waiting-piika:hover:not(:disabled) { transform: var(--control-lead-hover-transform); }
+.c3-waiting-piika:active:not(:disabled) { transform: var(--control-lead-press-transform); transition-duration: var(--motion-press); }
+.c3-waiting-piika > * { grid-area: 1 / 1; }
+:is(.c3-monitor-wait, .c3-mini-message) > .c3-waiting-game { color: var(--ink); }
+.c3-waiting-game-invite { display: inline-block; margin-inline-start: .25em; }
+.c3-waiting-game:is([data-playing], :has(:disabled)) ~ * .c3-waiting-game-invite { display: none; }

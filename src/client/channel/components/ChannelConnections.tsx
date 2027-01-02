@@ -2,7 +2,7 @@ import { forwardingWarning, participantViewingLabel, pictureState, receiveRouteL
 import { useEffect, useId, useRef, useState, type ComponentProps, type ReactNode } from "react";
 import type { ChannelController, ChannelConnectionSample } from "../types";
 import type { ChannelPublication, ChannelRoom, ChannelSnapshot, ChannelTopology, ChannelUser, WatchActivity } from "../protocol";
-import { Btn, Notice } from "../../components/living/primitives";
+import { Notice } from "../../components/living/primitives";
 import { ConnectionDetails, connectionMetricSamples, type ConnectionDetail } from "../../components/living/ConnectionDetails";
 import { frameRateReading, MetricCell, MetricDetailsToggle, MetricGroups, reading, resolutionReading, secondaryMetrics } from "../../components/living/Metrics";
 import { summarizeConnectionMetrics } from "../../components/connection-details";
@@ -13,6 +13,8 @@ import { LoadingStatus } from "../../components/living/WaitingStatus";
 import { Glyph } from "../../ui/icons";
 import { useCopy, type CopyKey } from "../../ui/copy";
 import { diagnoseChannelFact } from "../../ui/diagnosis";
+import { useLongWait } from "../../ui/long-wait";
+import { ChannelDiagnosisHelp } from "../../components/ChannelDiagnosisHelp";
 import { GuideLink } from "../../components/GuideLink";
 import { roomVoiceCandidates, roomVoiceStatus, voicesInterrupted, VOICE_STATUS_LABEL, waitingVoicePublications, type VoiceRendering } from "../use-voice-playback";
 import { channelConnectionGraph, channelConnectionRows, connectionMemberNames, freshAge, isFreshRemoteReceiveRow, screenRoute, personalVoiceRows, voiceRouteLabel } from "./channel-connection-data";
@@ -103,26 +105,6 @@ export function ChannelConnectionReport({ state, roomId, sessionId, topology, tr
     <ConnectionDetails rows={rows} />
     {showEmpty && !rows.length && <p className="c3-connection-note">{t("connection.noMedia")}</p>}
   </div>;
-}
-
-export type ConnectionIndicatorState = "normal" | "connecting" | "recovering" | "failed";
-
-/** Compact real-state signal bars trigger rendered beside a picture or voice target. */
-export function ConnectionStatusButton({ state, labels, size = "dense", className, onClick }: {
-  state: ConnectionIndicatorState;
-  /** What each state means for this kind of source. */
-  labels: Record<Exclude<ConnectionIndicatorState, "normal">, string>;
-  size?: "dense" | "compact";
-  className?: string;
-  onClick(): void;
-}) {
-  const { t } = useCopy();
-  const details = t("host.details");
-  return <span className={className ? `c3-connection-status ${className}` : "c3-connection-status"} data-connection-state={state}>
-    <Btn icon="bars" size={size} quiet textTooltip className="c3-connection-status-btn"
-      hintTone={state === "failed" ? "bad" : state === "recovering" ? "warn" : state === "connecting" ? "busy" : undefined}
-      title={{ text: state === "normal" ? details : `${details} · ${labels[state]}` }} hasPopup="dialog" onClick={onClick} />
-  </span>;
 }
 
 interface VoicePlayback {
@@ -317,6 +299,18 @@ export function ChannelConnections({ channel, roomId, playback, pictureFailure, 
   </div>;
 }
 
+/** A voice can keep waiting through a route change or failure. Retire its clock when it leaves the list. */
+function LateVoiceHelp({ waiting, channel }: { waiting: ChannelPublication[]; channel: ChannelController }) {
+  const { t } = useCopy();
+  const [starts, setStarts] = useState(() => new Map<string, number>());
+  const current = new Map(waiting.map(({ id }) => [id, starts.get(id) ?? channel.receiveStage(id)?.since ?? performance.now()]));
+  if (current.size !== starts.size || waiting.some(({ id }) => !starts.has(id))) setStarts(current);
+  return useLongWait(Math.min(...current.values())) && <>
+    <p className="c3-connection-note" role="status">{t("common.waitingLong")}</p>
+    <ChannelDiagnosisHelp diagnosis={{ topic: "voiceAudio" }} report />
+  </>;
+}
+
 const PICTURE_STATUS: Record<PictureState, CopyKey> = {
   paused: "host.pauseNotice", playbackFailed: "screen.pictureFailed", noRoute: "connection.status.failed",
   redelivering: "connection.status.reconnecting", waiting: "connection.status.connecting",
@@ -395,6 +389,7 @@ function MyConnectionView({ channel, state, roomId, sessionId, screen, voice, vo
           {stage?.step === "connecting" && (peer === "site" || peer?.sharer === false) && receiveRouteLabel(t, stage.step, peer)
             || t("channel.voiceDock.voiceConnecting")}</p>;
       })}
+      {waiting.length > 0 && <LateVoiceHelp key={roomId} waiting={waiting} channel={channel} />}
       {receiveRows.length === 0 ? noRows
         : singleReceive ? <>
           <div className="lr-meter" role="group" aria-label={t("stats.title")}>{renderRefPair(singleReceive)}</div>

@@ -210,3 +210,49 @@ test.each(["continuous", "refresh", "forward", "backward", "early forward", "ear
     } else expect(moves).toEqual([443.8 / 1000, now / 1000 + (adjustment ?? 0)]);
   } finally { player.close(); }
 });
+
+test.each(["continuous", "late", "resume", "host seek"] as const)("initial buffered file seek waits for decoding (%s)", async scenario => {
+  vi.useFakeTimers();
+  let now = 840;
+  vi.spyOn(performance, "now").mockImplementation(() => now);
+  const state: WatchMediaState = { position: 0, duration: 26, rate: 1, paused: true, readyState: 4, ended: false, buffered: [[0, 1.25]] };
+  const moves: number[] = [];
+  let emit!: Parameters<WatchMedia["listen"]>[0];
+  const media: WatchMedia = { presentation: { kind: "video", element: {} as HTMLVideoElement },
+    read: async () => ({ ...state }), ready: async () => {}, listen: listener => { emit = listener; return () => {}; }, close: vi.fn(),
+    patch: async patch => {
+      if (patch.position !== undefined) {
+        moves.push(patch.position);
+        state.readyState = 1;
+      }
+      Object.assign(state, patch);
+    } };
+  const player = new WatchPlayer("room", false, media, () => {});
+  const clock = { timeline: "media" as const, position: 0, paused: false, rate: 1, anchorTime: 0 };
+  try {
+    player.calibrate(now, now, now);
+    player.update(clock);
+    await player.ready();
+    expect(moves).toEqual([0.84]);
+    // The first seek lands inside the buffer but decoding still costs 140 ms.
+    emit("waiting");
+    now = 990;
+    Object.assign(state, { readyState: 4, position: 0.85, buffered: [[0, 2.5]] });
+    emit("playing");
+    await player.serialize(async () => {});
+    now = 20530;
+    Object.assign(state, { position: scenario === "late" ? 19 : 20.39, buffered: [[0, 26]] });
+    if (scenario === "resume") await player.resume();
+    if (scenario === "host seek") player.update({ ...clock, position: 22, anchorTime: now });
+    await vi.advanceTimersByTimeAsync(1000);
+    if (scenario === "continuous") {
+      expect(moves).toEqual([0.84]);
+      emit("waiting");
+      now += 1000;
+      state.position += 1;
+      emit("playing");
+      await player.serialize(async () => {});
+      expect(moves).toEqual([0.84, 21.53]);
+    } else expect(moves).toEqual([0.84, scenario === "host seek" ? 22 : 20.53]);
+  } finally { player.close(); }
+});

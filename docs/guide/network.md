@@ -2,11 +2,13 @@
 
 English · [简体中文](./network.zh-CN.md) · [Troubleshooting](./troubleshooting.md)
 
-If you manage a Piik channel or its network, start with the symptom below. If chat works but video, voice or file downloads fail, [check the connection](./troubleshooting.md#if-you-cant-watch-a-shared-picture). If you use Piik App, open **More options → Report a problem → Connection check** in the room and select **Check** to see whether the App is connected to this channel. The demo channel at `demo.piik.tv` does not offer Piik Server forwarding. If you cannot open the channel page or enter a room, see [Troubleshooting](./troubleshooting.md#common-problems).
+If you manage a Piik channel or its network, start with the symptom below. If chat works but video, voice or file downloads fail, [check the connection](./troubleshooting.md#if-you-cant-watch-a-shared-picture).
+
+You can watch in a browser without installing Piik App. Connecting the App gives the two devices more ways to connect directly. The channel administrator controls server forwarding. The demo channel at `demo.piik.tv` does not offer it. If you cannot open the channel page or enter a room, see [Troubleshooting](./troubleshooting.md#common-problems).
 
 - **The same invitation works in another browser:** [check WebRTC restrictions](#browser-webrtc-restrictions).
 - **It works on a hotspot but not your usual network:** [compare connection options](#campus-networks-and-strict-nat).
-- **Friends on different networks cannot exchange media or files:** [try a shared virtual LAN](#optional-a-virtual-lan).
+- **Your group wants to host a local channel across networks:** [try a shared virtual LAN](#optional-a-virtual-lan).
 - **You have discovery errors or manage the router:** [check STUN, IPv6 and mappings](#stun-ipv6-and-router-checks).
 
 The channel connection carries text, history, message reactions and attachment
@@ -17,19 +19,22 @@ peer connections. If chat also fails, first check the [channel connection and ro
 
 ## Campus networks and strict NAT
 
-If only one viewer is affected, have that viewer switch to a phone hotspot and reopen the same invitation. Keep the sharer on their current network for this comparison. If media or file transfer works
-there but not on the original network, compare that network's UDP, VPN and
-firewall rules. A working web page does not establish that peer traffic is allowed.
+If only one viewer is affected, compare how the same invitation worked on each network. If you haven’t done this yet, keep the sharer on their current network and have the viewer reopen the invitation on another network. If video or file transfer fails on just one network, check its UDP, VPN and firewall rules. A working web page does not establish that peer traffic is allowed.
 
 - Try a browser profile with default WebRTC settings, as described below.
 - If your group can use a shared virtual network, follow the [virtual LAN steps](#optional-a-virtual-lan).
 - On a managed network, ask the network administrator about blocked UDP, or use another network.
-- If you joined a channel hosted by Piik Server, ask the channel operator whether it offers
-  [server forwarding](../../crates/server/README.md#server-forwarding) for the affected picture, voice or file. The default is off.
-  Automatic mode offers a fallback. Required mode needs a working server route. Room managers can select
-  **Allow server forwarding** under **Room settings → Connection settings**, then **Save**.
-  The checkbox records room permission. While the channel has no forwarding service available,
-  managers can revoke existing permission but cannot grant it.
+
+<details>
+<summary>Server forwarding and room permission</summary>
+
+The public demo and Piik App’s local channel don’t offer Piik Server forwarding. On a self-hosted Piik Server, the channel’s policy applies even when the App hosts the room.
+
+1. **Channel administrator** — Check the [forwarding mode](../../crates/server/README.md#server-forwarding) for the affected activity (video, voice or files). A shared screen and its audio use the video setting. Room voice has its own setting. Forwarding is off by default. Automatic mode offers a fallback. Required mode needs a working server route for that activity.
+2. **Room owner** — New rooms allow forwarding by default. The checkbox shows only the room’s permission. If the channel offers the service and permission is off, open **Room settings → Connection settings**, select **Allow server forwarding**, then **Save**. While the service is unavailable, you can keep or revoke permission. To grant it again, wait for the service to return.
+3. **Viewer** — If the picture is still missing and you see **Reconnect video**, select it once. When the picture returns, check the actual route under **Playback settings → Connection details → My connection**.
+
+</details>
 
 Piik selects routes automatically. The App's **Public access → Automatic** options (**Piik Tunnel** or **Cloudflare Tunnel**) carry only the channel’s webpage and signaling. Picture, voice and file content still need a working WebRTC route.
 [Cloudflare Tunnel routing](https://developers.cloudflare.com/cloudflare-one/networks/connectors/cloudflare-tunnel/routing-to-tunnel/protocols/)
@@ -82,12 +87,14 @@ explains discovery.
 <details>
 <summary>IPv6 and router mappings</summary>
 
+If chat works but video, voice or files fail, check the network on the affected devices.
 When the provider, router and both devices have usable IPv6, Piik can try it
 alongside IPv4. Keep IPv4 enabled too; IPv6 remains subject to firewall rules.
 Consult your router's [IPv6 guidance](https://support.google.com/googlehome/answer/6361450).
 
-Supported UPnP, PCP or NAT-PMP can let the Native App request mappings for its
-peer socket; the browser does not request those mappings. A mapping does not
+Check port mappings only if you manage the router and Piik App is connected to the affected channel on that network.
+The App can request a mapping for its peer connection through UPnP, PCP or NAT-PMP
+if the router supports it. Browser viewers can skip this step. A mapping does not
 make an unreachable invitation page accessible. If both modem and router perform
 NAT, your model's bridge/AP instructions may remove a layer. Back up settings first.
 Carrier-grade NAT is upstream; ask the provider about public IPv4 or IPv6.
@@ -99,8 +106,10 @@ and [double NAT](https://www.tp-link.com/us/support/faq/3113/).
 
 ## Optional: a virtual LAN
 
-If friends on different networks cannot exchange pictures, voice or files, a
-shared virtual LAN is one option. It must carry web traffic and WebRTC UDP,
+Use these steps if your group wants to host a local channel in Piik App across different networks.
+Only the host needs Piik App. If just one viewer has trouble, first [try the same invitation on another network](#campus-networks-and-strict-nat).
+
+The virtual LAN must carry web traffic and WebRTC UDP,
 with virtual addresses that all participants can reach. A game-only accelerator
 is insufficient. Choose a tool everyone in your group can use:
 
@@ -112,8 +121,8 @@ is insufficient. Choose a tool everyone in your group can use:
 ![Join the same virtual network, select its address in the App's Local network mode, then send the channel address or room link.](../assets/guide/virtual-lan.en.svg)
 
 1. Everyone runs the networking tool on their device and joins the same virtual network.
-2. If the local channel is running in another mode, finish any active sessions and stop the local channel on the launcher (or quit and reopen Piik App).
-3. Find this device’s virtual IPv4 address in the networking tool. In the Piik App launcher, select **Change settings → Local network**, choose that address and click **Start Piik**.
+2. **Host:** If the local channel is running in another mode, finish any active sessions and stop the local channel on the launcher (or quit and reopen Piik App).
+3. **Host:** Find your device’s virtual IPv4 address in the networking tool. In the Piik App launcher, select **Change settings → Local network**, choose that address and click **Start Piik**.
 4. The host creates or opens the room, copies the room invitation generated by Piik and sends it to friends. Friends open the invitation to join.
 5. Try sending a chat message, then try watching, voice or a file download. Everyone keeps the networking tool running. The host also keeps Piik App running.
 

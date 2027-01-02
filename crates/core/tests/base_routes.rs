@@ -210,6 +210,62 @@ fn topology(
 }
 
 #[test]
+fn online_writer_replays_current_media_when_a_reply_or_expiry_frees_space() {
+    use piik_core::{host::HostAction, wire::{FlowState, Request}};
+    let mut net = RoomNetwork::new();
+    let [owner, source, viewer] = [(); 3].map(|_| Uuid::new_v4());
+    join(&mut net, owner, None);
+    let sender = join(&mut net, source, None).0;
+    join(&mut net, viewer, None);
+    let room = net.create(owner, RoomAccess::Public, false);
+    for endpoint in [source, viewer] {
+        browse(&mut net, endpoint, &room, true);
+    }
+    let screen = publish(&mut net, source, &room, "screen");
+    subscribe_screen(&mut net, viewer, screen);
+    let edge = pair(&net, viewer, sender).id;
+    connect(&mut net, [source, viewer], edge);
+    let (seq, file) = offer_file(&mut net, source, &room, "held.bin");
+    command(&mut net, viewer, json!({"type":"file_receive","roomId":room,
+        "messageSeq":seq,"attachmentId":file.id,"enabled":true}));
+    let (link, flow) = screen_input(&net, viewer, sender, screen).unwrap();
+    let parse = |value: Value| Request::parse(&value.to_string()).unwrap();
+    // Hold the writer's answers while it processes the full admission budget in order.
+    let mut last = None;
+    for _ in 0..256 {
+        let browse = json!({"type":"browse","roomId":room,"active":true});
+        let turn = net.authority.handle(viewer, parse(browse), 100);
+        let (_, Event::HostInput { input, .. }) = turn.events.into_iter().next().unwrap() else { panic!() };
+        last = Some(net.host_turn(&room, input));
+    }
+    let mut report = json!({"type":"flow_state","pairId":link,"flowId":flow.id,"state":"decoded"});
+    report["requestId"] = json!("explicit");
+    let busy = net.authority.handle(viewer, parse(report.clone()), 100);
+    assert!(matches!(busy.events.as_slice(), [(_, Event::Reply { request_id, result: ReplyResult::Error { code }, .. })]
+        if request_id == "explicit" && code == "room_busy"));
+    report.as_object_mut().unwrap().remove("requestId");
+    assert!(net.authority.handle(viewer, parse(report), 100).events.is_empty());
+    for ready in [false, true] {
+        let data = json!({"type":"room_data_state","roomId":room,"pairId":link,"ready":ready});
+        assert!(net.authority.handle(viewer, parse(data), 100).events.is_empty());
+    }
+    // A covering projection frees just one slot. Drop the other replies.
+    let reply = json!({"type":"host_output","roomId":room,"output":last.unwrap()});
+    let first = net.authority.handle(owner, parse(reply), 101);
+    let actions = |events: Vec<(Uuid, Event)>| events.into_iter().filter_map(|(_, event)| match event {
+        Event::HostInput { input, .. } if matches!(&input.action,
+            HostAction::FlowState { .. } | HostAction::RoomDataState { .. }) => Some(input.action),
+        _ => None,
+    }).collect::<Vec<_>>();
+    assert!(matches!(actions(first.events).as_slice(),
+        [HostAction::FlowState { flow_id, state: FlowState::Decoded, .. }] if *flow_id == flow.id));
+    // The covered requests expire before the new report. No Sync is required.
+    let freed = net.authority.expire(100 + piik_core::ROOM_REQUEST_WAIT_MS);
+    assert!(matches!(actions(freed.events).as_slice(),
+        [HostAction::RoomDataState { peer, ready: true, .. }] if *peer == sender));
+}
+
+#[test]
 fn returning_writer_receives_more_than_one_budget_of_media_reports() {
     use piik_core::{host::HostAction, wire::{FlowState, Request}};
     use std::collections::{BTreeSet, VecDeque};

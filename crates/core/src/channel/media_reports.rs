@@ -1,4 +1,4 @@
-//! Last observations on existing media leases while a writer reconnects.
+//! Last observations on existing media leases while a writer reconnects or is busy.
 //! The original socket and grant must still be valid at delivery.
 use super::{Binding, Channel, Command, Event, FlowState, RemoteRoom, RequestContext};
 use crate::{identity::Identity, transport::TransportBook};
@@ -73,7 +73,9 @@ impl Channel {
             _ => return false,
         };
         let Some((binding, _)) = self.remote.get(room).and_then(RemoteRoom::projected_binding) else { return false };
-        if binding.read_policy_current() && self.room_online(room) && !self.deferred_media.contains_key(room) {
+        if binding.read_policy_current() && binding.accepts_request()
+            && self.room_online(room) && !self.deferred_media.contains_key(room)
+        {
             return false;
         }
         let session = context.session_id;

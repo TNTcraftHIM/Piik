@@ -42,7 +42,7 @@ describe("diagnosis using the current operation", () => {
       }
     }
     for (const [mode, code] of [["auto", "capture_codec_not_negotiated"], ["auto", "capture_edit_no_frame"], ["av1", "strict_encoding_unsupported"],
-      ["vp8", "unsupported_encoding_execution"], ["h264", "request_timeout"], ["h265", "capture_unavailable"]] as const) {
+      ["av1", "capture_worker_executable_missing"], ["vp8", "unsupported_encoding_execution"], ["h264", "request_timeout"], ["h265", "capture_unavailable"]] as const) {
       const original = new Error(code);
       await expect(shareCodecAction(mode, "change", async () => { throw original; })()).rejects.toBe(original);
     }
@@ -179,6 +179,8 @@ describe("diagnosis using the current operation", () => {
     [["voice_microphone_permission_denied", "microphone_authorization_cancelled"], "voice.error.microphoneDenied", "permissions"],
     [["microphone_not_found"], "voice.error.microphoneNotFound", "permissions"],
     [["permission", "denied", "NotAllowedError", "permission_denied_request_timeout"], "channel.error.deviceAccessDenied", "permissions"],
+    [["capture_worker_executable_missing"], "channel.error.captureWorkerExecutableMissing", "capture"],
+    [["capture_windows_unavailable"], "channel.error.captureWindowsUnavailable", "capture"],
     [["capture_failed"], "channel.error.captureFailed", "shareStart"],
     [["capture_encoder_configuration_failed"], "channel.error.captureEncoderConfigurationFailed", "shareStart"],
     [["capture_quality_rollback_failed"], "channel.error.captureRollbackFailed", "shareStart"],
@@ -225,6 +227,10 @@ describe("diagnosis using the current operation", () => {
     expect(withHelp).toContain('href="https://piik.tv/docs/troubleshooting.html#sharing-does-not-start-after-source-selection"');
     expect(withHelp).toContain(t("en", "diagnosis.guide.shareStart"));
 
+    const missing = renderToStaticMarkup(createElement(ChannelSettingsError, { error: "capture_worker_executable_missing" }));
+    expect(missing).toContain(t("en", "channel.error.captureWorkerExecutableMissing"));
+    expect(missing).not.toContain(t("en", "channel.error.captureFailed"));
+
     const optedOut = renderToStaticMarkup(createElement(ChannelSettingsError, { error: "capture_failed", showHelp: false }));
     expect(optedOut).not.toContain("<a ");
   });
@@ -263,6 +269,71 @@ describe("diagnosis using the current operation", () => {
       vi.restoreAllMocks();
       vi.unstubAllGlobals();
     }
+  });
+
+  it.each([
+    ["android", "https://192.168.1.2:8787", true],
+    ["windows", "https://10.0.0.1", true],
+    ["android", "https://172.31.0.1", true],
+    ["windows", "https://100.64.0.1", true],
+    ["android", "https://[fd12::1]", true],
+    ["browser", "https://192.168.1.2", false],
+    ["windows", "https://10.0.0.1.example.org", false],
+    ["android", "https://172.32.0.1", false],
+    ["windows", "https://127.0.0.1", false],
+    ["android", "http://10.0.0.1", false],
+  ] as const)("offers a launcher retry only for an unreachable LAN address in the App (%s %s)", async (app, address, expected) => {
+    setCopy({ lang: "zh" });
+    const navigate = vi.fn();
+    const fetch = vi.fn().mockRejectedValueOnce(new Error("network"))
+      .mockResolvedValueOnce(new Response("piik-channel"));
+    vi.stubGlobal("fetch", fetch);
+    vi.stubGlobal("location", new URL(address));
+    const { root, container } = mountReactDOM();
+    Object.assign(window, { top: window, location: { assign: navigate },
+      piikAndroidLauncher: app === "android" ? {} : undefined,
+      piikReturnToLauncher: app === "windows", ipc: { postMessage: navigate } });
+    try {
+      const help = (key: string) => createElement(SiteConnectionHelp, { key, checkSite: true, defaultOpen: true });
+      await act(async () => root.render(help("lost")));
+      const hint = t("zh", "channel.siteEntry.lanReopen");
+      expect(container.textContent?.includes(hint)).toBe(expected);
+      expect(container.textContent).toContain(t("zh", "channel.siteEntry.siteUnconfirmed"));
+      await act(async () => root.render(help("back")));
+      expect(container.textContent).not.toContain(hint);
+      expect(container.textContent).toContain(t("zh", "channel.siteEntry.siteResponded"));
+      expect(fetch).toHaveBeenCalledTimes(2);
+      expect(navigate).not.toHaveBeenCalled();
+    } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+  });
+
+  it("checks on demand and ignores a busy result from a closed check", async () => {
+    setCopy({ lang: "en" });
+    vi.stubGlobal("location", new URL("https://site.invalid/"));
+    const busy = () => new Response(null, { status: 503, headers: { "Piik-Tunnel-Status": "busy" } });
+    let finish!: (response: Response) => void;
+    const fetch = vi.fn().mockReturnValueOnce(new Promise<Response>(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce(new Response(null, { status: 503 })).mockResolvedValueOnce(busy());
+    vi.stubGlobal("fetch", fetch);
+    const { root, container, dispatch } = mountReactDOM();
+    try {
+      await act(() => root.render(createElement(SiteConnectionHelp, { checkSite: true })));
+      expect(fetch).not.toHaveBeenCalled();
+      const details = container.getElementsByTagName("details")[0]!;
+      const toggle = (open: boolean) => act(async () => dispatch("toggle", Object.assign(details, { open })));
+      await toggle(true);
+      await toggle(false);
+      expect(fetch.mock.calls[0][1].signal.aborted).toBe(true);
+      await toggle(true);
+      await act(async () => finish(busy()));
+      expect(container.textContent).toContain(t("en", "client.bookmarks.serviceUnavailable"));
+      expect(container.textContent).not.toContain(t("en", "channel.siteEntry.temporaryLinkAdvice"));
+      await toggle(false);
+      await toggle(true);
+      expect(container.textContent).toContain(t("en", "channel.siteEntry.tunnelBusy"));
+      expect(container.textContent).not.toContain(t("en", "channel.siteEntry.temporaryLinkAdvice"));
+      expect(fetch).toHaveBeenCalledTimes(3);
+    } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
   });
 
   it("shows uplink and encoder limits only in sending video details with reported values", () => {
@@ -419,7 +490,10 @@ describe("diagnosis using the current operation", () => {
       const resumes = () => next.sent.filter(command => command.type === "resume");
       try {
         await show(old.input, old.picture);
+        expect(old.sent).toHaveLength(0);
         await act(() => present());
+        await act(() => vi.dynamicImportSettled());
+        expect(old.sent.some(command => command.type === "sync")).toBe(true);
         await old.emit(ready);
         await press("remote.request");
         const intent = old.sent.find(command => command.type === "request")?.intent;
@@ -667,7 +741,7 @@ describe("diagnosis using the current operation", () => {
 
   it("keeps picture help and the waiting game through capacity retries until the first picture", async () => {
     const { root, container, page, dispatch, present } = picturePage();
-    Object.assign(window, { matchMedia: () => new EventTarget(), clearInterval });
+    Object.assign(window, { matchMedia: () => new EventTarget(), clearInterval, __piikWaitingGame: { lend: vi.fn() } });
     vi.stubGlobal("IntersectionObserver", window.IntersectionObserver);
     const picture = Object.assign(new EventTarget(), { id: "screen", getAudioTracks: () => [] }) as unknown as MediaStream;
     const render = (step: "routing" | "connecting" | "connected" | "ready") => act(() => root.render(
@@ -1186,6 +1260,8 @@ describe("diagnosis using the current operation", () => {
       const old = videos()[0];
       Object.defineProperty(old.dataset, "selected", { get: () => old.getAttribute("data-selected") });
       await act(() => frames.get(old)!());
+      await act(() => vi.dynamicImportSettled());
+      expect(sent).toContain("sync");
       await act(() => { events.dispatchEvent(new MessageEvent("message", { data: JSON.stringify({ state: "ready", mode: "ask", platform: "windows" }) })); });
       expect(button().hasAttribute("disabled")).toBe(false);
       onPresentation.mockClear();
@@ -1537,6 +1613,7 @@ describe("diagnosis using the current operation", () => {
     const view = Object.assign(new EventTarget(), {
       innerWidth: 1024, innerHeight: 768, HTMLIFrameElement: class {}, performance,
       requestAnimationFrame: vi.fn(() => 1), cancelAnimationFrame: vi.fn(),
+      getComputedStyle: () => ({ direction: "ltr", getPropertyValue: () => "" }),
     });
     Object.assign(page, { body: container, defaultView: view, querySelector: () => null, querySelectorAll: () => [] });
     Object.assign(page.documentElement!, { dataset: {} });

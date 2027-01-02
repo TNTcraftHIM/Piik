@@ -261,10 +261,12 @@ fn paused_rooms_release_the_projection_and_preserve_only_confirmed_directory_acc
     check(channel, pending, false);
     assert!(channel.snapshot(outsider).channel.rooms.is_empty());
     let mut retired = channel.remote["room"].clone();
-    retired.retire_session(reader, None, OfflineReason::Disconnected);
+    let mut replies = Vec::new();
+    retired.retire_session(reader, user, false, OfflineReason::Disconnected, &mut replies);
     assert!(!retired.creator_only());
-    retired.retire_session(pending, None, OfflineReason::Disconnected);
-    retired.retire_session(host, None, OfflineReason::Disconnected);
+    retired.retire_session(pending, other, false, OfflineReason::Disconnected, &mut replies);
+    retired.retire_session(host, creator, false, OfflineReason::Disconnected, &mut replies);
+    assert!(replies.is_empty());
     assert!(retired.creator_only());
     channel.remote.get_mut("room").unwrap().bind(host, writer, summary.clone(), None);
     check(channel, reader, false);
@@ -456,7 +458,8 @@ fn ambiguous_room_code_never_routes_to_the_first_matching_writer() {
     assert!(matches!(channel.issue_room_code(session, "example-592"), Err("room_code_ambiguous")));
     assert!(matches!(channel.resolve_room_code(40970), Err("room_code_ambiguous")));
     let attempt = |now| RequestContext { connection, session_id: session, request_id: None, now };
-    for _ in 0..ROOM_CODE_MISSES {
+    // A collision spends a miss and leaves the last slot to another member.
+    for _ in 1..ROOM_CODE_MISSES {
         assert!(matches!(channel.enter_room_code(attempt(5), "040970", None), Err("room_code_ambiguous")));
     }
     assert!(matches!(channel.enter_room_code(attempt(6), "040970", None), Err("rate_limited")));
@@ -1571,24 +1574,40 @@ fn set_helper_and_forwarding_limit_scope_under_room_scoped_presence_and_preserve
     assert_eq!(limit_unlinked.broadcast, BroadcastScope::None);
     assert!(channel.snapshot(bystander_adm.session_id) == before_bystander);
 
-    // Linking Browser to App updates shared_forwarding (groups changed -> falls back safely to All).
+    let members = BTreeSet::from([app_adm.session_id, page_adm.session_id]);
+    let linked_user = channel.identity.sessions[&page_adm.session_id].user_id;
+    let helper_scope = || BroadcastScope::Scoped {
+        users: BTreeSet::from([linked_user]), sessions: members.clone(),
+    };
     let link_outcome = channel.handle(
         &ctx(page_adm.session_id, page_conn),
         Command::SetHelper { helper_session_id: Some(app_adm.session_id) },
         &prior,
         None,
     ).unwrap();
-    assert_eq!(link_outcome.broadcast, BroadcastScope::All);
+    assert_eq!(link_outcome.broadcast, helper_scope());
+    let limit = channel.handle(
+        &ctx(app_adm.session_id, app_conn),
+        Command::SetAppForwardingLimit { limit: None, seq: 2 },
+        &prior,
+        None,
+    ).unwrap();
+    assert_eq!(limit.broadcast, BroadcastScope::Scoped { users: BTreeSet::new(), sessions: members.clone() });
+    for &id in &members {
+        let linked = channel.snapshot(id).linked_forwarding.unwrap();
+        assert_eq!((linked.app_session_id, linked.limit, linked.limit_seq), (app_adm.session_id, None, 2));
+    }
     assert!(channel.snapshot(bystander_adm.session_id) == before_bystander);
 
-    // Once linked, clearing the App helper drops the group in shared_forwarding -> falls back safely to All.
+    // The old members must both clear the group after unlink.
     let unlink_outcome = channel.handle(
         &ctx(page_adm.session_id, page_conn),
         Command::SetHelper { helper_session_id: None },
         &prior,
         None,
     ).unwrap();
-    assert_eq!(unlink_outcome.broadcast, BroadcastScope::All);
+    assert_eq!(unlink_outcome.broadcast, helper_scope());
+    assert!(members.iter().all(|&id| channel.snapshot(id).linked_forwarding.is_none()));
     assert!(channel.snapshot(bystander_adm.session_id) == before_bystander);
 
     // Linking two non-app devices (same user) does not touch shared_forwarding and scopes strictly to Alice's user_id.
@@ -1877,13 +1896,22 @@ fn scoped_broadcasts_match_authoritative_snapshots_across_third_bystander_cross_
 
     // 4. Cross-room App helper (AliceApp in Room B helping Alice in Room A): every snapshot stays exact.
     // Because AliceApp gives Alice read access in Room B, Room B readers see Alice's sessions,
-    // while unrelated Room C (Eve/Frank) and Idle must receive zero updates on non-app helper changes.
+    // while unrelated Room C (Eve/Frank) and Idle stay quiet throughout.
     let alice_app_sess = net.sessions[&alice_app];
     let alice_phone_sess = net.sessions[&alice_phone];
-    net.cmd("link cross-room app helper", alice, json!({"type":"set_helper","helperSessionId":alice_app_sess}), 5_300);
-    net.cmd("cross-room app limit=1", alice_app, json!({"type":"set_app_forwarding_limit","limit":1,"seq":1}), 5_310);
-    net.cmd("cross-room app limit=0", alice_app, json!({"type":"set_app_forwarding_limit","limit":0,"seq":2}), 5_320);
-    net.cmd("unlink cross-room app helper", alice, json!({"type":"set_helper","helperSessionId":null}), 5_330);
+    let linked = net.cmd("link cross-room app helper", alice, json!({"type":"set_helper","helperSessionId":alice_app_sess}), 5_300);
+    // A visible participant changes recipient_owners even for a reader without a media branch.
+    assert!(linked.is_disjoint(&unrelated_c_idle));
+    assert!(linked.contains(&charlie));
+    assert_eq!(net.delivered[&charlie].recipient_owners.get(&alice_sess), Some(&alice_app_sess));
+    let limited = net.cmd("cross-room app limit=1", alice_app, json!({"type":"set_app_forwarding_limit","limit":1,"seq":1}), 5_310);
+    assert!(limited.is_disjoint(&unrelated_c_idle));
+    let blocked = net.cmd("cross-room app limit=0", alice_app, json!({"type":"set_app_forwarding_limit","limit":0,"seq":2}), 5_320);
+    assert!(blocked.is_disjoint(&unrelated_c_idle));
+    let unlinked = net.cmd("unlink cross-room app helper", alice, json!({"type":"set_helper","helperSessionId":null}), 5_330);
+    assert!(unlinked.is_disjoint(&unrelated_c_idle));
+    assert!(unlinked.contains(&charlie));
+    assert!(!net.delivered[&charlie].recipient_owners.contains_key(&alice_sess));
     let non_app_helper = net.cmd("link non-app phone helper", alice, json!({"type":"set_helper","helperSessionId":alice_phone_sess}), 5_340);
     assert!(non_app_helper.is_disjoint(&unrelated_c_idle), "non-app helper link must not wake unrelated Room C or Idle");
     assert!(non_app_helper.contains(&carol), "cross-room peer Carol seeing Alice via Room B must receive updated helper_session_id");

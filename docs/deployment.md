@@ -470,8 +470,18 @@ Follow [Recovery](#recovery) and retain the current data.
 
 Check again under returning traffic. Compare `turnWaitMs` (queue and
 scheduling delay) with `expireMs` (expiry work and dispatch) in
-`slow_channel_tick` events. A `create_room` log ending in `reply_written`
-confirms the server wrote a response. Verify admission in a client as well.
+`slow_channel_tick` events. For that tick, `permitWaitMs`, `blockingWaitMs` and
+`lockWaitMs` measure the writer queue, blocking worker dispatch and Hub lock.
+`previousTurns` covers completed operations since the previous tick, excluding
+expiry itself. Compare total delay from permit acquisition to work starting
+(`startWaitMs`) with time working under the lock (`workMs`). The three busiest
+kinds by work time include their counts, longest turn and time batching,
+encoding and enqueueing events (`publishMs`). This interval can include work
+before the tick began waiting.
+
+For `create_room`, look for `reply_written` with the same `requestId`. The socket
+writer can log completion before the producer logs `reply_queued`. A written
+reply confirms a response. Verify admission in a client as well.
 
 Verify only the surfaces relevant to the release:
 

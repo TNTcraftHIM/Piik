@@ -9,54 +9,74 @@ import { ReportProblemButton } from "../../components/living/ReportProblem";
 import type { ChannelController } from "../types";
 import type { ChannelErrorPresentation } from "../../ui/error-presentation";
 import { GuideLink } from "../../components/GuideLink";
-import { currentSiteResponds } from "../site-health";
+import { currentSiteHealth, serviceMessages, type SiteHealth } from "../site-health";
 import { launcherReturn } from "../../native/activation";
 import { Btn } from "../../components/living/primitives";
-import { WaitingGame, WaitingGameInvite } from "./WaitingGame";
+import { WaitingGame, WaitingGameInvite } from "../../components/living/WaitingGame";
 import "./channel-room-controls.css";
+
+// This is a recovery hint for direct LAN and virtual LAN invitations, not a trust decision.
+function canReopenLanChannel(): boolean {
+  if (!launcherReturn() || location.protocol !== "https:") return false;
+  const host = location.hostname;
+  if (/^\[f[cd][\da-f]{2}:/.test(host)) return true;
+  if (!/^\d+\.\d+\.\d+\.\d+$/.test(host)) return false;
+  const [first, second] = host.split(".").map(Number);
+  return first === 10 || first === 192 && second === 168 || first === 172 && second >= 16 && second <= 31
+    || first === 100 && second >= 64 && second <= 127;
+}
 
 export function SiteConnectionHelp({ checkSite, defaultOpen = false }: { checkSite: boolean; defaultOpen?: boolean }) {
   const { t } = useCopy();
-  const [responded, setResponded] = useState<boolean | null>(null);
+  const [health, setHealth] = useState<SiteHealth | null>(null);
   const check = useRef<AbortController | null>(null);
   const runCheck = useCallback(() => {
     check.current?.abort();
-    setResponded(null);
+    setHealth(null);
     if (!checkSite) return;
     const request = check.current = new AbortController();
-    void currentSiteResponds(request.signal).then(result => {
-      if (!request.signal.aborted) setResponded(result);
+    void currentSiteHealth(request.signal).then(result => {
+      if (!request.signal.aborted) setHealth(result);
     });
   }, [checkSite]);
   useEffect(() => {
     if (defaultOpen && checkSite) runCheck();
     return () => { check.current?.abort(); };
   }, [defaultOpen, checkSite, runCheck]);
-  const failedCheck = checkSite && responded === false;
   return <details className="c3-connection-help" open={defaultOpen || undefined} onToggle={event => {
     if (!event.currentTarget.open) {
       check.current?.abort();
-      setResponded(null);
+      setHealth(null);
       return;
     }
     if (checkSite && !check.current) runCheck();
     else if (checkSite && check.current?.signal.aborted) runCheck();
   }}>
     <DisclosureSummary>{t("channel.siteEntry.connectionHelp")}</DisclosureSummary>
-    {failedCheck ? <>
-      <p role="status">{t("channel.siteEntry.temporaryLinkAdvice")}</p>
+    {!checkSite ? <p>{t("channel.siteEntry.connectionAdvice")}</p> : health === "unreachable" ? <>
+      <p role="status">{t(canReopenLanChannel() ? "channel.siteEntry.lanReopen" : "channel.siteEntry.temporaryLinkAdvice")}</p>
       <p>{t("channel.siteEntry.siteUnconfirmed")}</p>
-    </> : checkSite ? <p role="status">{t(responded === null ? "channel.siteEntry.checkingSite" : "channel.siteEntry.siteResponded")}</p>
-      : <p>{t("channel.siteEntry.connectionAdvice")}</p>}
+    </> : <p role="status">{t(!health ? "channel.siteEntry.checkingSite"
+      : health === "responded" ? "channel.siteEntry.siteResponded" : serviceMessages[health])}</p>}
     <GuideLink topic="site" />
   </details>;
+}
+
+/** Starts another attempt. A refusal ends the wait even before the next retry would be due. */
+export function ReconnectButton({ channel, primary = false }: { channel: Pick<ChannelController, "connection" | "reconnect">; primary?: boolean }) {
+  const [asked, setAsked] = useState<number>();
+  const waiting = channel.connection === "closed" ? undefined : asked;
+  const late = useLongWait(waiting), busy = waiting !== undefined && !late;
+  return <Btn icon="refresh" tone={primary ? "primary" : undefined} size={primary ? undefined : "compact"} busy={busy} disabled={busy}
+    title="channel.siteEntry.reconnect" cap="channel.siteEntry.reconnect"
+    onClick={() => { setAsked(performance.now()); channel.reconnect(); }} />;
 }
 
 /** Site connection precedes Welcome; room access stays with the room entry. */
 export function ChannelSiteEntry({ channel, failure, fromRoom, restoring = false }: {
   restoring?: boolean;
   fromRoom?: boolean;
-  channel: Pick<ChannelController, "connection" | "error" | "reconnect" | "canReplaceAttempt">;
+  channel: Pick<ChannelController, "connection" | "error" | "reconnect" | "canReplaceAttempt" | "guestJoinSentAt">;
   failure: ChannelErrorPresentation;
 }) {
   const { t } = useCopy();
@@ -67,6 +87,8 @@ export function ChannelSiteEntry({ channel, failure, fromRoom, restoring = false
   if (!retried && channel.connection === "reconnecting") setRetried(true);
   // Neither the socket nor the join has a deadline of its own: a wait that outlasts attention says so and offers the check.
   const slow = useLongWait(useMemo(() => connecting ? performance.now() : undefined, [connecting]));
+  // The page may already have been waiting when this socket sent its Join.
+  const guestWait = useLongWait(slow && !restoring ? channel.guestJoinSentAt : undefined);
   const unknownFailure = !channel.error || channel.error === "disconnected" || channel.error === "session_expired";
   const checkSite = unknownFailure && (retried || slow || channel.connection === "closed");
   const showConnectionHelp = checkSite || (!connecting && failure.connectionHelp);
@@ -92,14 +114,15 @@ export function ChannelSiteEntry({ channel, failure, fromRoom, restoring = false
       <p className="c3-site-entry-address">{location.host}</p>
       {connecting && !showFailure && !slow && <WaitingCaption />}
       {showFailure && failure.message && <p role="alert">{failure.message}</p>}
-      {connecting && <p role="status" className={slow ? undefined : "visually-hidden"}>{slow ? <>{t("common.waitingLong")}<WaitingGameInvite /></> : title}</p>}
+      {connecting && <p role="status" className={slow ? undefined : "visually-hidden"}>
+        {slow ? <>{t(guestWait ? "channel.siteEntry.guestJoinWait" : "common.waitingLong")}<WaitingGameInvite /></> : title}
+      </p>}
       {/* A pending attempt can be replaced only before a one-time Join could have been spent. */}
       {(!connecting || slow && channel.canReplaceAttempt()) && !browserBlocked && !reopen && <>
         {updateRequired && <GuideLink topic="appVersion" />}
-        <Btn icon="refresh" tone={connecting ? undefined : "primary"} size={connecting ? "compact" : undefined}
-          title={reloadRequired ? "common.refresh" : "channel.siteEntry.reconnect"}
-          cap={reloadRequired ? "common.refresh" : "channel.siteEntry.reconnect"}
-          onClick={reloadRequired ? () => window.location.reload() : channel.reconnect} />
+        {reloadRequired
+          ? <Btn icon="refresh" tone="primary" title="common.refresh" cap="common.refresh" onClick={() => window.location.reload()} />
+          : <ReconnectButton channel={channel} primary={!connecting} />}
       </>}
     </PageStatus>
   </main>;

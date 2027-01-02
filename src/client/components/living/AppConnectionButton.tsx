@@ -1,6 +1,7 @@
-import { useEffect, useLayoutEffect, useId, useRef, useState, useSyncExternalStore } from "react";
+import { useEffect, useLayoutEffect, useId, useMemo, useRef, useState, useSyncExternalStore } from "react";
 import { activateClient, clientLaunchURL, isClientActivated, watchClientActivation } from "../../lib/app-launch";
 import { useCopy } from "../../ui/copy";
+import { useLongWait } from "../../ui/long-wait";
 import { Glyph } from "../../ui/icons";
 import { AppIcon, BrandMark } from "./BrandMark";
 import { Btn } from "./primitives";
@@ -17,7 +18,7 @@ import { AppReleaseNotice } from "./AppReleaseNotice";
 import { OpenInClient, type AppNavigationIssue } from "./OpenInClient";
 import { currentTheme, subscribeTheme } from "../../ui/theme";
 import type {} from "../../ui/native-window";
-import { diagnoseChannelFact, isAppConnectionIssue, type AppConnectionState } from "../../ui/diagnosis";
+import { diagnoseChannelFact, isAppConnectionIssue, isAppHandshakeIssue, type AppConnectionState } from "../../ui/diagnosis";
 import { ChannelDiagnosisHelp } from "../ChannelDiagnosisHelp";
 
 // A suggestion only. Do not gate discovery or the browser experience on platform detection.
@@ -56,7 +57,10 @@ export function AppConnectionButton<Health extends DiscoveredApp>({ onConnected,
   const theme = useSyncExternalStore(subscribeTheme, currentTheme, currentTheme);
   const [attemptState, setState] = useState<AppConnectionState>("idle");
   const hasControl = controlConnected ?? connected;
-  const state = connected ? "ready" : hasControl ? "busy"
+  // The App answers here and has lost the channel. It joins that again by itself, which no press in this page hastens.
+  const rejoining = !!hasControl && !connected;
+  const cutOff = useLongWait(useMemo(() => rejoining ? performance.now() : undefined, [rejoining, connectedPort]));
+  const state = connected ? "ready" : cutOff ? "app_channel_unreachable" : hasControl ? "busy"
     : connected === false && attemptState === "ready" ? "idle" : attemptState;
   const wakeURL = launchTarget === undefined ? androidAppIntent("piik://app") : launchTarget;
   const [helpOpen, setHelpOpen] = useState(false);
@@ -217,7 +221,7 @@ export function AppConnectionButton<Health extends DiscoveredApp>({ onConnected,
     };
     let approval: URL | undefined;
     const connectionIssue = (error: unknown) => discovery.compatibilityIssue(error)
-      ?? (error instanceof Error && error.message === "app_channel_unreachable" ? error.message : "unavailable");
+      ?? (error instanceof Error && isAppHandshakeIssue(error.message) ? error.message : "unavailable");
     const finish = (result: typeof state) => {
       window.removeEventListener("message", onMessage);
       window.removeEventListener("focus", onFocus);
@@ -227,7 +231,7 @@ export function AppConnectionButton<Health extends DiscoveredApp>({ onConnected,
       if (pending.current === attempt) {
         pending.current = null;
         // Cancel and compatibility errors wait for a user action. A transient miss may recover on return.
-        automaticSuppressed.current = result !== "ready" && result !== "unavailable" && result !== "app_channel_unreachable";
+        automaticSuppressed.current = result !== "ready" && result !== "unavailable" && !isAppHandshakeIssue(result);
         const failed = isAppConnectionIssue(result);
         setAutomaticHint(false);
         setState(attempt.automatic && result === "unavailable" && !approval ? "idle" : result);
@@ -338,7 +342,7 @@ export function AppConnectionButton<Health extends DiscoveredApp>({ onConnected,
   }, [ready]);
   const failed = isAppConnectionIssue(state);
   const diagnosis = diagnoseChannelFact({ area: "app", state });
-  const label = t(state === "approval" || failed ? diagnosis!.message : ({
+  const label = t(cutOff ? "client.connect.channelLost" : state === "approval" || failed ? diagnosis!.message : ({
     idle: "client.connect.action",
     waking: "client.connect.returnToBrowser",
     discovering: "client.connect.discovering",
@@ -364,7 +368,8 @@ export function AppConnectionButton<Health extends DiscoveredApp>({ onConnected,
   const firstMiss = state === "unavailable" && !verifiedAppSeen.current && !isClientActivated();
   const install = (state === "app-update" || firstMiss) && canSuggestApp();
   const wake = state === "unavailable" && !inApp && wakeURL;
-  const connectAction = diagnosis?.next ?? (state === "waking" ? "client.connect.continue" : "common.retry");
+  const reload = state === "site-update";
+  const connectAction = diagnosis?.next ?? (state === "waking" ? "client.connect.continue" : reload ? "common.refresh" : "common.retry");
   const downloadURL = `https://piik.tv/?lang=${chineseOrEnglish(lang) === "zh" ? "zh-CN" : "en"}#download`;
   const compactStatus = ready && !update && !openInClient && !navigationMessage && !helpDiagnosis;
   const showCard = ready || failed || hasControl;
@@ -375,9 +380,9 @@ export function AppConnectionButton<Health extends DiscoveredApp>({ onConnected,
     : state === "unavailable" ? t("client.connect.recover")
     : label;
   const triggerLabel = ready ? label : action;
-  const failureScene = incompatible ? "app-mismatch" : state === "app_channel_unreachable" ? "signal-failed" : "app-missing";
+  const failureScene = incompatible || state === "owner_mismatch" ? "app-mismatch" : state === "app_channel_unreachable" ? "signal-failed" : "app-missing";
   const scene = !available ? undefined : state === "idle" ? "hint-app-connect" : failed ? failureScene : undefined;
-  const badge = availableUpdate ? "arrowUp" : ready ? "check" : busy ? "loader" : incompatible ? "alert" : undefined;
+  const badge = availableUpdate ? "arrowUp" : ready ? "check" : busy || cutOff ? "loader" : incompatible ? "alert" : undefined;
   // Discovery can finish after the popover opened. Move focus only if no action has taken it.
   useLayoutEffect(() => {
     const card = help.current;
@@ -440,10 +445,10 @@ export function AppConnectionButton<Health extends DiscoveredApp>({ onConnected,
           {t("client.connect.wakeApp")}
         </a>}
         {state === "approving" && <Btn title="common.cancel" cap="common.cancel" onClick={() => pending.current?.cancel?.()} />}
-        {!ready && !checking && state !== "approving" && <Btn
+        {!ready && !checking && !cutOff && state !== "approving" && <Btn
           tone={install || wake ? undefined : "primary"} quiet={!!wake && install} size={wake && install ? "compact" : undefined}
           title={connectAction} cap={connectAction}
-          onClick={() => void connect()} />}
+          onClick={() => reload ? window.location.reload() : void connect()} />}
         {openInClient && <OpenInClient discovery={discovery} targetURL={openInClient} active={helpOpen}
           port={launcher?.port} onIssue={setNavigationIssue} />}
         {ready && launcher?.managementURL && !inApp && <a className="lr-btn is-compact is-quiet" href={siteAccessURL(launcher.managementURL)}

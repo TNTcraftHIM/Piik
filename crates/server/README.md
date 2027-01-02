@@ -364,13 +364,24 @@ server sends `Referrer-Policy: no-referrer` on injected HTML shells and keeps
 scripts (`importmap.integrity`), the entry stylesheet (`<link integrity>`) and
 streamed WebAssembly modules (WebCrypto SHA-384 with `wasmSizes` raw byte
 limits) from the mirror only when they support integrity enforcement and
-writable tab `sessionStorage`, and are not opening the page on loopback; missing
-manifests, timeouts, verification failures or unavailable storage fall back
-automatically to the channel’s own origin, and dynamic CSS chunks,
-AudioWorklets, APIs, `/channel` WebSocket and media traffic always stay on the
-channel’s origin. A custom mirror must serve `assets/*` under the configured
+writable tab `sessionStorage`. The App launcher and local visits to a
+loopback channel skip external mirrors. Missing manifests, unavailable
+storage and explicit startup load or integrity failures select the channel’s
+own copy. The browser waits for slow scripts and styles. After 10 s, using
+the page’s reload button selects the channel’s copy for the next load in
+that tab only, if tab storage is writable. WebAssembly still falls back
+after 10 s without data. Dynamic CSS chunks, AudioWorklets, APIs, the
+`/channel` WebSocket and media traffic always stay on the channel’s origin.
+The tab remembers a mirror that failed during startup for that build.
+A root page with no query or fragment
+can save the failed mirror and build’s opaque key in `localStorage` for
+other tabs on the same origin. A change of mirror, build version or hashed
+entry files allows a new attempt after any automatic recovery reload. See the
+[startup deadlines](../../docs/standards/engineering.md#runtime-lifecycles).
+A custom mirror must serve `assets/*` under the configured
 base URL (including any subpath) with CORS headers such as
-`Access-Control-Allow-Origin: *` and matching file digests.
+`Access-Control-Allow-Origin: *` and matching file digests. Allow caching
+of hashed entry files so the browser can reuse them after verification.
 
 Check `/healthz` locally and through the public origin; the current response is
 `piik-channel`. Then verify picture and sound between two devices in a
@@ -402,6 +413,18 @@ server ignores `PIIK_WEB_DIR`, `PIIK_WEB_ORIGIN` and `PIIK_OWNER_KEY`, exposes
 control host (visitor subdomains forward `/healthz` to the connected channel),
 and handles no room data or media forwarding. Unless `--web-dir` /
 `PIIK_TUNNEL_WEB_DIR` is set, it also ignores `PIIK_ASSET_BASE`.
+
+The current App and tunnel node keep long-lived channel sockets separate
+from the transfer budget for HTTP bodies. An older endpoint can still
+limit the whole tunnel to 100 concurrent streams, including WebSockets.
+Upgrade both ends to remove that constraint. An HTTP 503 from a visitor
+origin carries `Piik-Tunnel-Status: busy` only when the node could not
+obtain a stream under the publishing endpoint’s advertised limit.
+
+On a visitor subdomain, a `GET` or `HEAD` request to `/healthz` returns
+`404` with `Piik-Tunnel-Status: offline` when no App is connected for that
+address. The address may also be unknown or retired. Older nodes may omit
+the status header. A bare `404` or `503` cannot establish the cause.
 
 Configure `piik-server tunnel` with environment variables (and optional CLI flags):
 
@@ -531,13 +554,12 @@ Cloudflare DNS-01):
   (`piik-server tunnel` reads only `X-Forwarded-For`, not `CF-Connecting-IP`
   directly—for example, copy `CF-Connecting-IP` or enable strict
   `trusted_proxies_strict` in the proxy).
-- Visitor traffic terminates TLS at the tunnel/proxy and flows over HTTP/2 to the
-  host App (`20 s` control requests and tunnel setup, `15 s` upstream response
-  headers, `30 s` upload idle timeout, `25 s` / `15 s` ping/pong, `2 s` graceful
-  close). With or without `--web-dir`, the standalone tunnel closes a visitor
-  HTTP/1 connection when a pending write to the client or reverse proxy makes
-  no progress for 30 s. A progressing download has no total time limit. This
-  write timer ends on WebSocket upgrade.
+- The tunnel or its proxy terminates visitor TLS. The node forwards channel
+  requests to the host App over HTTP/2. With `--web-dir`, it serves static
+  files locally. Downloads can continue while they make progress. See
+  [runtime lifecycles](../../docs/standards/engineering.md#runtime-lifecycles)
+  for blocked writes before and after WebSocket upgrade and the reply
+  deadline after a backup restore or room copy upload.
   `VisitorGuard` checks exact `:scheme`, `:authority`, optional `Host`,
   and optional `Origin` against the channel’s visitor origin, rejects
   `Connection`-nominated `Origin`/`Host`, and strips `Cookie`/`Set-Cookie`,
@@ -551,8 +573,8 @@ Cloudflare DNS-01):
   content types with `502`, normalize backup `Content-Disposition` filenames
   (`piik-channel-backup.zip` / `piik-room-backup.zip`), and never replay failed
   restore requests.
-- Unknown, offline or retired subdomains return an HTML `404` offline page in
-  place (`Cache-Control: no-store`, `Referrer-Policy: no-referrer`,
+- HTML navigation to an unknown, offline or retired subdomain returns a
+  `404` offline page (`Cache-Control: no-store`, `Referrer-Policy: no-referrer`,
   `X-Robots-Tag: noindex, nofollow`): by default a five-language page matched to
   `Accept-Language` (`Vary: Accept-Language`) with a strict SHA-256 style and
   reload-button script CSP (preserving any `?query#fragment` invitation link),

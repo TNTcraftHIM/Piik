@@ -1,7 +1,9 @@
 import { Component, StrictMode, Suspense, type ComponentType, type ReactNode } from "react";
+import { flushSync } from "react-dom";
 import { createRoot } from "react-dom/client";
 import { PageNotFound, StartupFailure, type StartupRequirement } from "./components/living/StartupFailure";
-import { PageLoading } from "./components/living/WaitingStatus";
+import { StartupLoading } from "./components/living/WaitingStatus";
+import { recordPageLoad } from "./lib/debug";
 import { installDeferredModuleFailureTracking, isDeferredModuleFailure } from "./lib/deferred-module-failure";
 import { leaveMirror } from "./lib/verified-asset";
 import { ensureCurrentLocale } from "./ui/copy";
@@ -39,13 +41,18 @@ export async function mountApp(
   }
   installDeferredModuleFailureTracking();
   const root = createRoot(container);
-  const loading = <div className="lr-app"><main className="lr-join"><PageLoading label="common.loading" /></main></div>;
+  const loading = <StartupLoading />;
   const render = (content: ReactNode) => root.render(<StrictMode><StartupBoundary>
     <Suspense fallback={loading}>{content}</Suspense>
   </StartupBoundary></StrictMode>);
 
-  render(loading);
-  document.getElementById("entry-failure")?.remove();
+  // A panel in sight gives way within one frame, and so does the game it holds. A quick entry, which never showed the
+  // panel, keeps React's normal scheduling.
+  const panel = document.getElementById("entry-failure"), shown = !!panel && !panel.hidden;
+  window.__piikEndEntryGame?.();
+  panel?.remove();
+  if (shown) flushSync(() => render(loading));
+  else render(loading);
   try {
     const pageOrPromise = loadPage();
     if (typeof pageOrPromise === "string") {
@@ -72,6 +79,7 @@ export async function mountApp(
     console.error("Could not initialize page", error);
     render(<StartupFailure detail={startupErrorDetail(error)} />);
   } finally {
+    recordPageLoad();
     window.__piikBootReady?.();
   }
 }

@@ -68,7 +68,7 @@ test("a confirmed watch continues past a successor that was gone before this pag
 
 test("a source keeps the sound its viewer set until they leave it, and hands it to the source that replaces it", () => {
   const screen = { kind: "screen", id: "one", userId: "host", roomId: "room", sessionId: "session", title: null, source: { kind: "screen", name: null } };
-  const following = new SourceFollowing(() => true, () => false, () => false);
+  const following = new SourceFollowing(id => id === "one", () => false, () => false);
   const live = { ...snapshot([]), publications: [screen], subscriptions: ["one"] } as unknown as ChannelSnapshot;
   const sound = { level: 1.6, muted: true };
   following.observeSnapshot(live, undefined);
@@ -80,11 +80,24 @@ test("a source keeps the sound its viewer set until they leave it, and hands it 
   following.observeSnapshot(gone, retrying);
   expect(following.sound("one")).toEqual(sound);
   const back = { ...live, publications: [{ ...screen, id: "two", predecessor: { kind: "screen", id: "one" } }] } as unknown as ChannelSnapshot;
-  following.observeSnapshot(back, gone);
+  expect(following.observeSnapshot(back, gone).nextScreens.map(screen => screen.id)).toEqual(["two"]);
   expect(following.sound("two")).toEqual(sound);
   following.leave("two", "room");
   following.observeSnapshot(back, back);
   expect(following.sound("two")).toBeUndefined();
+});
+
+test("a refused picture retry cannot follow a successor named by the next snapshot", () => {
+  let watching = true;
+  const following = new SourceFollowing(id => id === "one" && watching, () => false, () => false);
+  const screen = { kind: "screen", id: "one", userId: "host", roomId: "room", sessionId: "session", title: null, source: { kind: "screen", name: null } };
+  const live = { ...snapshot([]), publications: [screen], subscriptions: ["one"] } as unknown as ChannelSnapshot;
+  const retrying = { ...live, subscriptions: [] };
+  following.observeSnapshot(live, undefined);
+  following.observeSnapshot(retrying, live);
+  watching = false;
+  const next = { ...retrying, publications: [{ ...screen, id: "two", predecessor: { kind: "screen", id: "one" } }] } as unknown as ChannelSnapshot;
+  expect(following.observeSnapshot(next, retrying).nextScreens).toEqual([]);
 });
 
 test("another device of the same account cannot take a local watch by arriving first", () => {

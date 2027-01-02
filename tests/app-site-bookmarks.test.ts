@@ -90,16 +90,76 @@ test("a failed bookmark refresh leaves saved rows available and can be retried",
       ["timeout", "The channel took too long to respond"],
       ["https_response", "No HTTPS response"],
       ["service_unavailable", "The channel service is temporarily unavailable"],
+      ["offline", "The channel may not be open yet"],
       [undefined, "Couldn’t connect to the channel"],
     ]) {
       fetchBookmarks.mockResolvedValueOnce(Response.json({ detail: "site_unavailable", reason }, { status: 503 }));
       await act(() => dispatch("submit", container.getElementsByTagName("form")[0]));
       expect(container.textContent).toContain(message);
       expect(invitation.value).toBe("https://friday.example");
+      // A browser can still get through, or at least says what is wrong.
+      const browser = Array.from(container.getElementsByTagName("a")).find(link => link.textContent?.includes("Open in browser"));
+      expect(browser?.getAttribute("href")).toBe("https://friday.example/");
     }
     fetchBookmarks.mockResolvedValueOnce(Response.json({ opened: true }));
     await act(() => dispatch("submit", container.getElementsByTagName("form")[0]));
     expect(container.textContent).not.toContain("Couldn’t connect to the channel");
+  } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+});
+
+test.each(["android", "integrated", "system", "browser"] as const)("failed entry offers an explicit safe action (%s)", async mode => {
+  setCopy({ lang: "en" });
+  const { root, container, dispatch } = mountReactDOM();
+  const writeText = vi.fn(async (_text: string) => {});
+  const assign = vi.fn();
+  Object.assign(window, { top: window, ResizeObserver: class { observe() {} disconnect() {} }, navigator: { clipboard: { writeText } },
+    ...(mode === "android" ? { piikAndroidLauncher: {} } : mode === "browser" ? {} : { piikNativeWindow: mode }) });
+  Object.assign(document, { defaultView: window });
+  vi.stubGlobal("location", Object.assign(new URL("https://launcher.example/app"), { assign }));
+  const fetchSite = vi.fn().mockResolvedValueOnce(Response.json({ bookmarks: [] }))
+    .mockImplementation(async () => Response.json({ detail: "site_unavailable" }, { status: 503 }));
+  vi.stubGlobal("fetch", fetchSite);
+  try {
+    await act(async () => root.render(createElement(Bookmarks, {
+      windowNavigation: false, entryURL: target => target, sites: [], startup: "", ownedSites: [], busy: false,
+      onApprove: vi.fn(), onRevoke: vi.fn(),
+    })));
+    const form = container.getElementsByTagName("form")[0];
+    const field = form.getElementsByTagName("input")[0];
+    const copy = () => Array.from(container.getElementsByTagName("button")).find(el => el.getAttribute("aria-label") === "Copy link");
+    const link = () => Array.from(container.getElementsByTagName("a")).find(el => el.textContent?.includes("Open in browser"));
+    const fail = async (value: string) => {
+      await act(() => dispatch("change", Object.assign(field, { type: "text", value })));
+      expect(link()?.getAttribute("href")).toBeUndefined();
+      expect(!!copy()).toBe(false);
+      await act(() => dispatch("submit", form));
+    };
+    for (const invalid of ["javascript:alert(1)", "file:///test", "https://user:pass@example.test/"]) {
+      await fail(invalid);
+      expect(link()?.getAttribute("href")).toBeUndefined();
+      expect(!!copy()).toBe(false);
+    }
+    expect(fetchSite).toHaveBeenCalledOnce();
+    for (const suffix of ["?%6Fwner=x", "#room=one&launch=x", "#piik-app=1", "?piik-app-port=1"]) {
+      await fail("https://example.test/" + suffix);
+      expect(link()?.getAttribute("href")).toBeUndefined();
+      expect(!!copy()).toBe(false);
+    }
+    const invite = "https://example.test/path?label=a%20b#r=one&i=sample%2Fvalue";
+    await fail(invite);
+    expect(writeText).not.toHaveBeenCalled();
+    if (mode === "browser") {
+      expect(link()?.getAttribute("href")).toBe(invite);
+      expect(link()?.getAttribute("rel")).toBe("noopener noreferrer");
+      expect(!!copy()).toBe(false);
+    } else {
+      expect(link()?.getAttribute("href")).toBeUndefined();
+      expect(!!copy()).toBe(true);
+      await act(async () => dispatch("click", copy()));
+      expect(writeText).toHaveBeenCalledExactlyOnceWith(invite);
+    }
+    expect(assign).not.toHaveBeenCalled();
+    expect(fetchSite).toHaveBeenCalledTimes(6);
   } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
 });
 

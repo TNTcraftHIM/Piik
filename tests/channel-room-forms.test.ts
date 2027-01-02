@@ -542,6 +542,22 @@ test.each(["recheck", "dismiss", "revoke", "unavailable", "rebind"] as const)("a
   } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
 });
 
+test("private room access lists request only the displayed members' names and no pictures", async () => {
+  const { root, container } = mountReactDOM();
+  const room = { id: "garden", name: "Garden", icon: "couch", access: "private", creatorId: "owner", members: ["owner", "visitor"],
+    can: ["read", "manage"], available: true, voiceBitrate: 64000, relayCapacity: 2 } as ChannelRoom;
+  const profileNames = vi.fn(async () => []), loadProfiles = vi.fn(async () => []);
+  const channel = { connection: "connected", pending: new Set(), roomOpenFailures: new Map(), messagesByRoom: {},
+    profiles: new Map([["visitor", { id: "visitor", name: "Morgan" }]]), profileNames, loadProfiles,
+    roomBackupAvailable: async () => false } as unknown as ChannelController;
+  try {
+    await act(() => root.render(createElement(ChannelRoomSettingsDialog, { channel, room, onClose() {}, async onDelete() {} })));
+    expect(container.textContent).toContain("Morgan");
+    expect(loadProfiles).not.toHaveBeenCalled();
+    expect(profileNames).toHaveBeenCalledExactlyOnceWith(["visitor"]);
+  } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+});
+
 test.each(["revoke", "purge"] as const)("%s reports a late failure only to the original room and identity", async action => {
   setCopy({ lang: "en" });
   const { root, container, dispatch } = mountReactDOM();
@@ -551,7 +567,7 @@ test.each(["revoke", "purge"] as const)("%s reports a late failure only to the o
   let fail!: (error: Error) => void;
   const request = vi.fn(() => new Promise<void>((_, reject) => { fail = reject; }));
   const channel = { connection: "connected", pending: new Set(), roomOpenFailures: new Map(), messagesByRoom: {},
-    profiles: new Map([["visitor", { id: "visitor", name: "Morgan" }]]), state: null, loadProfiles: async () => {},
+    profiles: new Map([["visitor", { id: "visitor", name: "Morgan" }]]), state: null, profileNames: async () => [],
     roomBackupAvailable: async () => false, revokeRoomAccess: request, purgeRoomHistory: request } as unknown as ChannelController;
   const label = say(action === "revoke" ? "room.settings.revokeAccess" : "room.chat.purgeHistory");
   const target = action === "revoke" ? "Garden · " + memberName("visitor", "Morgan", true) : "Garden";
@@ -1144,6 +1160,36 @@ test.each(["room", "permission", "binding", "session", "escape"] as const)("a pu
     await click();
     expect(purgeRoomHistory).toHaveBeenCalledExactlyOnceWith(change === "room" ? "patio" : "garden");
   } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+});
+
+test.each(["room_host_offline", "room_unavailable", "room_not_found"])("password entry keeps an unlisted room's status private and allows retry (%s)", async code => {
+  setCopy({ lang: "en" });
+  const { root, container, dispatch } = mountReactDOM();
+  const enterRoom = vi.fn().mockRejectedValueOnce(new Error(code)).mockResolvedValueOnce(undefined)
+    .mockRejectedValueOnce(new Error(code));
+  const channel = { connection: "connected", sessionId: "one", pending: new Set(), enterRoom } as unknown as ChannelController;
+  const room = { id: "room", hasPassword: true, available: true, can: [] } as unknown as ChannelRoom;
+  const fill = () => act(() => dispatch("change", Object.assign(container.getElementsByTagName("input")[0],
+    { type: "password", value: "example" })));
+  const submit = () => act(() => dispatch("submit", container.getElementsByTagName("form")[0]));
+  const detail = say(code === "room_host_offline" ? "channel.error.roomHostOffline" : "channel.error.roomUnavailable");
+  try {
+    await act(() => root.render(createElement(ChannelUnlistedRoomEntry, { channel, roomId: room.id, onBack() {} })));
+    await fill(); await submit();
+    expect(container.textContent).toContain(say("room.entry.joinFailed"));
+    expect(container.textContent).not.toContain(detail);
+    expect(container.textContent).toContain(say("diagnosis.guide.room"));
+    expect(container.textContent).not.toContain(say("diagnosis.guide.offline"));
+    expect(container.textContent).not.toContain(say("room.entry.passwordRejected"));
+    expect(enterRoom).toHaveBeenCalledTimes(1);
+    await submit();
+    expect(enterRoom).toHaveBeenCalledTimes(2);
+    expect(container.textContent).not.toContain(say("room.entry.joinFailed"));
+
+    await act(() => root.render(createElement(ChannelRoomEntry, { channel, room })));
+    await fill(); await submit();
+    expect(container.textContent).toContain(detail);
+  } finally { await act(() => root.unmount()); vi.unstubAllGlobals(); }
 });
 
 test.each(["listed", "unlisted", "code"] as const)("room password retry stays editable and never replays (%s)", async mode => {

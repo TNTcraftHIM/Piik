@@ -25,17 +25,21 @@ export type NativeSourceList =
       systemAudio: boolean;
       renderEndpoints?: { id: string; label: string }[] | null;
       processAudioExclusion?: boolean;
+      windowsCaptureUnavailable?: boolean;
+      browserFallback?: boolean;
       captureBorderControl?: boolean;
       captureCursorControl?: boolean;
     };
 
 /** What an App tab says when it has no source to offer: the App's sources loading or failing, or none to share. */
-export function NativeSourceStatus({ sources, listed }: {
+export function NativeSourceStatus({ sources, listed, emptyLabel }: {
   sources: NativeSourceList;
   /** How many sources the open tab lists. */
   listed: number;
+  emptyLabel?: string;
 }) {
   const { t } = useCopy();
+  const empty = emptyLabel ?? t("host.sourcePicker.empty");
   const issueKey = sources.kind === "unsupported" && sources.reason === "legacy" ? "channel.error.strictEncodingUnsupported"
     : sources.kind === "unsupported" && sources.reason === "hardware" ? "channel.error.captureEncodingUnsupported"
     : sources.kind === "unsupported" && sources.reason === "software" ? "host.sourcePicker.softwareUnavailable"
@@ -55,10 +59,10 @@ export function NativeSourceStatus({ sources, listed }: {
       <span
         className="lr-source-picker-status"
         role="status"
-        aria-label={t("host.sourcePicker.empty")}
+        aria-label={empty}
       >
         <HintComic kind="hint-no-sources" size={180} />
-        {t("host.sourcePicker.empty")}
+        {empty}
       </span>
     ) : null}
     {(sources.kind === "failed" || (sources.kind === "ready" && listed === 0)) &&

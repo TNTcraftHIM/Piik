@@ -262,6 +262,47 @@ describe("Browser diagnostics", () => {
     } finally { stop(); }
   });
 
+  it("captures only startup timings from the site and the selected mirror, without names or addresses", async () => {
+    const page = browser("");
+    const clock = vi.spyOn(performance, "now").mockReturnValue(8300);
+    page.__PIIK_ASSETS__ = { base: "https://assets.example/release", entry: "entry",
+      integrity: { "/assets/ChannelPage-b2.js": "digest" } };
+    const timings = vi.spyOn(performance, "getEntriesByType").mockImplementation(type => (type === "navigation" ? [{
+      type: "navigate", domainLookupStart: 5, domainLookupEnd: 1205, connectStart: 1205, connectEnd: 1305, responseStart: 1400,
+      responseEnd: 1410, domContentLoadedEventEnd: 9000,
+    }] : [
+      { name: "https://private.example/assets/index-a1.js", startTime: 1420, duration: 7000, responseEnd: 8420, transferSize: 900 },
+      { name: "https://assets.example/release/assets/ChannelPage-b2.js", startTime: 8500, duration: 400, responseEnd: 8900, transferSize: 0 },
+      { name: "https://private.example/healthz?private=1", startTime: 1, duration: 99_999, responseEnd: 100_000, transferSize: 1 },
+      ...["https://other.example/assets/family.mp4?sig=private-value", "https://other.example/assets/private-x.js",
+        "https://assets.example/release/assets/unknown-x.js", "https://assets.example/assets/ChannelPage-b2.js",
+        "https://private.example/assets/index-x.js?sig=private-value", "https://private.example/assets/nested/index-x.js",
+        "https://private.example/assets/private-x.js#private-value", "https://private.example/assets/family.mp4",
+      ].map(name => ({ name, duration: 70_000, responseEnd: 80_000 })),
+    ]) as unknown as PerformanceEntry[]);
+    const debug = await import("../src/client/lib/debug");
+    const stop = debug.installBrowserDebug();
+    try {
+      clock.mockReturnValue(9100);
+      debug.recordPageLoad();
+      timings.mockClear();
+      const { events } = JSON.parse(await debug.exportBrowserDebug({ includeNetworkAddresses: true }));
+      const load = events.find((entry: { event: string }) => entry.event === "page-load");
+      expect(load.elapsedMs + load.details.debugStartedAtMs).toBe(9100);
+      expect(load.details).toEqual({
+        debugStartedAtMs: 8300,
+        opened: "navigate", lookupMs: 1200, connectMs: 100, answeredAtMs: 1400, receivedAtMs: 1410, domContentLoadedAtMs: 9000,
+        files: 2, lastFileAtMs: 8900, slowest: [
+          { asset: "js", fromMirror: false, startedAtMs: 1420, tookMs: 7000, bytes: 900 },
+          { asset: "js", fromMirror: true, startedAtMs: 8500, tookMs: 400, bytes: 0 },
+        ],
+      });
+      expect(JSON.stringify(events)).not.toMatch(/\.example|private-value|family|ChannelPage-b2|index-a1/);
+      await debug.exportBrowserDebug();
+      expect(timings).not.toHaveBeenCalledWith("resource");
+    } finally { stop(); }
+  });
+
   it("retains numeric Wasm trap coordinates on the original error only", async () => {
     const page = browser("");
     const debug = await import("../src/client/lib/debug");
@@ -1606,7 +1647,10 @@ async function screenSizeTrace() {
     mediaSourceId: "private-source", codecId: "private-codec", timestamp, framesEncoded,
     frameWidth, frameHeight: frameWidth * 9 / 16, targetBitrate: 450_000, qualityLimitationReason: "bandwidth",
   });
-  type Row = Partial<ReturnType<typeof row>> & { id: string; encoderImplementation?: string };
+  type Row = Partial<ReturnType<typeof row>> & {
+    id: string; encoderImplementation?: string; remoteId?: string; localId?: string;
+    roundTripTime?: number; roundTripTimeMeasurements?: number;
+  };
   const sample = (rows: Row[], producer?: string) => {
     const report = new Map<string, object>([["private-source", { type: "media-source", kind: "video", width: 1920, height: 1080 }]]);
     for (const item of rows) report.set(item.id, item);
@@ -1621,6 +1665,45 @@ async function screenSizeTrace() {
     return { events, samples: report.state.find((e: { event: string }) => e.event === "screen-progress").details.samples };
   } };
 }
+
+it("records only fresh RTCP measurements for the matching outgoing screen layer", async () => {
+  const { row, read, sample, history } = await screenSizeTrace();
+  const high = (time: number) => ({ ...row("h", time, 1280), remoteId: "private-report" });
+  const feedback = { id: "private-report", localId: "private-h", type: "remote-inbound-rtp", kind: "video",
+    ssrc: 8675309, timestamp: 90, roundTripTimeMeasurements: 3, roundTripTime: 0.125 };
+  read(high(100), row("q", 100, 320), feedback);
+  read(high(200), feedback); // Same receiver report, not another measurement.
+  read(high(150), { ...feedback, timestamp: 145 }); // Out-of-order send sample.
+  read(high(300), { ...feedback, timestamp: 290, localId: "private-q" });
+  read(high(400), { ...feedback, timestamp: 390, ssrc: 8675310 });
+  read(high(500), { ...feedback, timestamp: 490, kind: "audio" });
+  read(high(600));
+  sample([high(700), { ...feedback, timestamp: 690 }], "private-producer");
+  read(high(800), { ...feedback, timestamp: 810 }); // Future remote clock.
+  read(high(900), { ...feedback, timestamp: 890, roundTripTime: -1, roundTripTimeMeasurements: 1.5 });
+  read(high(1000), { ...feedback, timestamp: 990, roundTripTime: 0, roundTripTimeMeasurements: 4 });
+  const { samples } = await history();
+  expect(samples).toHaveLength(12);
+  expect(samples[0]).toMatchObject({ rtcpRttMeasurements: 3, rtcpRttMs: 125 });
+  for (const entry of samples.slice(1, -1)) expect(entry).toMatchObject({ rtcpRttMeasurements: null, rtcpRttMs: null });
+  expect(samples.at(-1)).toMatchObject({ rtcpRttMeasurements: 4, rtcpRttMs: 0 });
+  expect(JSON.stringify(samples)).not.toMatch(/private-|8675309|8675310/);
+});
+
+it("does not reuse receiver feedback after a source change or a gap in the layer", async () => {
+  const { row, read, interrupt, history } = await screenSizeTrace();
+  const high = (time: number) => ({ ...row("h", time, 1280), remoteId: "report" });
+  const feedback = { id: "report", localId: "private-h", type: "remote-inbound-rtp", kind: "video",
+    ssrc: 8675309, timestamp: 90, roundTripTime: 0.125 };
+  read(high(100), feedback);
+  interrupt();
+  read(high(200), feedback);
+  read(row("q", 300, 320));
+  read(high(400), feedback);
+  read(high(500), { ...feedback, timestamp: 490 });
+  const { samples } = await history();
+  expect(samples.map((entry: { rtcpRttMs: number | null }) => entry.rtcpRttMs)).toEqual([125, null, null, null, 125]);
+});
 
 it("retains screen size transitions per live layer after the ordinary sample window rolls over", async () => {
   const { row, read, history } = await screenSizeTrace();

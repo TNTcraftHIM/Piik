@@ -130,8 +130,28 @@ Imported room copies retain the historical author's saved name, including an
 empty name, with a new, archive-only identity.
 That identity does not create a channel account or receive room access.
 
-User avatars travel in `selfProfile` and `profiles`. An explicit null clears the
-picture. The first state on each WebSocket carries the channel icon and the room
+User avatars travel in `selfProfile` and `profiles`. A client can ask for
+`omitAvatars: true` on a directory page, search or ID lookup to keep pictures
+from holding up other traffic on the channel socket. The reply lists only the
+IDs whose pictures it withheld in `omittedAvatars`. Those rows carry the original
+profile version and a null avatar. Keep a picture already known at that version
+or request it by ID when needed. Every other null clears the picture. Older
+servers return complete profiles and omit the list.
+
+The browser reads names first. It fetches pictures for participants and
+visible people in small batches, one batch at a time on the same socket.
+Closing one view drops queued work that no other view needs. A failed read
+applies only to that profile version on that connection. A new version or a
+new Welcome can load the picture again. Background histories, access lists
+and room exports only need names.
+
+The first picture request carries one ID. Later batches grow only when
+replies are quick. Starting a remote screen gives its signaling priority
+over pictures waiting to be sent. That priority ends when the selected
+input is ready, the attempt stops or the room request deadline passes.
+Scrolling does not renew the deadline.
+
+The first state on each WebSocket carries the channel icon and the room
 pictures visible to that session. A room picture disappears when the session
 leaves the room, loses read access or the room goes offline.
 

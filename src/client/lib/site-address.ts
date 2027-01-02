@@ -18,6 +18,16 @@ export function invalidSiteAddressMessage(value: string) {
   return normalizeRoomInviteCode(value) ? "client.bookmarks.roomCode" : "client.bookmarks.invalidAddress";
 }
 
+/** A fallback can forward the invitation as entered, never the launcher's own address or App state. */
+export function browserFallbackAddress(address: string): string | undefined {
+  const url = siteEntryURL(address);
+  if (!url || url.origin === location.origin) return;
+  for (const fields of [url.searchParams, new URLSearchParams(url.hash.slice(1))]) {
+    for (const key of fields.keys()) if (/^(?:owner$|launch$|piik-)/i.test(key)) return;
+  }
+  return url.href;
+}
+
 /** Show the default scheme after editing without rewriting an explicit invitation. */
 export function completeSiteAddress(value: string): string {
   return value.includes("://") ? value : siteEntryURL(value)?.href ?? value;
@@ -44,6 +54,7 @@ export function siteEntryError(reason: unknown, target?: URL | null) {
     if (reason === "site_service_unavailable") return "client.bookmarks.serviceUnavailable" as const;
     return "client.bookmarks.unavailable" as const;
   }
+  if (reason === "site_offline") return "client.bookmarks.channelOffline" as const;
   if (reason === "not_piik_site") return "client.bookmarks.notPiik" as const;
   return undefined;
 }
@@ -67,6 +78,7 @@ export async function openLauncherSite(url: string, signal?: AbortSignal): Promi
       if (result.reason === "https_response") throw new Error("https_response");
       if (result.reason === "timeout") throw new Error("site_timeout");
       if (result.reason === "service_unavailable") throw new Error("site_service_unavailable");
+      if (result.reason === "offline") throw new Error("site_offline");
     }
     if (!response.ok || typeof result.opened !== "boolean") throw new Error(result.detail);
     if (!result.opened) location.assign(url);

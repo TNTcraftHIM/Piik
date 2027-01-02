@@ -1,5 +1,5 @@
 import { isComposingOrAltGraph } from "../../ui/shortcut-key";
-import { WaitingGame, WaitingGameInvite } from "./WaitingGame";
+import { WaitingGame, WaitingGameInvite } from "../../components/living/WaitingGame";
 import { playbackOutput } from "../../media/playback-output";
 import { PlaybackDeviceSelect } from "./PlaybackDeviceSelect";
 import { useWatchPageSlot } from "./use-watch-page-slot";
@@ -44,6 +44,8 @@ export interface WatchReceiving {
   /** The current receiving plan has no upstream yet. */
   connecting?: boolean;
   pending?: boolean; disabled?: boolean; onPeer(): void; onDirect(): void;
+  /** Cancel the pending route change and keep the current player. */
+  onStay?(): void;
 }
 
 export function WatchPeerAction({ receiving }: { receiving: WatchReceiving }) {
@@ -65,6 +67,8 @@ export function WatchPlaybackSettings({ receiving, originalPage, playback, child
 }) {
   const { t } = useCopy();
   const directSelected = receiving?.mode === "direct" && !originalPage;
+  const stayOnPeer = receiving?.mode === "peer" ? receiving.onStay : undefined;
+  const stayOnDirect = receiving?.mode === "direct" ? receiving.onStay : undefined;
   const id = useId(), trigger = useRef<HTMLSpanElement>(null), panel = useRef<HTMLDivElement>(null);
   const [open, setOpen] = useState(false);
   return <span ref={trigger} className="c3-watch-settings"><Btn icon="settings" quiet title="playback.more" textTooltip popoverTarget={id} controls={id} expanded={open} />
@@ -80,11 +84,12 @@ export function WatchPlaybackSettings({ receiving, originalPage, playback, child
       {receiving && <><b>{t("watch.forward.viewing")}</b>
       <p role={receiving.fellBack ? "status" : undefined}>{t(receiving.fellBack ? "watch.forward.fallback" : "watch.forward.receiveHelp")}</p>
       {(receiving.peerAvailable || receiving.mode === "peer") && (!receiving.peerUnavailable ? <Btn icon="share" title="watch.forward.peer" cap="watch.forward.peer" size="compact"
-        pressed={receiving.mode === "peer"} disabled={!receiving.peerAvailable || receiving.disabled || receiving.pending
-          || receiving.mode === "peer"} busy={receiving.pending} onClick={receiving.onPeer} />
+        pressed={receiving.mode === "peer"} disabled={receiving.disabled || !stayOnPeer && (receiving.mode === "peer" || !receiving.peerAvailable || receiving.pending)}
+        busy={receiving.pending && !stayOnPeer} onClick={stayOnPeer ?? receiving.onPeer} />
         : <small>{channelErrorPresentation(receiving.peerUnavailable, t).message}</small>)}
       {receiving.browserSource && <Btn icon="globe" quiet title="watch.forward.direct" cap="watch.forward.direct" pressed={directSelected}
-        disabled={receiving.disabled || receiving.pending || directSelected && !receiving.failed} onClick={receiving.onDirect} />}</>}
+        disabled={receiving.disabled || !stayOnDirect && (receiving.pending || directSelected && !receiving.failed)}
+        busy={receiving.pending && !!stayOnPeer} onClick={stayOnDirect ?? receiving.onDirect} />}</>}
       {children}
       {(overlaySettings || onOpenConnections) && <PlaybackSettings reconnect={null} overlaySettings={overlaySettings} onOpenConnections={onOpenConnections && (() => {
         panel.current?.hidePopover();
@@ -95,7 +100,7 @@ export function WatchPlaybackSettings({ receiving, originalPage, playback, child
 }
 
 /** The session owns loading and playback; presentation only mounts its existing element. */
-export function ChannelWatchVideo({ player, activityId, owned, paused, sharerBuffering, label, presentation, theaterMode, onToggleTheater, onPlayback, onResume, disabled, website, addressed = true, originalPageAvailable, originalPageUnavailable, onAppWatch, onFocusWindow, onOpenConnections, receiving, retryPending, automaticPlayback = true, nativeStage = false, actionFeedback, interaction = null, chatOverlay = true }: {
+export function ChannelWatchVideo({ player, activityId, owned, paused, sharerBuffering, label, presentation, theaterMode, onToggleTheater, onPlayback, onResume, disabled, website, addressed = true, originalPageAvailable, originalPageUnavailable, onAppWatch, onFocusWindow, onOpenConnections, receiving, waitHelp, retryPending, automaticPlayback = true, nativeStage = false, actionFeedback, interaction = null, chatOverlay = true }: {
   player: WatchPlayer; activityId?: string; owned: boolean; paused: boolean; label: string; presentation: "full" | "thumbnail" | "background";
   sharerBuffering?: boolean;
   /** The room's messages cross this picture. Full screen always shows them. */
@@ -108,6 +113,8 @@ export function ChannelWatchVideo({ player, activityId, owned, paused, sharerBuf
   originalPageAvailable: boolean; originalPageUnavailable?: string; onAppWatch?: () => void; onFocusWindow(): void;
   onOpenConnections?: () => void;
   receiving?: WatchReceiving;
+  /** What a person can look up while no sender of the video is found. */
+  waitHelp?: ReactNode;
   retryPending?: boolean;
   automaticPlayback?: boolean;
   nativeStage?: boolean;
@@ -168,12 +175,14 @@ export function ChannelWatchVideo({ player, activityId, owned, paused, sharerBuf
   const longWait = useLongWait(waitSince);
   // Nothing bounds the wait for a plain video link. A retry that takes long can be pressed again.
   const [retriedAt, setRetriedAt] = useState(() => performance.now());
-  const retryLong = useLongWait(retryPending ? retriedAt : undefined), retrying = retryPending && !retryLong;
+  // A playback change sent again ends with its answer or its deadline, so until then another press would do nothing.
+  const retryLong = useLongWait(retryPending ? retriedAt : undefined), retrying = retryPending && (!retryLong || player.error === "watch_update_failed");
   // Before its first picture the player is empty, so the wait stands in it as a picture's wait does; a later one is a
   // line over the picture it holds.
   const emptyWait = waiting && !waitingForSharer && !player.buffering && !showOutputRecovery && !thumbnail;
-  const peerWaitGame = emptyWait && presentation === "full" && !owned && !paused
+  const peerWait = emptyWait && presentation === "full" && !owned
     && receiving?.mode === "peer" && receiving.connecting && !receiving.failed;
+  const peerWaitGame = peerWait && !paused;
   const waitCaption = <>{t(waitingLabel)}{longWait && <> <small>{t("common.waitingLong")}{peerWaitGame && <WaitingGameInvite />}</small></>}</>;
   const showTimeline = !beforePicture && !embedded && !thumbnail && seekAvailable;
   const [seekPreview, setSeekPreview] = useState<number | null>(null);
@@ -253,6 +262,11 @@ export function ChannelWatchVideo({ player, activityId, owned, paused, sharerBuf
   // Advice about a link, an original page or another receiving method means nothing to the viewer of a video that has none.
   if (failure && !owned && !addressed && ["watch.sourceUnplayable", "watch.forward.unsupported", "watch.forward.failed", "watch.viewerFailed", "watch.browserFailed"].includes(failure.message as string)) {
     failure.message = "watch.viewerUnplayable";
+    failure.diagnosis = null;
+  }
+  // A file has no address and no original page. Its sharer chooses it, or another, again.
+  if (failure && owned && player.media.localFile && player.error !== "watch_update_failed") {
+    failure.message = player.error === "watch_media_decode_failed" ? "watch.file.unsupported" : "watch.file.unavailable";
     failure.diagnosis = null;
   }
   const showDiagnosis = presentation === "full" && !retryPending && !receiving?.pending ? failure?.diagnosis : null;
@@ -373,12 +387,15 @@ export function ChannelWatchVideo({ player, activityId, owned, paused, sharerBuf
     <RoomChatOverlay session={overlaySession} visible={presentation === "full" && player.hasUsablePicture
       && !player.blocked && !player.error && !showOutputRecovery} />
     {surface.kind !== "external" && (waiting || showOutputRecovery) && <div className="c3-mini-message">
-      {emptyWait && <WaitingGame key={player.presentationKey} canStart={peerWaitGame} />}
+      {emptyWait && <WaitingGame picture key={player.presentationKey} canStart={peerWaitGame} />}
       {showOutputRecovery ? <div className="c3-frame-wait c3-watch-output">
         {thumbnail ? <span role="status">{t("voice.output.failed")}</span> : <PlaybackDeviceSelect />}
       </div> : <span className="c3-frame-wait" role="status">{!emptyWait && <BrandMark size={thumbnail ? 24 : 32} motion="loop" />}
         <span className="c3-screen-stage-caption">{waitCaption}{emptyWait && !longWait && <WaitingCaption />}</span></span>}
-      {longWait && !waitingForSharer && !thumbnail && retryAction && <div className="c3-monitor-wait-actions">{retryAction}</div>}
+      {longWait && !waitingForSharer && !thumbnail && (retryAction || peerWait && waitHelp) && <div className="c3-monitor-wait-actions">
+        {/* Until a sender is found there is nothing to ask again. */}
+        {retryAction || waitHelp}
+      </div>}
     </div>}
     {pageId && <div ref={native.slot} className="c3-watch-native-slot" />}
     {surface.kind === "external" && thumbnail && !player.error && !player.blocked && !resync && <div className="c3-watch-page-thumbnail">

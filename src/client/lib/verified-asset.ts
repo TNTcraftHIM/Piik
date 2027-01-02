@@ -1,26 +1,31 @@
-// The build's hashed files can also come from a mirror, such as assets.piik.tv for a release. The external shell's loader
-// (asset-loader.ts) commits to the mirror only after the browser proved it enforces the import map's integrity and
-// the mirror answered, and then sets __PIIK_ASSETS__. Without it every file comes from the page's own origin.
+// The external shell sets __PIIK_ASSETS__ when it chooses a verified mirror.
+// Without it, assets come from the page's own origin.
 
 declare global {
   interface Window {
     /** The mirror the loader committed to, digests, and declared raw WASM byte caps; absent on same-origin. */
     __PIIK_ASSETS__?: {
       base: string;
+      entry: string;
       integrity: Readonly<Record<string, string>>;
       wasmSizes?: Readonly<Record<string, number>>;
     };
     /** The loader is still choosing where the entry comes from, so index.html leaves its failure panel to it. */
     __piikBooting?: boolean;
-    /** The first page, or its failure, has rendered: the loader stops watching the mirror. */
+    /** While starting from the mirror, retry once on the page's own origin. */
+    __piikRetryEntry?: () => void;
+    /** The first page, or its failure, has rendered. */
     __piikBootReady?: () => void;
     /** index.html's failure panel, for a page that cannot start. */
-    __piikShowEntryFailure?: () => void;
+    __piikShowEntryFailure?: (wait?: "loading" | "slow") => void;
   }
 }
 
-/** Set when the mirror failed in this tab: the tab then keeps to the page's own copy and later loads lose no time. */
+/** A failed build key, optionally prefixed for one origin load in this tab. */
 export const MIRROR_FAILED_KEY = "piik:asset-fallback";
+// A new server supplies a digest. Older servers include the URL in the tab key.
+const shareable = (entry: string) => /^[\w-]{43}$/.test(entry);
+const RELOAD_ONCE = "!";
 /**
  * The longest silence a working connection shows before its next bytes: a lossy phone link's retransmission backoff
  * reaches a few seconds. A mirror quieter than this has stalled; a slow one keeps sending and is never cut off.
@@ -57,18 +62,41 @@ export function externalAssetTarget(url: string): { url: string; integrity: stri
 
 /**
  * Whether this tab may use the mirror: it has not failed here, and the tab can remember if it does. Without that
- * memory a reload after a stall would only meet the mirror again, so such a tab keeps to the page's own copy.
+ * memory an automatic reload could return to the same failed mirror.
  */
-export function mirrorUsable(): boolean {
+export function mirrorUsable(entry: string): boolean {
   try {
-    if (sessionStorage.getItem(MIRROR_FAILED_KEY) === "1") return false;
-    sessionStorage.setItem(MIRROR_FAILED_KEY, "0");
-    const writable = sessionStorage.getItem(MIRROR_FAILED_KEY) === "0";
-    sessionStorage.removeItem(MIRROR_FAILED_KEY);
-    return writable;
+    const failed = sessionStorage.getItem(MIRROR_FAILED_KEY);
+    // A rolling deploy may change the key during a reload.
+    // Always finish that one navigation on the origin before trying again.
+    if (failed?.startsWith(RELOAD_ONCE)) {
+      if (failed === RELOAD_ONCE) sessionStorage.removeItem(MIRROR_FAILED_KEY);
+      else sessionStorage.setItem(MIRROR_FAILED_KEY, failed.slice(RELOAD_ONCE.length));
+      return false;
+    }
+    if (failed === entry) return false;
+    const probe = MIRROR_FAILED_KEY + ":probe";
+    sessionStorage.setItem(probe, "1");
+    const writable = sessionStorage.getItem(probe) === "1";
+    sessionStorage.removeItem(probe);
+    if (!writable) return false;
   } catch {
     return false;
   }
+  try {
+    return !shareable(entry) || localStorage.getItem(MIRROR_FAILED_KEY) !== entry;
+  } catch {
+    return true;
+  }
+}
+
+/** A manual retry requests one origin load, even if a different build answers the reload. */
+export function retryFromOrigin(): void {
+  try {
+    const failed = sessionStorage.getItem(MIRROR_FAILED_KEY) ?? "";
+    if (!failed.startsWith(RELOAD_ONCE)) sessionStorage.setItem(MIRROR_FAILED_KEY, RELOAD_ONCE + failed);
+  } catch { /* A user-requested reload is safe even without a loop guard. */ }
+  location.reload();
 }
 
 /**
@@ -76,14 +104,28 @@ export function mirrorUsable(): boolean {
  * left it. Returns false without reloading when the tab cannot remember, as a reload would only meet the mirror again.
  */
 export function leaveMirror(): boolean {
+  const entry = window.__PIIK_ASSETS__?.entry;
+  if (!entry || !rememberMirrorFailure(entry, true)) return false;
+  location.reload();
+  return true;
+}
+
+/** Before any module runs, the page can fall back in place even if storage just became unavailable. */
+export function rememberMirrorFailure(entry: string, reloading = false): boolean {
+  // StorageEvent.url includes the document's query and fragment. Never
+  // broadcast an invitation to another tab by updating shared storage.
   try {
-    sessionStorage.setItem(MIRROR_FAILED_KEY, "1");
-    if (sessionStorage.getItem(MIRROR_FAILED_KEY) !== "1") return false;
+    if (shareable(entry) && location.pathname === "/" && !location.search && !location.hash) {
+      localStorage.setItem(MIRROR_FAILED_KEY, entry);
+    }
+  } catch { /* Shared storage is optional. */ }
+  try {
+    const guard = reloading ? RELOAD_ONCE + entry : entry;
+    sessionStorage.setItem(MIRROR_FAILED_KEY, guard);
+    return sessionStorage.getItem(MIRROR_FAILED_KEY) === guard;
   } catch {
     return false;
   }
-  location.reload();
-  return true;
 }
 
 /**
@@ -133,13 +175,13 @@ async function readVerified(target: { url: string; integrity: string; size: numb
 async function compileResponse(response: Response, signal?: AbortSignal): Promise<WebAssembly.Module> {
   if (!response.ok) throw new Error(`Failed to fetch WASM (${response.status})`);
   signal?.throwIfAborted();
-  try {
-    return await WebAssembly.compileStreaming(response.clone());
-  } catch {
-    signal?.throwIfAborted();
-    // A server that labels the file with another type still serves valid bytes.
-    return await WebAssembly.compile(await response.arrayBuffer());
+  // Stream the response once. Cloning leaves a second copy queued while the
+  // compiler reads the first, even when no fallback is needed.
+  if (WebAssembly.compileStreaming && response.headers.get("Content-Type")?.toLowerCase() === "application/wasm") {
+    return WebAssembly.compileStreaming(response);
   }
+  // A server that labels the file with another type can still serve valid bytes.
+  return WebAssembly.compile(await response.arrayBuffer());
 }
 
 /**

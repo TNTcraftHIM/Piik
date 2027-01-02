@@ -53,13 +53,23 @@ pub(crate) const fn frame_budget_cost(payload_bytes: usize) -> usize {
 struct Client {
     encoder: piik_core::wire_images::SocketEncoder,
     last_state: Option<Utf8Bytes>,
+    output: SocketOutput,
+}
+
+// The channel writer owns snapshot encoding. A stateless liveness reply
+// uses the same physical queue, byte permits and close signal.
+#[derive(Clone)]
+struct SocketOutput {
     budget: Arc<Semaphore>,
+    probes: Arc<Semaphore>,
     events: mpsc::UnboundedSender<EventBatch>,
     close: watch::Sender<bool>,
 }
 
 struct EventBatch {
     frames: Vec<(Utf8Bytes, tokio::sync::OwnedSemaphorePermit)>,
+    // A probe occupies its slot through the write, including shutdown drain.
+    _probe: Option<tokio::sync::OwnedSemaphorePermit>,
     first_reply: Option<(usize, tokio::time::Instant)>,
     room_creation_reply: Option<(usize, Uuid)>,
 }
@@ -79,13 +89,57 @@ impl EventBatch {
     }
 }
 
+impl SocketOutput {
+    fn reserve(&self, bytes: usize) -> Option<tokio::sync::OwnedSemaphorePermit> {
+        let permit = u32::try_from(frame_budget_cost(bytes)).ok()
+            .and_then(|size| self.budget.clone().try_acquire_many_owned(size).ok());
+        if permit.is_none() {
+            log::warn!(target: "piik.domain", "{}", serde_json::json!({
+                "event": "channel_queue_full", "availableBytes": self.budget.available_permits(),
+                "frameBytes": bytes,
+            }));
+            self.budget.close();
+            self.close.send_replace(true);
+        }
+        permit
+    }
+
+    // A slow writer must not accumulate tiny bypass batches. On saturation
+    // the caller leaves this request in the normal ordered path.
+    fn answer_probe(&self, request_id: &str) -> bool {
+        if *self.close.borrow() { return false; }
+        let Ok(slot) = self.probes.clone().try_acquire_owned() else { return false };
+        let request_id = request_id.to_owned();
+        let event = Event::Reply { request_id, room_id: None, result: ReplyResult::Profiles {
+            profiles: Vec::new(), total: 0, next_cursor: None, omitted_avatars: Vec::new(),
+        }};
+        // Request::parse bounds the ID. A reply without a snapshot never uses
+        // the socket's patch or picture baseline.
+        let text = serde_json::to_string(&event).expect("typed empty profile reply");
+        let Some(permit) = self.reserve(text.len()) else { return false };
+        let _ = self.events.send(EventBatch {
+            frames: vec![(text.into(), permit)],
+            _probe: Some(slot),
+            first_reply: None,
+            room_creation_reply: None,
+        });
+        true
+    }
+}
+
 impl Client {
     fn new(events: mpsc::UnboundedSender<EventBatch>, close: watch::Sender<bool>) -> Self {
-        Self { events, close, encoder: Default::default(), last_state: None, budget: Arc::new(Semaphore::new(PENDING_BYTES)) }
+        Self {
+            encoder: Default::default(), last_state: None,
+            output: SocketOutput {
+                events, close, budget: Arc::new(Semaphore::new(PENDING_BYTES)),
+                probes: Arc::new(Semaphore::new(ReadAhead::MAX_FRAMES)),
+            },
+        }
     }
 
     fn is_open(&self) -> bool {
-        !*self.close.borrow()
+        !*self.output.close.borrow()
     }
 
     fn enqueue(&mut self, events: Vec<Event>, create_request: Option<Uuid>, mut shared: Option<&mut BTreeMap<usize, Utf8Bytes>>) {
@@ -101,18 +155,25 @@ impl Client {
                 }
             }
             let is_state = matches!(event, Event::State { .. } | Event::ConversationState { .. });
+            let is_welcome = matches!(event, Event::Welcome { .. } | Event::ConversationWelcome { .. });
             let encoded = match self.encoder.encode(event) {
                 Ok(None) => continue,
                 Ok(Some(text)) if text.len() <= piik_core::wire::CHANNEL_MESSAGE_BYTES => text,
-                _ => {
+                rejected => {
+                    let frame = if is_welcome { "welcome" } else if is_state { "state" } else { "other" };
+                    let reason = if rejected.is_err() { "encode_failed" } else { "oversize" };
+                    log::warn!(target: "piik.domain", "{}", serde_json::json!({
+                        "event": "channel_frame_rejected", "frame": frame, "reason": reason,
+                    }));
                     // Continuing after a lost frame would desynchronize this socket.
-                    self.close.send_replace(true);
+                    self.output.close.send_replace(true);
                     return;
                 }
             };
             let mut text = Utf8Bytes::from(encoded);
             // Unrelated presence changes can leave this recipient's entire view unchanged.
-            // Never replace an earlier state across a different frame or a command reply.
+            // Only adjacent identical state events can coalesce. Stateless
+            // transport probes never affect a channel command's baseline.
             if is_state {
                 // Repeated patches can remove different elements at the same index.
                 let complete = !self.encoder.patches_state();
@@ -130,23 +191,13 @@ impl Client {
             } else {
                 self.last_state = None;
             }
-            let permit = u32::try_from(frame_budget_cost(text.len())).ok()
-                .and_then(|size| self.budget.clone().try_acquire_many_owned(size).ok());
-            let Some(permit) = permit else {
-                log::warn!(target: "piik.domain", "{}", serde_json::json!({
-                    "event": "channel_queue_full", "availableBytes": self.budget.available_permits(),
-                    "frameBytes": text.len(),
-                }));
-                self.budget.close();
-                self.close.send_replace(true);
-                return;
-            };
+            let Some(permit) = self.output.reserve(text.len()) else { return };
             frames.push((text, permit));
         }
         if frames.is_empty() { return; }
         let first_reply = first_reply.map(|index| (index, tokio::time::Instant::now()));
-        let batch = EventBatch { frames, first_reply, room_creation_reply };
-        if self.events.send(batch).is_ok() {
+        let batch = EventBatch { frames, first_reply, room_creation_reply, _probe: None };
+        if self.output.events.send(batch).is_ok() {
             if let Some((_, id)) = room_creation_reply {
                 room_creation_diagnostic("reply_queued", id);
             }
@@ -184,7 +235,90 @@ impl Invitation {
     }
 }
 
+// Identify only the variant. Serializing a command would expose credentials and content.
+fn command_kind(command: &Command) -> &'static str {
+    macro_rules! kinds {
+        ($($kind:ident),*) => {
+            match command {
+                $(Command::$kind { .. } => stringify!($kind),)*
+                Command::Leave => "Leave",
+                Command::Unknown => "Unknown",
+            }
+        };
+    }
+    kinds!(Join, SetAppForwardingLimit, SetProfile, RemovableRooms, Profiles, HideOfflineMember,
+        UpdateDomain, SetRoomCreationPolicy, SetHostingMode, Conversation, ConversationFanout,
+        Browse, FileOffer, ByteBranchRefused, ForwardingAvailable, FileReceive, ObserveFiles,
+        AcceptRoomInstallation, HostRegister, CancelRoomCreation, CreateRoom, AdmitRoom,
+        RevokeRoomRestore, DeleteRoom, HostUnsupported, HostOutput, HostStop, UpdateRoom,
+        EnterRoom, EnterRoomCode, IssueRoomCode, RelayCapacity, RoomInvite, GetRoomInvite,
+        RoomTopology, RevokeRoomAccess, StartWatch, UpdateWatch, SetWatchByteSource,
+        ReportWatchViewing, JoinWatch, StopWatch, Publish, Unpublish, ReconcileScreen,
+        SetScreenDirectLimit, SetTitle, SetPaused, TransferSource, SetHelper, Subscribe,
+        InputRegister, InputPresence, Voice, Signal, LinkState, ScreenCopyChecked,
+        FlowState, RoomDataState)
+}
+
+#[derive(Default)]
+struct TurnTotals {
+    kind: &'static str,
+    count: u64,
+    work: Duration,
+    longest: Duration,
+    publish: Duration,
+}
+
+// One row per distinct command kind, never per request.
+#[derive(Default)]
+struct TurnPressure {
+    kind: &'static str,
+    publish: Duration,
+    waits: [Duration; 3],
+    start_wait: Duration,
+    rows: Vec<TurnTotals>,
+}
+
+impl TurnPressure {
+    fn finish(&mut self, work: Duration) {
+        let kind = self.kind;
+        if kind.is_empty() { return; } // The tick closed this interval.
+        let [_, blocking, lock] = self.waits;
+        self.start_wait += blocking + lock;
+        let row = match self.rows.iter_mut().find(|row| row.kind == kind) {
+            Some(row) => row,
+            None => {
+                self.rows.push(TurnTotals { kind, ..Default::default() });
+                self.rows.last_mut().unwrap()
+            }
+        };
+        row.count += 1;
+        row.work += work;
+        row.longest = row.longest.max(work);
+        row.publish += self.publish;
+    }
+
+    fn close(&mut self, slow: bool) -> Option<Self> {
+        self.kind = "";
+        if slow { return Some(std::mem::take(self)); }
+        self.start_wait = Duration::ZERO;
+        self.rows.clear();
+        None
+    }
+
+    // Called after releasing both the Hub and the permit.
+    fn summary(mut self) -> serde_json::Value {
+        let work: Duration = self.rows.iter().map(|row| row.work).sum();
+        self.rows.sort_unstable_by_key(|row| (std::cmp::Reverse(row.work), row.kind));
+        let busiest: Vec<_> = self.rows.iter().take(3).map(|row| serde_json::json!({
+            "kind": row.kind, "count": row.count, "workMs": row.work.as_millis(),
+            "maxWorkMs": row.longest.as_millis(), "publishMs": row.publish.as_millis(),
+        })).collect();
+        serde_json::json!({"startWaitMs": self.start_wait.as_millis(), "workMs": work.as_millis(), "busiest": busiest})
+    }
+}
+
 struct Hub {
+    pressure: TurnPressure,
     authority: Authority,
     generation: u64,
     launch_tickets: BTreeMap<String, Instant>,
@@ -250,6 +384,7 @@ impl Hub {
             client.encoder = piik_core::wire_images::SocketEncoder::for_join(&request.command);
         }
         use piik_core::Checkpoint;
+        self.pressure.kind = command_kind(&request.command);
         let mut effects = self.storage.handle(&mut self.authority, connection, request, now());
         if let Some(checkpoint) = effects.checkpoint.take() {
             if let Err(error) = self.storage.save_checkpoint(&self.authority, &checkpoint) {
@@ -298,6 +433,7 @@ impl Hub {
     }
 
     fn apply_for(&mut self, effects: Effects, creation: Option<(Uuid, Uuid)>) {
+        let start = Instant::now();
         let mut batches = BTreeMap::<Uuid, Vec<Event>>::new();
         // Commit order is established here. The per-socket byte budget covers
         // queued and in-flight data, so reading never waits for the writer.
@@ -321,9 +457,10 @@ impl Hub {
         }
         for connection in effects.close {
             if let Some(client) = self.clients.remove(&connection) {
-                let _ = client.close.send(true);
+                client.output.close.send_replace(true);
             }
         }
+        self.pressure.publish += start.elapsed();
     }
 
     fn expire(&mut self) {
@@ -567,7 +704,15 @@ async fn drive_ws_writer(
     }
     // A failed write must release the binding without waiting on another write.
     let deadline = close_deadline.unwrap_or_else(|| tokio::time::Instant::now() + WS_SHUTDOWN_DRAIN);
-    send_frame_timeout(&mut writer, Message::Close(None), deadline).await;
+    close_socket(&mut writer, deadline).await;
+}
+
+// A peer Close has already queued its reply. Closing the sink flushes that reply
+// or starts a local close, whereas sending another frame can fail before flushing.
+async fn close_socket(socket: &mut (impl Sink<Message, Error = axum::Error> + Unpin), deadline: tokio::time::Instant) {
+    if tokio::time::timeout_at(deadline, socket.close()).await.is_err() {
+        log_write_timeout("close");
+    }
 }
 
 async fn send_frame(
@@ -828,99 +973,138 @@ async fn next_text(reader: &mut futures_util::stream::SplitStream<WebSocket>) ->
     }
 }
 
-// While a hosted writer is busy, keep reading up to one frame's worth of
-// backlog plus the next whole frame. Bound tiny requests separately.
+// A compact probe with a maximally escaped 128-byte ID still fits in 1 KiB.
+// Bigger requests remain valid, but always wait for the ordinary turn.
+const PROBE_BYTES: usize = 1024;
+
+fn probe_id(request: &Request, bytes: usize) -> Option<&str> {
+    if bytes > PROBE_BYTES { return None; }
+    match &request.command {
+        Command::Profiles { ids: Some(ids), after: None, query: None, .. } if ids.is_empty() =>
+            request.request_id.as_deref(),
+        _ => None,
+    }
+}
+
+// A writer can send several complete projections during one channel turn.
+// Bound raw text, rather than retaining whole decoded projections.
 #[derive(Default)]
 struct ReadAhead {
     frames: VecDeque<String>,
     bytes: usize,
-    leaving: bool,
+    barrier: bool,
 }
 
 impl ReadAhead {
     const MAX_FRAMES: usize = 256;
-
     fn can_read(&self) -> bool {
-        !self.leaving && self.frames.len() < Self::MAX_FRAMES
-            && self.bytes <= piik_core::wire::CHANNEL_MESSAGE_BYTES
+        // The socket may yield one more whole frame across the byte limit.
+        !self.barrier && self.frames.len() < Self::MAX_FRAMES
+            && self.bytes < piik_core::wire::CHANNEL_MESSAGE_BYTES
     }
 
     fn pop(&mut self) -> Option<Utf8Bytes> {
         let text = self.frames.pop_front()?;
         self.bytes -= text.len();
+        if self.frames.is_empty() { self.barrier = false; }
         Some(text.into())
     }
 
-    fn queue_or_probe(&mut self, text: Utf8Bytes) -> Option<Request> {
-        if let Ok(request) = Request::parse(&text) {
-            if request.request_id.is_some() && matches!(&request.command,
-                Command::Profiles { ids: Some(ids), after: None, query: None } if ids.is_empty())
-            {
-                return Some(request);
+    fn receive(&mut self, text: Utf8Bytes, output: &SocketOutput) {
+        if text.len() <= PROBE_BYTES {
+            if let Ok(request) = Request::parse(&text) {
+                if let Some(id) = probe_id(&request, text.len()) {
+                    if output.answer_probe(id) { return; }
+                }
+                self.barrier = matches!(request.command, Command::Leave);
             }
-            // Nothing can overtake Leave, even behind several room writes.
-            self.leaving = matches!(request.command, Command::Leave);
+        } else {
+            // Skip large nested values without building a second projection.
+            // Defer ambiguous tags (including duplicates) to the wire parser.
+            #[derive(serde::Deserialize)]
+            struct Header { r#type: String }
+            self.barrier = serde_json::from_str::<Header>(&text)
+                .map_or(true, |header| header.r#type == "leave");
         }
         // A short frame can share a much larger socket buffer. Copy just its
         // text into the budget. Malformed requests also get their reply in order.
         self.bytes += text.len();
         self.frames.push_back(text.as_str().to_owned());
-        None
     }
 }
 
 async fn read_commands(
     state: &Domain, connection: Uuid, mut reader: futures_util::stream::SplitStream<WebSocket>,
+    output: &SocketOutput, mut joined: bool,
 ) {
     let mut pending = ReadAhead::default();
+    let mut eof = false;
+    let writer_closed = output.events.closed();
+    tokio::pin!(writer_closed);
     loop {
+        if *output.close.borrow() { return; }
         let text = match pending.pop() {
             Some(text) => text,
-            None => match next_text(&mut reader).await {
-                Some(text) => text,
-                None => return,
+            None if eof => return,
+            None => tokio::select! {
+                _ = &mut writer_closed => return,
+                next = next_text(&mut reader) => match next {
+                    Some(text) => text,
+                    None => return,
+                },
             },
         };
-        let request = match Request::parse(&text) {
-            Ok(request) => request,
-            Err((request_id, code)) => {
-                state.turn(move |hub| hub.send(connection, Event::completion(
+        let bytes = text.len();
+        let request = Request::parse(&text);
+        drop(text);
+        if joined {
+            if let Some(id) = request.as_ref().ok().and_then(|r| probe_id(r, bytes)) {
+                if output.answer_probe(id) { continue; }
+            }
+        }
+        let command = request.as_ref().ok().map(|r| &r.command);
+        let leaving = matches!(command, Some(Command::Leave));
+        let room_wait = matches!(command, Some(Command::CreateRoom { .. } | Command::DeleteRoom { .. }));
+        if eof && room_wait { return; }
+        let read_ahead = joined && !leaving;
+        // Only one ordered operation may commit at a time. The connection
+        // check needs neither a directory read nor a turn on the writer.
+        let work = async {
+            match request {
+                // A storage failure may leave this socket available for another Join.
+                Ok(request) if !joined => {
+                    joined = state.turn(move |hub| {
+                        hub.request(connection, request);
+                        hub.authority.session_for_connection(connection).is_some()
+                    }).await;
+                }
+                Ok(request) => dispatch_request(state, connection, request).await,
+                Err((request_id, code)) => state.turn(move |hub| hub.send(connection, Event::completion(
                     request_id, None, ReplyResult::Error { code: code.into() },
-                ))).await;
-                continue;
+                ))).await,
             }
         };
-        drop(text);
-        if !matches!(request.command, Command::CreateRoom { .. } | Command::DeleteRoom { .. }) {
-            dispatch_request(state, connection, request).await;
-            continue;
-        }
-        // Keep one ordered operation in flight. The writer owns settlement
-        // after handoff. Earlier waits can be abandoned on disconnect.
-        let work = dispatch_request(state, connection, request);
         tokio::pin!(work);
         loop {
+            if *output.close.borrow() { return; }
             tokio::select! {
                 biased;
+                // After reading Close the next write can fail. That must not
+                // cancel ordinary commands that preceded Close on this socket.
+                _ = &mut writer_closed, if !eof => return,
                 () = &mut work => break,
-                next = next_text(&mut reader), if pending.can_read() => {
-                    let Some(text) = next else { return };
-                    if let Some(probe) = pending.queue_or_probe(text) {
-                        // Both may be queued on the same fair semaphore. Keep polling the
-                        // room operation so it can take and release an earlier permit.
-                        let reply = state.turn(move |hub| hub.request(connection, probe));
-                        tokio::pin!(reply);
-                        tokio::select! {
-                            () = &mut work => {
-                                reply.await;
-                                break;
-                            }
-                            () = &mut reply => {}
-                        }
+                next = next_text(&mut reader), if read_ahead && !eof && pending.can_read() => {
+                    match next {
+                        Some(text) => pending.receive(text, output),
+                        // Room admission is cancellable until handoff. Ordinary
+                        // commands already read still commit in socket order.
+                        None if room_wait => return,
+                        None => eof = true,
                     }
                 }
             }
         }
+        if leaving { return; }
     }
 }
 
@@ -937,6 +1121,10 @@ async fn session(mut socket: WebSocket, state: Domain, local_entry: bool) {
     };
     let text = match first {
         Ok(Some(Ok(Message::Text(text)))) => text,
+        Ok(Some(Ok(Message::Close(_)))) => {
+            close_socket(&mut socket, tokio::time::Instant::now() + WS_SHUTDOWN_DRAIN).await;
+            return;
+        }
         _ => return,
     };
     let parsed = Request::parse_first(&text);
@@ -951,10 +1139,9 @@ async fn session(mut socket: WebSocket, state: Domain, local_entry: bool) {
     let connection = Uuid::new_v4();
     let (events, queue) = mpsc::unbounded_channel();
     let (close, closing) = watch::channel(false);
-    let close_writer = close.clone();
     let client = Client::new(events, close);
-    let budget = client.budget.clone();
-    let generation = state.turn(move |hub| {
+    let output = client.output.clone();
+    let admission = state.turn(move |hub| {
         if *domain_closing.borrow() {
             return None;
         }
@@ -964,9 +1151,9 @@ async fn session(mut socket: WebSocket, state: Domain, local_entry: bool) {
         let generation = hub.generation;
         hub.clients.insert(connection, client);
         hub.request(connection, request);
-        Some(generation)
+        Some((generation, hub.authority.session_for_connection(connection).is_some()))
     }).await;
-    let Some(generation) = generation else { return };
+    let Some((generation, joined)) = admission else { return };
     let (writer, reader) = socket.split();
     {
         // Only this task writes to the socket. A slow peer must still be able to send HostOutput.
@@ -974,21 +1161,16 @@ async fn session(mut socket: WebSocket, state: Domain, local_entry: bool) {
             writer,
             queue,
             closing,
-            budget,
+            output.budget.clone(),
         )));
-        let reading = read_commands(&state, connection, reader);
-        tokio::pin!(writing, reading);
-        tokio::select! {
-            _ = &mut writing => {},
-            _ = &mut reading => {
-                let _ = close_writer.send(true);
-                let _ = writing.await;
-            }
-        }
+        read_commands(&state, connection, reader, &output, joined).await;
+        output.close.send_replace(true);
+        let _ = writing.await;
     }
     let closing = state.closing.clone();
     state.turn(move |hub| {
         if hub.generation != generation { return; }
+        hub.pressure.kind = "disconnect";
         hub.clients.remove(&connection);
         // close_clients seals every outbound queue under this same lock.
         // Only queued frames can drain while the domain retires.
@@ -1007,15 +1189,25 @@ fn now() -> u64 {
 }
 
 impl Domain {
-    // Each socket commits its commands in order. Only an empty profile probe can bypass a room wait.
+    // Each socket commits its commands in order. Stateless probes take no turn.
     // Reserve the single writer asynchronously, before using a blocking thread.
     // The job owns its permit through storage and publication, even if its caller leaves.
     async fn turn<T: Send + 'static>(&self, work: impl FnOnce(&mut Hub) -> T + Send + 'static) -> T {
+        let queued = Instant::now();
         let permit = self.turns.clone().acquire_owned().await.expect("domain writer open");
+        let acquired = Instant::now();
         let hub = self.hub.clone();
         self.tasks.spawn_blocking(move || {
             let _permit = permit;
-            work(&mut hub.lock().unwrap())
+            let dispatched = Instant::now();
+            let mut hub = hub.lock().unwrap();
+            let start = Instant::now();
+            hub.pressure.waits = [acquired - queued, dispatched - acquired, start - dispatched];
+            hub.pressure.kind = "other";
+            hub.pressure.publish = Duration::ZERO;
+            let result = work(&mut hub);
+            hub.pressure.finish(start.elapsed());
+            result
         }).await.expect("domain turn")
     }
 
@@ -1105,6 +1297,7 @@ impl Domain {
         let (identity, published_identity) = watch::channel(authority.identity());
         Ok(Domain {
             hub: Arc::new(Mutex::new(Hub {
+                pressure: TurnPressure::default(),
                 authority,
                 generation: 0,
                 launch_tickets: BTreeMap::new(),
@@ -1230,7 +1423,7 @@ impl Domain {
             hub.identity.send_replace(next_identity);
             hub.launch_tickets.clear();
             for client in std::mem::take(&mut hub.clients).into_values() {
-                client.close.send_replace(true);
+                client.output.close.send_replace(true);
             }
             Ok(next_identity.0)
         }).await
@@ -1393,17 +1586,20 @@ impl Domain {
                     hub.expire();
                     let processing = start.elapsed();
                     // Payload permits include in-flight frames. Sample only on a missed tick.
-                    (delay + processing >= period).then(|| {
+                    hub.pressure.close(delay + processing >= period).map(|interval| {
                         let bytes = hub.clients.values()
-                            .map(|client| PENDING_BYTES.saturating_sub(client.budget.available_permits()) as u64)
+                            .map(|client| PENDING_BYTES.saturating_sub(client.output.budget.available_permits()) as u64)
                             .sum::<u64>();
-                        (hub.clients.len(), bytes, delay - wake, processing)
+                        (hub.clients.len(), bytes, delay - wake, processing, interval)
                     })
                 }).await;
-                if let Some((clients, pending, wait, processing)) = pressure {
+                if let Some((clients, pending, wait, processing, interval)) = pressure {
+                    let [permit, blocking, lock] = interval.waits;
                     log::warn!(target: "piik.domain", "{}", serde_json::json!({
                         "event": "slow_channel_tick", "wakeDelayMs": wake.as_millis(),
                         "turnWaitMs": wait.as_millis(), "expireMs": processing.as_millis(),
+                        "permitWaitMs": permit.as_millis(), "blockingWaitMs": blocking.as_millis(),
+                        "lockWaitMs": lock.as_millis(), "previousTurns": interval.summary(),
                         "pendingBytes": pending,
                         "connections": clients,
                     }));
@@ -1435,7 +1631,9 @@ impl Domain {
             closing.send_replace(true);
             hub.room_commands = None;
             for client in hub.clients.values() {
-                let _ = client.close.send(true);
+                // The writer may already have exited while the reader drains
+                // accepted commands. Seal admission even with no subscribers.
+                client.output.close.send_replace(true);
             }
         }).await;
     }
@@ -1453,6 +1651,37 @@ mod tests {
         RoomState, StoredRoomHost,
     };
     use serde_json::json;
+
+    #[test]
+    fn slow_tick_reports_prior_work_without_counting_permit_wait_or_expiry() {
+        let mut p = TurnPressure::default();
+        let ms = Duration::from_millis;
+        p.kind = "other";
+        p.finish(ms(900));
+        let capacity = p.rows.capacity();
+        assert!(p.close(false).is_none());
+        p.finish(ms(700));
+        assert!(p.rows.is_empty() && p.rows.capacity() == capacity);
+
+        let request = Request::parse(r#"{"type":"profiles","ids":[],"requestId":"private"}"#).unwrap();
+        p.waits = [ms(500), ms(5), ms(2)];
+        for (kind, time) in [(command_kind(&request.command), 70), ("disconnect", 100),
+            ("other", 40), ("Join", 50), ("Profiles", 80)] {
+            p.kind = kind;
+            p.publish = ms(4);
+            p.finish(ms(time));
+        }
+        p.waits = [ms(800), ms(120), ms(45)];
+        let interval = p.close(true).unwrap();
+        p.finish(ms(1200));
+        assert!(p.rows.is_empty());
+        assert_eq!(interval.waits, [ms(800), ms(120), ms(45)]);
+        assert_eq!(interval.summary(), json!({"startWaitMs":35,"workMs":340,"busiest":[
+            {"kind":"Profiles","count":2,"workMs":150,"maxWorkMs":80,"publishMs":8},
+            {"kind":"disconnect","count":1,"workMs":100,"maxWorkMs":100,"publishMs":4},
+            {"kind":"Join","count":1,"workMs":50,"maxWorkMs":50,"publishMs":4}
+        ]}));
+    }
 
     #[tokio::test]
     async fn generated_owner_key_persists_and_launch_tickets_follow_restore() {
@@ -1532,6 +1761,7 @@ mod tests {
         let (events, mut receiver) = mpsc::unbounded_channel();
         let identity = authority.identity();
         let mut hub = Hub {
+            pressure: TurnPressure::default(),
             _directory_owner: None,
             authority,
             generation: 0,

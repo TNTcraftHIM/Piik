@@ -651,10 +651,10 @@ export class WatchPlayer {
     if (!playback.paused && needsPlay && !this.blocked) patch.paused = false;
     // Rejoining while this patch is pending invalidates its clock alignment.
     this.alignedPlayback = playback;
-    // A buffered host seek can also wait for its first decoded picture. Let the running clock
+    // Both the initial seek and a buffered host seek can wait for decoding. Let the running clock
     // tolerate that wait, but keep a subsequent slider step distinct.
     if (patch.position !== undefined && this.video && !playback.paused &&
-      (seekChanged && buffered || !prior && !explicit && state.paused && !ready && buffered === false))
+      (seekChanged && buffered || !prior && !explicit && state.paused && buffered !== null && (!ready || buffered)))
       this.stall = "starting";
     else if (patch.position !== undefined && !positionCommand && buffered !== false) this.stall = { position: patch.position };
     else if (wait && holdsEnough && !displaced) this.stall = null;

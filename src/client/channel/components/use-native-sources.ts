@@ -4,7 +4,7 @@ import type { NativeCaptureSources } from "../app-link";
 import type { ChannelController } from "../types";
 
 /** `refresh` is the state of asking again for a list still shown. */
-export type NativeSources = Exclude<NativeSourceList, { kind: "ready" }> | ({ kind: "ready"; refresh?: "running" | "failed" } & NativeCaptureSources);
+export type NativeSources = Exclude<NativeSourceList, { kind: "ready" }> | ({ kind: "ready"; refresh?: "running" | "failed" | "workerMissing" } & NativeCaptureSources);
 
 const loading: NativeSources = { kind: "loading" };
 
@@ -38,7 +38,8 @@ export function useNativeSources({ appConnected, nativeSources }: Pick<ChannelCo
       }
       const code = error instanceof Error ? error.message : "";
       setAnswer(previous => code === "app_disconnected" || code === "app_context_changed" ? { kind: "unavailable" }
-        : previous?.kind === "ready" ? { ...previous, refresh: "failed" } : { kind: "failed", error: code });
+        : previous?.kind === "ready" ? { ...previous, refresh: code === "capture_worker_executable_missing" ? "workerMissing" : "failed" }
+        : { kind: "failed", error: code });
     });
   }, [nativeSources, settings]);
   useEffect(() => {

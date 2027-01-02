@@ -134,7 +134,13 @@ fn cached_member_and_credential_lookups_follow_the_replacement_commit() {
 fn startup_and_pages_leave_unreferenced_members_on_disk() {
     let path = std::env::temp_dir().join(format!("piik-cold-{}.sqlite", Uuid::new_v4()));
     let mut saved = Authority::new("owner".into(), vec![]).unwrap().export_backup();
-    saved.state.users = (1..=1024).map(user).collect();
+    saved.state.users = (1..=1024).map(|n| {
+        let mut row = user(n);
+        if matches!(n, 1 | 5 | 502 | 1024) {
+            row.avatar = Some("data:image/png;base64,iVBORw0KGgo=".into());
+        }
+        row
+    }).collect();
     let mut warm = saved.clone().into_authority(vec![]).unwrap();
     {
         let mut db = DomainStorage::open(&path).unwrap();
@@ -152,16 +158,29 @@ fn startup_and_pages_leave_unreferenced_members_on_disk() {
     let full = saved.clone().into_authority(vec![]).unwrap();
     for (ids, mut after, query) in [
         (None, None, None), (None, Some(Uuid::from_u128(498)), Some(" CAFÉ ")),
-        (Some(vec![id, Uuid::from_u128(5), id, Uuid::new_v4()]), None, None),
+        (Some(vec![id, Uuid::from_u128(5), Uuid::from_u128(2), id, Uuid::new_v4()]), None, None),
         (Some(vec![]), None, None),
     ] {
         loop {
-            let expected = full.channel.identity.profiles(ids.as_deref(), after, query, None, None).unwrap();
-            let req = request(json!({"type":"profiles","requestId":"page","ids":ids,"after":after,"query":query}));
-            let fx = db.handle(&mut site, socket, req, 1);
-            let [(_, Event::Reply { result: ReplyResult::Profiles { profiles, total, next_cursor }, .. })] =
+            let expected = full.channel.identity.profiles(ids.as_deref(), after, query, None, None, None).unwrap();
+            let mut body = json!({"type":"profiles","requestId":"page","ids":ids,"after":after,"query":query});
+            let fx = db.handle(&mut site, socket, request(body.clone()), 1);
+            let [(_, Event::Reply { result: ReplyResult::Profiles { profiles, total, next_cursor, omitted_avatars }, .. })] =
                 fx.events.as_slice() else { panic!("missing page") };
+            assert!(omitted_avatars.is_empty());
             assert_eq!(json!((profiles, total, next_cursor)), json!(expected));
+            assert_eq!(site.channel.identity.users.len(), 1);
+
+            body["omitAvatars"] = json!(true);
+            let slim = db.handle(&mut site, socket, request(body), 1);
+            let [(_, Event::Reply { result, .. })] = slim.events.as_slice() else { panic!("missing page") };
+            let mut rows = profiles.clone();
+            let omitted: Vec<_> = rows.iter_mut().filter_map(|p| p.avatar.take().map(|_| p.id)).collect();
+            let mut expected = json!({"type":"profiles","profiles":rows,"total":total,"nextCursor":next_cursor});
+            if !omitted.is_empty() {
+                expected["omittedAvatars"] = json!(omitted);
+            }
+            assert_eq!(json!(result), expected);
             assert_eq!(site.channel.identity.users.len(), 1);
             after = *next_cursor;
             if after.is_none() { break; }
@@ -190,6 +209,31 @@ fn directory_indexes_seek_by_digest_and_page_cursor() {
 }
 
 #[test]
+fn cold_profile_preserves_the_avatar_and_checks_both_sources_of_stored_users() {
+    let mut row = user(1);
+    row.avatar = Some("data:image/png;base64,iVBORw0KGgo=".into());
+    let mut hot = crate::identity::Identity::new(String::new());
+    hot.restore_users(Uuid::max(), vec![row.clone()]).unwrap();
+    let db = DomainStorage::open(Path::new(":memory:")).unwrap();
+    let cold = crate::identity::Identity::new(String::new());
+    let ids = [row.id];
+    let read = |row: &StoredUser| {
+        db.connection.execute("INSERT OR REPLACE INTO domain_user(body) VALUES(?1)",
+            [serde_json::to_string(row).unwrap()]).unwrap();
+        cold.profiles(Some(&ids), None, None, None, Some(&db), None)
+    };
+    let expected = hot.profiles(Some(&ids), None, None, None, None, None).unwrap();
+    assert_eq!(json!(read(&row).unwrap()), json!(expected));
+    row.avatar = Some("data:image/png;base64,AAAA".into());
+    assert!(matches!(read(&row), Err("storage_failed")));
+    assert!(matches!(cold.profiles(Some(&ids), None, None, None, Some(&db), Some(&mut Vec::new())), Err("storage_failed")));
+    assert_eq!(hot.restore_users(Uuid::max(), vec![row.clone()]), Err("invalid_state"));
+    row.avatar = None;
+    row.name = " padded ".into();
+    assert!(matches!(read(&row), Err("storage_failed")));
+}
+
+#[test]
 fn cold_row_is_validated_when_used_and_missing_creator_blocks_open() {
     let mut db = DomainStorage::open(Path::new(":memory:")).unwrap();
     let mut saved = Authority::new("owner".into(), vec![]).unwrap().export_backup();
@@ -204,7 +248,7 @@ fn cold_row_is_validated_when_used_and_missing_creator_blocks_open() {
         DomainStorage::read_directory(&db.connection)?.unwrap(), vec![]);
     let site = open().unwrap();
     assert!(!site.channel.identity.knows(&id));
-    let profiles = |ids| site.channel.identity.profiles(ids, None, None, None, Some(&db));
+    let profiles = |ids| site.channel.identity.profiles(ids, None, None, None, Some(&db), None);
     assert_eq!(profiles(None).unwrap().0.len(), crate::PROFILE_PAGE_SIZE);
     assert!(matches!(profiles(Some(&[id])), Err("storage_failed")));
     assert!(db.user_for_credential("63").is_err());
@@ -259,6 +303,9 @@ fn scoped_offline_grants_live_only_while_a_manager_view_references_them() {
     site.set_room_creation_policy(RoomCreationPolicy::InviteOnly);
     site.set_room_scoped_presence(true);
     let (visitor, _, id, _) = login(&mut db, &mut site, "Visitor", None);
+    db.handle(&mut site, visitor, request(json!({
+        "type":"set_profile","requestId":"picture","avatar":"data:image/png;base64,iVBORw0KGgo="
+    })), 0);
     db.handle(&mut site, visitor, request(json!({"type":"leave"})), 1);
     let (writer, session, _, _) = login(&mut db, &mut site, "Writer", None);
     let (other, outsider, _, _) = login(&mut db, &mut site, "Other", None);
@@ -287,6 +334,15 @@ fn scoped_offline_grants_live_only_while_a_manager_view_references_them() {
         if profiles.iter().any(|profile| profile.id == id)));
     let fx = db.handle(&mut site, other, page, 2);
     assert!(matches!(fx.events.as_slice(), [(_, Event::Reply { result: ReplyResult::Profiles { total: 1, .. }, .. })]));
+    for (socket, visible) in [(writer, true), (other, false)] {
+        let req = request(json!({"type":"profiles","requestId":"scoped","omitAvatars":true}));
+        let fx = db.handle(&mut site, socket, req, 2);
+        let [(_, Event::Reply { result: ReplyResult::Profiles { profiles, omitted_avatars, .. }, .. })] =
+            fx.events.as_slice() else { panic!("missing scoped page") };
+        assert_eq!(profiles.iter().any(|p| p.id == id), visible);
+        assert!(profiles.iter().all(|p| p.avatar.is_none()));
+        assert_eq!(*omitted_avatars, if visible { vec![id] } else { vec![] });
+    }
     site.channel.stop_host(&summary.id, session, binding, 3).unwrap();
     assert!(!site.channel.identity.users.contains_key(&id));
     assert!(site.channel.identity.summary(&id).is_none());

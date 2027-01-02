@@ -65,6 +65,7 @@ pub struct Channel {
     pub(crate) room_creation_policy: RoomCreationPolicy,
     // When the channel's room-code budget will be full again.
     room_code_full_at: u64,
+    last_room_code_miss: Option<Uuid>,
     ask_unnamed_member_name: bool,
     restorable_rooms: BTreeMap<String, Uuid>,
     pub(crate) pending_room_deletions: BTreeMap<String, Uuid>,
@@ -164,12 +165,11 @@ pub(crate) struct HostAcceptance {
     pub deletion: Option<(Uuid, RoomReply)>,
 }
 
-#[derive(Clone, Copy)]
 pub(crate) enum HostSync {
     All,
     Endpoint(Uuid),
     ConnectionRetired(Uuid),
-    Retired,
+    Retired(BTreeSet<String>),
 }
 
 #[derive(Debug, Default, PartialEq, Eq)]
@@ -200,6 +200,7 @@ pub struct Outcome {
 pub(crate) struct Retirement {
     pub replies: Vec<RetiredRoomReply>,
     pub recipients: Option<BTreeSet<Uuid>>,
+    pub sync: BTreeSet<String>,
 }
 
 struct ByteBranch<'a> {
@@ -419,6 +420,7 @@ impl Channel {
             room_writer: None,
             room_creation_policy: RoomCreationPolicy::default(),
             room_code_full_at: 0,
+            last_room_code_miss: None,
             ask_unnamed_member_name: false,
             restorable_rooms: BTreeMap::new(),
             pending_room_deletions: BTreeMap::new(),
@@ -510,6 +512,7 @@ impl Channel {
                 let previous = self.identity.sessions[&session_id].helper_session_id;
                 if previous != helper_session_id {
                     let scoped = self.can_scope_presence();
+                    let mut covered = BTreeSet::new();
                     let mut users = BTreeSet::new();
                     if scoped {
                         users.insert(user_id);
@@ -519,6 +522,8 @@ impl Channel {
                                 || room.directory_sessions().any(|&id| id == session_id)
                                 || self.tracks_endpoint(room, endpoint)
                             {
+                                // Pruning an old helper view can change this room during reconciliation.
+                                covered.insert(room.summary().id.clone());
                                 users.extend(self.directory_users(room));
                             }
                         }
@@ -536,7 +541,7 @@ impl Channel {
                             }
                         }
                         plan = ScopePlan::Scoped {
-                            covered: BTreeSet::new(),
+                            covered,
                             users,
                             sessions: BTreeSet::new(),
                         };
@@ -978,10 +983,13 @@ impl Channel {
             page.helper_session_id = None;
             retiring.get_mut(&helper).unwrap().1 = true;
         }
-        let replies = ids.iter().flat_map(|id| self.retire_session(*id, retiring[id].1)).collect();
+        let mut sync = BTreeSet::new();
+        let replies = ids.iter().flat_map(|id| self.retire_session(*id, retiring[id].1, &mut sync)).collect();
         let recipients = if scoped {
-            self.reconcile_scoped(now, &rooms).map(|pairs| {
-                for endpoint in pairs.into_iter().flat_map(|(a, b)| [a, b]) {
+            // A retiring helper can change grants outside its own rooms.
+            let mut sessions = BTreeSet::new();
+            self.scoped_changes(now, &rooms, None, None, Some(&mut sessions)).map(|pairs| {
+                for endpoint in pairs.into_iter().flat_map(|(a, b)| [a, b]).chain(sessions) {
                     if let Some(session) = self.identity.sessions.get(&endpoint) {
                         users.insert(session.user_id);
                     }
@@ -993,19 +1001,21 @@ impl Channel {
             None
         };
         self.release_members();
-        Retirement { replies, recipients }
+        Retirement { replies, recipients, sync }
     }
 
-    fn retire_session(&mut self, session_id: Uuid, was_helper: bool) -> Vec<RetiredRoomReply> {
+    fn retire_session(&mut self, session_id: Uuid, was_helper: bool, sync: &mut BTreeSet<String>) -> Vec<RetiredRoomReply> {
         let removed = self.identity.retire_session(session_id);
         self.input_registrations.remove(&session_id);
         // Explicit leave retires a connected session. Only disconnected sessions expire.
         let reason = if removed.connection.is_some() { OfflineReason::Stopped } else { OfflineReason::Expired };
         let unlinked = was_helper || removed.helper_session_id.is_some();
         let mut replies = Vec::new();
-        self.remote.retain(|_, room| {
+        self.remote.retain(|id, room| {
             if room.reserved_by(session_id) { return false; }
-            replies.extend(room.retire_session(session_id, unlinked.then_some(removed.user_id), reason));
+            if room.retire_session(session_id, removed.user_id, unlinked, reason, &mut replies) {
+                sync.insert(id.clone());
+            }
             true
         });
         replies
@@ -1235,6 +1245,7 @@ impl Channel {
         self.room_writer = None;
         self.room_creation_policy = header.room_creation_policy;
         self.room_code_full_at = 0;
+        self.last_room_code_miss = None;
         self.ask_unnamed_member_name = header.ask_unnamed_member_name;
         self.directory_version = self.directory_version.saturating_add(1);
         self.restorable_rooms = header.restorable_rooms;
@@ -1313,16 +1324,19 @@ impl Channel {
         if code.len() != 6 || !code.bytes().all(|b| b.is_ascii_digit()) {
             return Err("room_access_required");
         }
-        // Check before resolving. Only a miss or collision consumes a slot,
-        // so friends using the right code can all join at once.
+        // Check before resolving so a limited caller learns nothing about hidden rooms.
+        // Leave the last lookup for someone other than the member who spent the previous one.
+        let user = self.identity.sessions[&context.session_id].user_id;
+        let reserve = u64::from(self.last_room_code_miss == Some(user));
         let debt = self.room_code_full_at.saturating_sub(context.now);
-        if debt > (ROOM_CODE_MISSES - 1) * ROOM_CODE_REFILL_MS {
+        if debt > (ROOM_CODE_MISSES - 1 - reserve) * ROOM_CODE_REFILL_MS {
             return Err("rate_limited");
         }
         let number = code.parse().map_err(|_| "room_access_required")?;
         let (id, digest) = match self.resolve_room_code(number) {
             Ok(found) => found,
             Err(error) => {
+                self.last_room_code_miss = Some(user);
                 self.room_code_full_at = self.room_code_full_at.max(context.now)
                     .saturating_add(ROOM_CODE_REFILL_MS);
                 return Err(error);
@@ -2178,14 +2192,14 @@ impl Channel {
     }
 
     pub(crate) fn sync_hosts(&mut self, cause: HostSync, invalidate_projection: bool, now: u64) -> Vec<(Uuid, Event)> {
-        let ids: Vec<_> = self.remote.iter().filter(|(_, room)| {
+        let ids: Vec<_> = self.remote.iter().filter(|(room_id, room)| {
             if !Self::host_online(&self.identity, room) { return false; }
             if !self.room_scoped_presence() || !room.hidden_private() { return true; }
             match cause {
                 HostSync::All => true,
                 HostSync::Endpoint(id) | HostSync::ConnectionRetired(id) =>
                     self.tracks_endpoint(room, &self.identity.sessions[&id]),
-                HostSync::Retired => room.binding().is_some_and(Binding::retirement_needs_sync),
+                HostSync::Retired(ref rooms) => rooms.contains(*room_id),
             }
         }).map(|(id, _)| id.clone()).collect();
         ids.into_iter()
@@ -2286,11 +2300,21 @@ impl Channel {
         let room = &self.remote[id];
         if !binding.routes_covered_by(output.revision)
             || binding.lost_confirmation(output.revision, projection, &self.transports, &self.identity)
-            || binding.predates_departure(output.revision)
-                && projection.views.keys().chain(&projection.relay_session_ids)
-                    .any(|s| !self.identity.sessions.contains_key(s))
         {
             return Ok(self.finish_host_output(id, output.revision, output.reply, false));
+        }
+        if binding.predates_departure(output.revision)
+            && projection.views.keys().chain(&projection.relay_session_ids)
+                .any(|s| !self.identity.sessions.contains_key(s))
+        {
+            // A turn issued under an earlier presence policy can first reveal a
+            // departed reader. Only a later Sync guarantees another projection.
+            let repair = binding.needs_departure_repair(output.revision);
+            let mut accepted = self.finish_host_output(id, output.revision, output.reply, false);
+            if repair {
+                accepted.repair_input = Some(self.host_input(id, HostAction::Sync, now)?);
+            }
+            return Ok(accepted);
         }
         if room.installation != Some(projection.history_lineage)
             || projection.last_message_seq > crate::history::MAX_HISTORY_SEQ
@@ -2406,7 +2430,6 @@ impl Channel {
                 }
             }
         }
-        let confirmed: BTreeSet<_> = self.transports.confirmed_pairs(&self.identity).collect();
         let mut watch_trees: BTreeMap<_, BTreeMap<_, _>> = BTreeMap::new();
         let mut file_trees = BTreeMap::new();
         for (recipient, view) in &projection.views {
@@ -2547,21 +2570,16 @@ impl Channel {
         }
         // A room may finish planning a confirmed path after another room reports its loss.
         // Validate its lineage and grants, then retire it before publishing the projection.
-        let retired: BTreeSet<_> = self
-            .transports
-            .failures()
-            .filter(|edge| {
-                crate::transport::DiscoveryEdge::current(edge.endpoints, &self.identity).as_ref()
-                    == Some(edge)
-                    && !self.transports.has_pair(edge.endpoints)
-                    && !binding.pair_failed(edge.endpoints)
-            })
-            .map(|edge| edge.endpoints)
-            .collect();
+        let mut retired = BTreeSet::new();
         // Signaling can reconnect while the same admitted transport continues delivering.
-        let current_pair = |parent: Uuid, child: Uuid| {
+        let mut current_pair = |parent: Uuid, child: Uuid| {
             let pair = pair(parent, child);
-            (confirmed.contains(&pair) || retired.contains(&pair), self.transports.has_pair(pair))
+            let admitted = self.transports.has_pair(pair);
+            let lost = !admitted && !binding.pair_failed(pair)
+                && crate::transport::DiscoveryEdge::current(pair, &self.identity)
+                    .is_some_and(|current| self.transports.rejected(&current));
+            if lost { retired.insert(pair); }
+            (self.transports.is_confirmed(pair, &self.identity) || lost, admitted)
         };
         let local_helpers = projection.local_helpers();
         let previous_view =
@@ -2638,25 +2656,13 @@ impl Channel {
                 return Err("invalid_room_projection");
             }
         }
-        let mut flow_ids = BTreeSet::new();
-        for (other_id, other) in &self.remote {
-            if other_id == id { continue; }
-            let Some(other) = other.projection() else { continue };
-            if !publications.is_empty() && other.publications.iter().any(|p| publications.contains_key(&p.id)) {
-                return Err("invalid_room_projection");
-            }
-            flow_ids.extend(other.flows.iter().map(|flow| flow.id));
-        }
-        let previous: BTreeMap<_, _> = room
-            .projection()
-            .into_iter()
-            .flat_map(|projection| &projection.flows)
-            .map(|flow| (flow.id, flow))
-            .collect();
+        let others = self.remote.iter()
+            .filter(|(other_id, _)| other_id.as_str() != id)
+            .filter_map(|(_, other)| other.projection());
         let consumers = projection.media_receivers(policy, &local_helpers);
         let empty = BTreeSet::new();
         let transit = |id| projection.views.get(&id).is_some_and(|v| v.transit_endpoint.is_some());
-        media_proof::validate(&projection.flows, &publications, &previous, flow_ids, |flow, retained| {
+        media_proof::validate(&projection.flows, &publications, room.projection(), others, |flow, retained| {
             let (confirmed_or_retired, admitted) = current_pair(flow.sender, flow.receiver);
             (confirmed_or_retired || admitted && retained)
                 && publications.get(&flow.publication_id).is_some_and(|p| {
@@ -2727,6 +2733,7 @@ impl Channel {
         let room = self.remote.get_mut(id).unwrap();
         room.binding_mut().unwrap().unadmitted = unadmitted;
         let previous_scope = room.pair_sessions(service_endpoint, None);
+        let previous_pairs = self.transports.confirmed_in(&self.identity, &previous_scope);
         let summary_changed = room.summary() != &output.projection.summary;
         let previous = room.apply_output(output.revision, output.projection, hidden_private.then_some(&self.identity));
         let change = previous.map_or(HostStateChange::All, |previous| {
@@ -2759,12 +2766,9 @@ impl Channel {
         // A room output can grant access to an already confirmed pair in another room.
         let current_scope = self.remote[id]
             .pair_sessions(self.service_transit, None);
-        let previous_pairs = confirmed.iter().copied()
-            .filter(|(a, b)| previous_scope.contains(a) && previous_scope.contains(b));
-        let current_pairs = self.transports.confirmed_pairs(&self.identity)
-            .filter(|(a, b)| current_scope.contains(a) && current_scope.contains(b));
-        let graph_changed = previous_pairs.ne(current_pairs);
-        if invalidated || graph_changed || refresh_members {
+        if invalidated || refresh_members
+            || previous_pairs != self.transports.confirmed_in(&self.identity, &current_scope)
+        {
             // This synchronous turn preserves the live binding; Sync needs no reply slot.
             accepted.repair_input = Some(self.host_input(id, HostAction::Sync, now)
                 .expect("the accepted host output retains its live binding"));
@@ -2793,7 +2797,7 @@ impl Channel {
             }
             _ => None,
         };
-        let Some(changed_pairs) = self.scoped_changes(now, &BTreeSet::new(), None, room_users) else {
+        let Some(changed_pairs) = self.scoped_changes(now, &BTreeSet::new(), None, room_users, None) else {
             return HostStateChange::All;
         };
         // A peer pair is visible only to its endpoints.
@@ -2813,20 +2817,24 @@ impl Channel {
         change
     }
 
-    // A shared plan or a view outside the covered audience requires a full broadcast.
-    // Pair changes affect their endpoints.
+    // A presence update carries users only. A change to shared forwarding
+    // requires a wider refresh unless the caller can also address sessions.
     fn reconcile_scoped(&mut self, now: u64, covered: &BTreeSet<String>) -> Option<BTreeSet<(Uuid, Uuid)>> {
-        self.scoped_changes(now, covered, None, None)
+        self.scoped_changes(now, covered, None, None, None)
     }
 
     fn scoped_changes(
         &mut self, now: u64, covered: &BTreeSet<String>, recovery: Option<&mut Recovery>,
-        room_users: Option<&mut BTreeSet<Uuid>>,
+        room_users: Option<&mut BTreeSet<Uuid>>, sessions: Option<&mut BTreeSet<Uuid>>,
     ) -> Option<BTreeSet<(Uuid, Uuid)>> {
         let service = self.service_transit;
         let groups = self.shared_forwarding.clone();
         let (changed, unscoped) = self.reconcile_tracking(now, Some(covered), recovery, room_users);
-        (self.service_transit == service && self.shared_forwarding == groups && !unscoped).then_some(changed)
+        if unscoped || self.service_transit != service { return None; }
+        if self.shared_forwarding != groups {
+            self.shared_forwarding.extend_scope(&groups, sessions?, self.remote.values(), &self.transports);
+        }
+        Some(changed)
     }
 
     fn scope_reconciled(
@@ -2837,7 +2845,7 @@ impl Channel {
         mut sessions: BTreeSet<Uuid>,
         recovery: Option<&mut Recovery>,
     ) -> BroadcastScope {
-        let Some(changed_pairs) = self.scoped_changes(now, covered, recovery, None) else {
+        let Some(changed_pairs) = self.scoped_changes(now, covered, recovery, None, Some(&mut sessions)) else {
             return BroadcastScope::All;
         };
         for (a, b) in changed_pairs {
@@ -3279,7 +3287,6 @@ impl Channel {
                     if let Some((binding, projection)) =
                         room.projected_binding().filter(|_| snapshot.room.reads())
                     {
-                        snapshot.room.delivery = Some(binding.delivery());
                         if snapshot.room.available && binding.routes_current() {
                             snapshot.room.service_relay = self.service_relay(projection, session_id);
                         }

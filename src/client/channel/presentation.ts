@@ -7,7 +7,7 @@ import type { WatchPlayer } from "./watch-playback";
 import { can } from "./protocol";
 import { roomCreationPolicyFor } from "./room-creation";
 import { cannotReceiveVideoCodec, VIDEO_CODEC_NAMES } from "../webrtc/video-codec";
-import type { ChannelView, ReceiveStage } from "./types";
+import type { ChannelController, ChannelView, ReceiveStage } from "./types";
 import type { NativePreparation } from "./app-link";
 import type { ScreenPlaybackError } from "../media/viewer-playback";
 
@@ -333,7 +333,8 @@ export interface ParticipantActivity {
   sendingFiles: boolean;
   receivingFiles: boolean;
 }
-interface LocalWatchPresentation {
+interface LocalWatchPresentation extends Partial<Pick<ChannelController,
+  "receiveStage" | "screenPlaybackError" | "ownedScreens" | "localScreens" | "screenUnwatchPending">> {
   sessionId: string | null;
   watchPlayers: ReadonlyMap<string, Pick<WatchPlayer, "blocked" | "waitingForPicture" | "hasUsablePicture" | "error">>;
 }
@@ -366,6 +367,22 @@ function watchViewers(watch: WatchActivity, local?: LocalWatchPresentation) {
   });
 }
 
+/** The room keeps a route failure until the replacement's decode report
+ *  arrives. Only this receiver sees its selected input before that round trip.
+ *  Keep the wire snapshot intact for routing and for every other endpoint. */
+function screenViewers(screen: ChannelPublication, subscriptions: readonly string[], local?: LocalWatchPresentation) {
+  const { audience, id } = screen;
+  if (!local?.sessionId || !local.receiveStage || screen.paused || screen.returning
+    || local.ownedScreens?.has(id) || local.localScreens?.has(id) || !subscriptions.includes(id)) return audience;
+  const viewer = audience.find(entry => entry.sessionId === local.sessionId);
+  if (!viewer || viewer.waitingReason || (viewer.state !== "failed" && viewer.state !== "preparing")
+    || local.screenUnwatchPending?.(id)) return audience;
+  const picture = pictureState({ paused: screen.paused, deliveryFailed: viewer.state === "failed",
+    playbackError: local.screenPlaybackError?.(id), stage: local.receiveStage(id) });
+  const state = picture === "playing" ? "active" : picture === "redelivering" || picture === "interrupted" ? "preparing" : viewer.state;
+  return state === viewer.state ? audience : audience.map(entry => entry === viewer ? { ...entry, state } : entry);
+}
+
 function takesViewingPriority(next: ParticipantViewing, current?: ParticipantViewing): boolean {
   return current === undefined || viewingAppearance[next].rank > viewingAppearance[current].rank;
 }
@@ -393,8 +410,10 @@ export function pictureState({ paused, playbackError, deliveryFailed, videoUnava
   if (paused) return "paused";
   // An explicit video failure keeps its lease. Its connected peer is not a new delivery attempt.
   if (playbackError !== undefined || videoUnavailable || unsupportedCodec) return "playbackFailed";
+  // The writer can still report the failed route while the selected input proves its replacement.
+  if (stage?.step === "ready") return stage.interrupted ? "interrupted" : "playing";
   if (deliveryFailed) return stage?.step === "connecting" || stage?.step === "connected" ? "redelivering" : "noRoute";
-  return stage?.step !== "ready" ? "waiting" : stage.interrupted ? "interrupted" : "playing";
+  return "waiting";
 }
 
 /** The navigation row describes this endpoint. A person's row can combine several endpoints. */
@@ -405,7 +424,7 @@ export function roomSessionViewing(screens: readonly ChannelPublication[], watch
   let result: ParticipantViewing | undefined;
   for (const screen of screens) {
     if (!subscriptions.includes(screen.id)) continue;
-    const viewer = screen.audience.find(entry => entry.sessionId === sessionId);
+    const viewer = screenViewers(screen, subscriptions, local).find(entry => entry.sessionId === sessionId);
     if (!viewer) continue;
     const viewing = screenAudienceViewing(viewer.state);
     if (takesViewingPriority(viewing, result)) result = viewing;
@@ -494,7 +513,7 @@ function roomActivities(state: ChannelSnapshot, roomId: string, local?: LocalWat
   for (const publication of state.publications) {
     if (publication.roomId !== roomId || publication.kind !== "screen") continue;
     person(publication.userId).sharing = true;
-    view(publication, publication.audience);
+    view(publication, screenViewers(publication, state.subscriptions, local));
     for (const viewer of publication.audience) {
       const row = viewer.controlling && endpoint(viewer.sessionId);
       if (row) row.controlling = true;
@@ -548,11 +567,11 @@ export function watchAudience(state: ChannelSnapshot, activity: WatchActivity, p
 }
 
 export function screenAudience(state: ChannelSnapshot, publication: ChannelPublication, profiles: ReadonlyMap<string, ChannelUser> = new Map(),
-  preparation: readonly import("./app-link").NativePreparation[] = []) {
+  preparation: readonly NativePreparation[] = [], local?: LocalWatchPresentation) {
   const attempts = new Map(preparation.filter(attempt => attempt.roomId === publication.roomId
     && attempt.publicationId === publication.id && attempt.direction === "send" )
      .map(attempt => [attempt.peerId, attempt.state]));
-  return sourceAudience(state, publication, publication.audience, profiles, attempts);
+  return sourceAudience(state, publication, screenViewers(publication, state.subscriptions, local), profiles, attempts);
 }
 
 /** The voices this session receives in the rooms it talks in, including while it does not listen there. */

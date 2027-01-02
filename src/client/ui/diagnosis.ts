@@ -65,11 +65,16 @@ export interface ChannelDiagnosis {
   topic: ChannelHelpTopic;
 }
 
-export type AppConnectionIssue = "unavailable" | "app_channel_unreachable" | AppCompatibilityIssue;
+type AppHandshakeIssue = "app_channel_unreachable" | "owner_mismatch";
+export type AppConnectionIssue = "unavailable" | AppHandshakeIssue | AppCompatibilityIssue;
 export type AppConnectionState = "idle" | "waking" | "discovering" | "busy" | "approval" | "approving" | "ready" | AppConnectionIssue;
 
+export function isAppHandshakeIssue(code: string | null): code is AppHandshakeIssue {
+  return code === "app_channel_unreachable" || code === "owner_mismatch";
+}
+
 export function isAppConnectionIssue(state: string | null): state is AppConnectionIssue {
-  return state === "unavailable" || state === "app_channel_unreachable" || state === "domain_update_required" || state === "app-update" || state === "site-update";
+  return state === "unavailable" || isAppHandshakeIssue(state) || state === "domain_update_required" || state === "app-update" || state === "site-update";
 }
 type ChannelFact =
   | { area: "app"; state: AppConnectionState }
@@ -83,6 +88,7 @@ export function diagnoseChannelFact(fact: ChannelFact): ChannelDiagnosis | null 
     switch (fact.state) {
       case "approval": return { message: "client.connect.found", next: "client.connect.open", topic: "app" };
       case "unavailable": return { message: "client.connect.unavailable", topic: "appConnection" };
+      case "owner_mismatch": return { message: "channel.error.ownerMismatch", topic: "appConnection" };
       case "app_channel_unreachable":
       case "domain_update_required":
       case "app-update":

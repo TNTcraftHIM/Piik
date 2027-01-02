@@ -36,7 +36,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 
 final class AppWebView implements AutoCloseable {
-  private static final int WEB_MEDIA = 41;
   @SuppressWarnings("deprecation")
   private static final int LEGACY_FULLSCREEN_UI_FLAGS = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
       | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
@@ -60,8 +59,8 @@ final class AppWebView implements AutoCloseable {
   private ValueCallback<Uri[]> chooser;
   private Page permissionOwner;
   private PermissionRequest permission;
+  private int androidPermissionRequest = -1;
   private AlertDialog mediaPrompt;
-  private boolean androidPermissionPending;
   private AlertDialog tlsError;
   private boolean closed;
 
@@ -98,6 +97,7 @@ final class AppWebView implements AutoCloseable {
       view.addJavascriptInterface(new Object(), "piikAndroidPickerHandoff");
       view.addJavascriptInterface(new Object(), "piikAndroidLauncher");
       view.addJavascriptInterface(new Object(), "piikAndroidLauncherSettings");
+      view.addJavascriptInterface(new Object(), "piikOpenInBrowser");
       // Appearance sync only: validates "light" / "dark" and updates the active window chrome.
       view.addJavascriptInterface(new AppearanceBridge(this), "piikAndroidAppearance");
       view.setWebViewClient(new Navigation(this));
@@ -315,25 +315,6 @@ final class AppWebView implements AutoCloseable {
     return new Uri.Builder().scheme(scheme).encodedAuthority(host + (port < 0 ? "" : ":" + port)).build();
   }
 
-  private void openBrowser(Uri target) {
-    try {
-      activity.startActivity(new Intent(Intent.ACTION_VIEW, target)
-          .addCategory(Intent.CATEGORY_BROWSABLE));
-    } catch (ActivityNotFoundException ignored) {
-      new AlertDialog.Builder(activity).setMessage(NativeStrings.of(activity).getText(R.string.no_browser))
-          .setPositiveButton(android.R.string.ok, null).show();
-    }
-  }
-
-  private void openLauncherInBrowser(String current) {
-    AppRuntimeService service = AppRuntimeService.instance;
-    if (current == null || service == null || service.runtime == null) return;
-    // Only the live local launcher may leave the WebView. Never forward page parameters.
-    String launcher = service.runtime.entryURL();
-    String page = Uri.parse(current).buildUpon().clearQuery().fragment(null).build().toString();
-    if (page.equals(launcher) || page.equals(launcher + "/")) openBrowser(Uri.parse(launcher));
-  }
-
   private void dispatchPiikIntent(Uri uri, boolean gesture) {
     String value = uri.toString();
     if ("intent".equals(uri.getScheme())) {
@@ -398,7 +379,10 @@ final class AppWebView implements AutoCloseable {
           view.loadUrl(target);
         }
       } else if (uri.toString().equals("piik://open-browser")) {
-        if (request.hasGesture()) openLauncherInBrowser(view.getUrl());
+        if (!closed && !paused && activity.isVisibleFor(runtime) && request.hasGesture() && !request.isRedirect()) {
+          String target = runtime.browserPage(view.getUrl());
+          if (target != null) activity.openBrowser(Uri.parse(target));
+        }
       } else if ("intent".equals(uri.getScheme()) || "piik".equals(uri.getScheme())) {
         dispatchPiikIntent(uri, request.hasGesture());
       }
@@ -438,7 +422,7 @@ final class AppWebView implements AutoCloseable {
           .setNegativeButton(android.R.string.cancel, null)
           .setPositiveButton(NativeStrings.of(activity).getText(R.string.webview_open_browser), (dialog, button) -> {
             if (page != active()) return;
-            openBrowser(target);
+            activity.openBrowser(target);
           })
           .create();
       tlsError.setOnDismissListener(dialog -> tlsError = null);
@@ -541,7 +525,7 @@ final class AppWebView implements AutoCloseable {
 
     @Override
     public void onPermissionRequest(PermissionRequest request) {
-      if (page != active() || permission != null || androidPermissionPending
+      if (page != active() || permission != null
           || !activity.hasWindowFocus() || !sameOrigin(page, request)) {
         request.deny();
         return;
@@ -556,9 +540,11 @@ final class AppWebView implements AutoCloseable {
       mediaPrompt = new AlertDialog.Builder(activity)
           .setMessage(NativeStrings.of(activity).getString(mediaPromptText(androidPermissions),
               origin(request.getOrigin()).toString()))
-          .setNegativeButton(android.R.string.cancel, (dialog, button) -> finishPermission(false))
-          .setPositiveButton(NativeStrings.of(activity).getText(R.string.webview_allow), (dialog, button) -> grantAndroidPermissions(androidPermissions))
-          .setOnCancelListener(dialog -> finishPermission(false))
+          .setNegativeButton(android.R.string.cancel, (dialog, button) -> { if (permission == request) finishPermission(false); })
+          .setPositiveButton(NativeStrings.of(activity).getText(R.string.webview_allow), (dialog, button) -> {
+            if (permission == request) grantAndroidPermissions(androidPermissions);
+          })
+          .setOnCancelListener(dialog -> { if (permission == request) finishPermission(false); })
           .create();
       mediaPrompt.show();
     }
@@ -600,15 +586,18 @@ final class AppWebView implements AutoCloseable {
     if (missing.length == 0) {
       finishPermission(true);
     } else {
-      androidPermissionPending = true;
-      activity.requestPermissions(missing, WEB_MEDIA);
+      int code = activity.nextWebMediaRequest();
+      androidPermissionRequest = code;
+      try {
+        activity.requestPermissions(missing, code);
+      } catch (RuntimeException unavailable) {
+        if (androidPermissionRequest == code) finishPermission(false);
+      }
     }
   }
 
   void onRequestPermissionsResult(int request) {
-    if (request != WEB_MEDIA) return;
-    androidPermissionPending = false;
-    if (permission == null) return;
+    if (permission == null || androidPermissionRequest != request) return;
     String[] required = androidPermissions(permission);
     finishPermission(required != null && Arrays.stream(required)
         .allMatch(name -> activity.checkSelfPermission(name) == PackageManager.PERMISSION_GRANTED));
@@ -641,6 +630,7 @@ final class AppWebView implements AutoCloseable {
   }
 
   private void clearPermission() {
+    androidPermissionRequest = -1;
     permission = null;
     permissionOwner = null;
     AlertDialog dialog = mediaPrompt;

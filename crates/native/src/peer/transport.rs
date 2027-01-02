@@ -305,6 +305,7 @@ pub(crate) struct Runtime {
 }
 #[derive(Clone)]
 pub(crate) struct Transport {
+    pub(super) negotiation_needed: Arc<AtomicBool>,
     initial_candidates: Weak<()>,
     trickle: Weak<Mutex<Option<String>>>,
     shared_v4: Option<Weak<UdpIo>>,
@@ -319,6 +320,7 @@ pub(super) fn external_close_gate() -> (Transport, impl std::future::Future<Outp
     let (tx, mut rx) = mpsc::channel(1);
     let (pair, instance) = (Uuid::new_v4(), Uuid::new_v4());
     let transport = Transport {
+        negotiation_needed: Default::default(),
         initial_candidates: Weak::new(), trickle: Weak::new(), shared_v4: None,
         pair, turn_possible: false, instance, tx,
     };
@@ -538,9 +540,13 @@ struct VideoOutputState {
 }
 
 impl Outgoing {
-    fn sample_video(&self, pair: Uuid, output: Uuid, rid: Option<Rid>, retired: bool) {
+    fn sample_video(
+        &self, pair: Uuid, output: Uuid, rid: Option<Rid>, retired: bool,
+        send_window: Option<crate::diagnostics::VideoSendWindow>,
+    ) {
         let video = self.video_outputs.get(rid.as_deref().unwrap_or(""));
         crate::diagnostics::video_admission(crate::diagnostics::VideoAdmission {
+            send_window,
             pair,
             output,
             rid,
@@ -1423,6 +1429,7 @@ impl Runtime {
         let initial_candidates = Arc::new(());
         let trickle = Arc::new(Mutex::new(None));
         let handle = Transport {
+            negotiation_needed: Default::default(),
             trickle: Arc::downgrade(&trickle),
             initial_candidates: Arc::downgrade(&initial_candidates),
             turn_possible: urls.iter().any(|url| url.is_turn),
@@ -2137,7 +2144,7 @@ impl Transport {
             if e.outputs.values().any(|o| !o.retired && o.mid.is_none())
                 || e.channels.values().any(|c| c.id.is_none())
             {
-                e.emit(Event::Negotiate(e.handle.pair));
+                e.request_negotiation();
             }
             let mut floors = FloorTracks::default();
             let mut supplies = Vec::new();
@@ -2167,7 +2174,7 @@ impl Transport {
                 e.end_receive_track(supply.mid);
                 e.prune_stats();
             }
-            e.emit(Event::Negotiate(e.handle.pair));
+            e.request_negotiation();
             Ok(true)
         }).await
     }
@@ -2185,7 +2192,7 @@ impl Transport {
             }
             if changed {
                 e.prune_stats();
-                e.emit(Event::Negotiate(e.handle.pair));
+                e.request_negotiation();
             }
             Ok(())
         }).await
@@ -2307,7 +2314,7 @@ impl Transport {
                     closed,
                 },
             );
-            e.emit(Event::Negotiate(e.handle.pair));
+            e.request_negotiation();
             Ok(())
         })
         .await?;
@@ -2390,7 +2397,7 @@ impl Transport {
                     waiting: HashSet::new(),
                 },
             );
-            e.emit(Event::Negotiate(e.handle.pair));
+            e.request_negotiation();
             Ok((rx, writable, stream))
         })
         .await
@@ -2489,7 +2496,7 @@ impl Transport {
                 if !out.retired && out.kind == MediaKind::Video {
                     for rid in &out.rids {
                         let count = out.video_outputs.get(rid).map_or(0, |video| video.frames);
-                        out.sample_video(e.handle.pair, id, (!rid.is_empty()).then(|| Rid::from(rid.as_str())), true);
+                        out.sample_video(e.handle.pair, id, (!rid.is_empty()).then(|| Rid::from(rid.as_str())), true, None);
                         crate::diagnostics::video_output_retired(e.handle.pair, id, rid, count, out.since.elapsed());
                     }
                 }
@@ -2515,7 +2522,7 @@ impl Transport {
                 }
             }
             e.prune_stats();
-            e.emit(Event::Negotiate(e.handle.pair));
+            e.request_negotiation();
             Ok(())
         })
         .await
@@ -2680,7 +2687,7 @@ impl Transport {
                 let video = out.video_outputs.entry(rid).or_default();
                 let submitted = write(Instant::now());
                 video.submitted_h264_idrs.record(
-                    &actual_codec.mime_type, keyframe.unwrap_or(false), dimensions, submitted.au_payload_bytes,
+                    &actual_codec.mime_type, keyframe.unwrap_or(false), dimensions, submitted.au_payload_bytes, submitted.elapsed_ms,
                 );
                 video.codec = Some(actual_codec);
                 video.frames += 1;
@@ -3311,6 +3318,14 @@ impl Engine {
             }
         }
     }
+    // The driver reads the latest desired channels and tracks, not each edit.
+    // Keep the request on this transport instance even if the event queue is full.
+    fn request_negotiation(&self) {
+        if !self.events.local() && !self.handle.negotiation_needed.swap(true, Ordering::AcqRel) {
+            self.bandwidth_changed.notify_one();
+        }
+    }
+
     fn emit(&mut self, event: Event) -> bool {
         #[cfg(not(target_os = "android"))]
         if matches!(
@@ -3674,16 +3689,14 @@ impl Engine {
                         .unwrap_or(&out.codec)
                         .clone();
                     let video_output = (out.kind == MediaKind::Video).then(|| {
-                        let video = video
+                        video
                             .map(|video| VideoOutput {
                                 frames: video.frames,
                                 dimensions: video.last_submitted.and_then(|sample| sample.last_known_dimensions),
                                 encoder: video.feed.as_ref().and_then(|feed| feed.upgrade())
                                     .and_then(|feed| feed.implementation()),
                             })
-                            .unwrap_or_default();
-                        out.sample_video(self.handle.pair, *id, stats.rid, false);
-                        video
+                            .unwrap_or_default()
                     });
                     let key = (stats.mid, stats.rid);
                     let previous = self.egress_stats.get(&key)
@@ -3697,6 +3710,9 @@ impl Engine {
                                 (stats.timestamp, stats.bytes),
                             )
                         });
+                    if video_output.is_some() {
+                        out.sample_video(self.handle.pair, *id, stats.rid, false, self.video_send_window(out.since, rate));
+                    }
                     let sent = previous.is_some_and(|metric| metric.sent)
                         || rate.is_some_and(|rate| rate.bps > 0);
                     self.egress_stats.insert(key, EgressMetric {
@@ -3979,7 +3995,22 @@ impl Engine {
         }
     }
 
-    fn sender_rates(&self) -> TransportSendRates {
+    fn video_send_window(&self, since: Instant, rate: Option<SendRate>) -> Option<crate::diagnostics::VideoSendWindow> {
+        let rate = rate?;
+        let (window, available_bps) = self.sender_window();
+        if rate.from < since || !rate.within(window?) {
+            return None;
+        }
+        Some(crate::diagnostics::VideoSendWindow {
+            from_elapsed_ms: crate::diagnostics::output_elapsed_ms(since, rate.from),
+            through_elapsed_ms: crate::diagnostics::output_elapsed_ms(since, rate.through),
+            payload_bps: rate.bps,
+            connection_feedback_seen: self.reported,
+            connection_available_bps: available_bps,
+        })
+    }
+
+    fn sender_window(&self) -> (Option<SendRate>, Option<u64>) {
         let connected = self.state.load(Ordering::Acquire) == PeerState::Connected as u8;
         let window = self.send_window.filter(|_| connected);
         // PeerStats owns the current estimate even when TWCC emits no change event.
@@ -3989,6 +4020,11 @@ impl Engine {
             .map(|estimate| estimate.as_f64())
             .filter(|bps| bps.is_finite() && *bps > 0.0)
             .map(|bps| bps as u64);
+        (window, available_bps)
+    }
+
+    fn sender_rates(&self) -> TransportSendRates {
+        let (window, available_bps) = self.sender_window();
         let mut outputs = HashMap::new();
         let mut observed_video = HashSet::new();
         if let Some(window) = window {

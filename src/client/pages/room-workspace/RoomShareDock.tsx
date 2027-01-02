@@ -3,7 +3,7 @@ import { StartShare } from "../../channel/components/ChannelShareControl";
 import { FailedShareRow, ShareRow } from "../../channel/components/ShareRow";
 import { shareWait } from "../../channel/components/ShareWait";
 import { ChannelShareListDisclosure } from "../../channel/components/ShareListDisclosure";
-import type { useWatchSourceDialog } from "../../channel/components/WatchSourceDialog";
+import type { useWatchSourceDialog } from "../../channel/components/use-watch-source-dialog";
 import { externalInputError } from "../../channel/app-link";
 import { compareShareKeys, shareTitleKey, type shareTitles } from "../../channel/presentation";
 import { actionPending, sourceActionKey, type ChannelController, type SourceTarget } from "../../channel/types";

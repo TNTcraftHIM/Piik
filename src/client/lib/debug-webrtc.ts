@@ -32,8 +32,8 @@ function screenHistory(sender: RTCRtpSender) {
 export function interruptScreenProgress(sender: RTCRtpSender) {
   const history = screenSeries.get(sender);
   if (!history) return;
+  // A replacement can keep the RTP row and its last receiver report.
   history.rows.clear();
-  history.latest = undefined;
 }
 
 const count = (value: unknown) => typeof value === "number" && Number.isSafeInteger(value) && value >= 0 ? value : null;
@@ -153,6 +153,15 @@ export function debugScreenProgress(sender: RTCRtpSender, capture: MediaStreamTr
           previousWidth: previous.width, previousHeight: previous.height,
           previousTimestamp: previous.timestamp, previousFramesEncoded: previous.framesEncoded });
       }
+      // Only use receiver reports for this interval and layer. A repeated report can
+      // still describe a prior send even when the local sample clock advances.
+      const remote = !output && !late && row?.remoteId ? report?.get(row.remoteId) : undefined;
+      const after = prior?.readAt ?? history.latest;
+      const feedback = row?.id && Number.isInteger(row.ssrc) && remote?.type === "remote-inbound-rtp" && remote.kind === "video"
+        && remote.id === row.remoteId && remote.localId === row.id && remote.ssrc === row.ssrc
+        && frame.timestamp !== null && nonNegative(remote.timestamp) !== null && remote.timestamp <= frame.timestamp
+        && (after === undefined || remote.timestamp > after) ? remote : undefined;
+      const rtt = nonNegative(feedback?.roundTripTime);
       recentScreenSamples.push({
         ...sample, hidden: globalThis.document?.hidden ?? null,
         focused: globalThis.document?.hasFocus?.() ?? null,
@@ -160,6 +169,7 @@ export function debugScreenProgress(sender: RTCRtpSender, capture: MediaStreamTr
         sourceFrames: count(source?.frames),
         // A shared producer's loopback is not the viewer's outgoing transport.
         framesSent: output ? null : count(row?.framesSent), bytesSent: output ? null : count(row?.bytesSent),
+        rtcpRttMeasurements: count(feedback?.roundTripTimeMeasurements), rtcpRttMs: rtt === null ? null : rtt * 1000,
         framesWritten: count(output?.frames), writerSampleMs: output?.timestamp ?? null,
       });
       if (recentScreenSamples.length > SCREEN_SAMPLE_LIMIT) recentScreenSamples.shift();

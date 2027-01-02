@@ -3,7 +3,7 @@ use super::{
     process::{self, Encoding},
     CaptureClock, EncodingExecution, FrameTiming, Settings, VideoCodec,
 };
-use anyhow::{anyhow, ensure, Result};
+use anyhow::{ensure, Result};
 use std::{
     os::windows::io::{AsRawHandle, FromRawHandle, OwnedHandle},
     sync::{Arc, Mutex, Weak},
@@ -24,6 +24,18 @@ pub(super) struct RawFrame {
     pub color_space: DXGI_COLOR_SPACE_TYPE,
     pub qpc: i64,
 }
+
+/// A stop notification copied from the source thread. Joining that thread
+/// returns the original typed error.
+#[derive(Debug, PartialEq)]
+pub(crate) struct SourceFailure(pub(crate) String);
+
+impl std::fmt::Display for SourceFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
 #[derive(Default)]
 pub(super) struct State {
     pub stop: bool,
@@ -157,7 +169,7 @@ impl Control {
                     return state
                         .failure
                         .as_ref()
-                        .map_or(Ok(()), |error| Err(anyhow!(error.clone())));
+                        .map_or(Ok(()), |error| Err(anyhow::Error::msg(SourceFailure(error.clone()))));
                 }
             }
             stopped.await;
@@ -217,6 +229,9 @@ impl Frames {
     ) -> Result<Encoding> {
         settings.validate()?;
         let mut state = self.shared.state.lock().unwrap();
+        if let Some(error) = &state.failure {
+            return Err(anyhow::Error::msg(SourceFailure(error.clone())));
+        }
         ensure!(!state.stop, "capture stopped");
         state
             .encodings

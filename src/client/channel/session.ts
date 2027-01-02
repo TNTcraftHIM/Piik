@@ -1,4 +1,5 @@
 import { hasPeerTransport } from "../webrtc/availability";
+import { abortable } from "../lib/abort-signal";
 import { ByteDelivery } from "./byte-delivery";
 import { can, watchEntryURL, type ChannelRequest } from "./protocol";
 import { PRODUCT_VERSION } from "./product-version";
@@ -16,7 +17,7 @@ import { ChannelConversation } from "./conversation";
 import { roomHash, selectedRoom } from "./navigation";
 import { historyProfileIds } from "./message-history";
 import { otherViewerCounts, userProfile } from "./presentation";
-import { type ProfileUpdate, type RemovableRoomPage, type ChannelCommand, type ChannelEvent, type ChannelPublication, type ChannelSnapshot, type ChannelTopology, type DomainSettings, type RoomInvitationState, type RoomSettings, type WatchActivity } from "./protocol";
+import { type ProfileUpdate, type RemovableRoomPage, type ChannelCommand, type ChannelEvent, type ChannelPublication, type ChannelSnapshot, type ChannelTopology, type DomainSettings, type RoomSettings, type WatchActivity } from "./protocol";
 import { ChannelAttachments } from "./attachments";
 import { type SourceTarget, messageRemoved, type ChannelAccount, type CaptureOptions, type ChannelView, type OwnerBootstrap } from "./types";
 import { BrowserHosting } from "./browser-hosting";
@@ -167,6 +168,12 @@ export class ChannelSession {
   private readonly profiles = new ChannelProfiles({
     view: () => this.view,
     request: this.request,
+    beforePictures: current => {
+      const timeout = this.viewing.screenStartRemaining();
+      if (!timeout) return;
+      // Expiry only ends the screen's priority. It is not a failed picture read.
+      return this.waitForState(() => !current() || !this.viewing.screenStartRemaining(), undefined, timeout).catch(() => {});
+    },
     socket: () => this.connection.socket,
     historyIds: () => [...this.reading.histories()].flatMap(history => historyProfileIds(history.loaded)),
     patch: patch => this.patch(patch),
@@ -176,7 +183,12 @@ export class ChannelSession {
     closed: () => this.closed,
     media: () => this.media,
     request: this.request,
-    canReplaceAttempt: () => this.canReplaceAttempt(),
+    canRetryJoin: ({ sent, woken }) => {
+      // A restore keeps its admission across a wake. A spent launch cannot be repeated.
+      if (this.ownerBootstrap || this.admission || this.provisionalCreator) return woken && this.canReplaceAttempt();
+      // An anonymous Join may have made an identity that only its Welcome would name.
+      return !sent || sent.identified;
+    },
     connect: () => this.connect(),
     lost: () => {
       this.appLink.retireDefaultAdoption(false);
@@ -186,6 +198,7 @@ export class ChannelSession {
       this.beginRecovery();
     },
     replaced: () => {
+      this.appLink.retireDefaultAdoption(false);
       this.rejectRequests("disconnected");
       this.beginRecovery();
     },
@@ -238,7 +251,7 @@ export class ChannelSession {
   /** A restored identity's admission, which every attempt to connect carries until a Welcome settles it. */
   private admission?: (event: Extract<ChannelEvent, { type: "welcome" }>) => string | undefined;
   private closed = true;
-  private provisionalCreator = false;
+  private provisionalCreator?: string;
   private releaseDebug?: () => void;
   private readonly feedback = new ChannelFeedback({
     view: () => this.view,
@@ -306,10 +319,11 @@ export class ChannelSession {
     action: (key, work) => this.action(key, work),
     background: (key, work, stillWanted) => this.background(key, work, stillWanted),
     pending: key => this.pendingActions.has(key),
-    until: ready => this.waitForState(ready),
+    until: (ready, signal) => this.waitForState(ready, signal, null),
     request: this.request,
     write: command => this.connection.write(command),
     context: () => this.sessionContext(),
+    stale: check => this.abortWhenStale(check),
     stopUnwantedBrowse: roomId => this.reading.stopUnwanted(roomId),
     refused: (roomId, key) => this.onInvitationRefused?.(roomId, key),
     patch: patch => this.patch(patch),
@@ -348,7 +362,7 @@ export class ChannelSession {
     request: this.request,
     requests: () => this.requests,
     stale: check => this.abortWhenStale(check),
-    loadProfiles: ids => this.loadProfiles(ids),
+    loadProfiles: ids => this.profileNames(ids),
     patch: patch => this.patch(patch),
     changed: () => this.patch({}),
   });
@@ -399,7 +413,7 @@ export class ChannelSession {
   });
   private captureLifetime = new AbortController();
   private readonly pendingActions = new Set<string>();
-  private restoringRooms?: { current(): boolean; timer: ReturnType<typeof setTimeout> };
+  private restoringRooms?: { current(): boolean; retry?: boolean; timer?: ReturnType<typeof setTimeout> };
   private readonly stages = new RoomStages({
     view: () => this.view,
     snapshot: () => this.roomSnapshot,
@@ -445,7 +459,7 @@ export class ChannelSession {
     this.connection.send(command);
     this.forwarding.flowReady(command);
   }, (streams, screenInputs) => {
-    this.viewing.clearPlaybackErrors(streams.keys());
+    this.viewing.updateScreenInputs(streams.keys());
     this.patch({ streams, screenInputs });
   },
     (peer, kind, data) => kind === "chunk" ? this.delivery.chunk(peer, data as Uint8Array) : this.delivery.control(peer, data as string),
@@ -488,8 +502,8 @@ export class ChannelSession {
     conversation: () => this.conversation,
     browse: roomId => this.browse(roomId),
     reading: roomId => this.reading.get(roomId)?.ready,
-    allocateRoom: settings => this.roomAdmission.allocate(settings),
-    loadProfiles: ids => this.loadProfiles(ids),
+    allocateRoom: (settings, mode) => this.roomAdmission.allocate(settings, mode),
+    loadProfiles: ids => this.profileNames(ids),
     lifetime: () => this.captureLifetime.signal,
   });
 
@@ -513,6 +527,7 @@ export class ChannelSession {
   };
   queryProfiles = this.profiles.query;
   loadProfiles = this.profiles.load;
+  profileNames = this.profiles.names;
   screenPlaybackError = this.viewing.playbackError;
   sourceSound = this.viewing.sound;
   setSourceSound = this.viewing.setSound;
@@ -533,14 +548,23 @@ export class ChannelSession {
     if (videoCodecMode !== this.view.videoCodecMode) this.patch({ videoCodecMode, encodingExecution: "auto" });
   };
 
+  // Only a fresh guest may create another member by repeating an unanswered Join.
+  private get guestJoinSentAt(): number | undefined {
+    if (!this.ownerBootstrap && !this.admission && !this.provisionalCreator) return this.connection.anonymousJoinSentAt;
+  }
+
   private patch(patch: Partial<Omit<ChannelView, keyof VoicePreferences>>, failedWork?: string): void {
     if ("error" in patch) this.failedWork = failedWork;
     const { browserScreenActive, recoveringShares, endedShareRooms, ownedScreens: stageScreens, pending: stagePending } = this.stages.viewSlice();
     const ownedScreens = new Set([...this.appLink.current?.screens ?? [], ...stageScreens]);
     const nextPending = new Set([...this.pendingActions, ...stagePending]);
+    // Browsing precedes the first page. It must not acquire the history action lock.
+    const browsing = this.reading.initialBrowse;
+    if (browsing && (patch.connection ?? this.view.connection) === "connected") nextPending.add(`browse:${browsing}`);
     if (this.restoringRooms?.current()) {
+      if (this.hosting.restoreFailure) nextPending.add("restore-rooms");
       const channel = this.roomSnapshot?.channel;
-      if (channel?.hostingMode === "lightweight") for (const room of channel.rooms) {
+      if (this.restoringRooms.timer !== undefined && channel?.hostingMode === "lightweight") for (const room of channel.rooms) {
         if (!room.available && room.creatorId === this.view.self?.id) nextPending.add(`reopen:${room.id}`);
       }
     }
@@ -552,11 +576,11 @@ export class ChannelSession {
     for (const publication of (patch.state ?? this.view.state)?.publications ?? []) {
       if (publication.kind === "screen" && this.appLink.isLocalEndpoint(publication.sessionId)) localScreens.add(publication.id);
     }
-    this.viewing.clearPlaybackErrors(localScreens);
+    this.viewing.updateScreenInputs(localScreens);
     const previousRemoteControls = this.view.remoteControls;
     const remoteControls = new Map([...(patch.remoteControls ?? this.view.remoteControls)].filter(([id]) => ownedScreens.has(id)));
     const state = "state" in patch ? patch.state : this.view.state;
-    this.view = { ...this.view, ...patch, ...this.voice.preferences(),
+    this.view = { ...this.view, ...patch, ...this.voice.preferences(), guestJoinSentAt: this.guestJoinSentAt,
       ...this.screens.viewSlice(),
       ...this.viewing.viewSlice(state),
       hostingRestoreFailure: this.hosting.restoreFailure, pending, ...this.chat.viewSlice(), watchPlayers: new Map(this.stages.players()), pendingOwnedWatches: this.watchSharing.pendingOwned(),
@@ -592,7 +616,7 @@ export class ChannelSession {
       const { state, sessionId } = this.view;
       debugSample("channel", "session-snapshot", () => ({
         sessionId, connection: this.view.connection, error: this.view.error, receivedProjection: !!state,
-        socketBufferedBytes: this.connection.socket?.bufferedAmount,
+        socketBufferedBytes: this.connection.socket?.bufferedAmount, awaitingWelcome: this.connection.diagnosticState(),
         retainedWatchPlayers: [...this.stages.players()].flatMap(([activityId, player]) => {
           if (!this.stages.get(player.roomId)?.watchReadmission(player)
             || state?.watchActivities.some(activity => activity.id === activityId)) return [];
@@ -681,6 +705,9 @@ export class ChannelSession {
           const sent = this.connection.write({ type: "join", ...PRODUCT_VERSION, canUsePeerTransport: hasPeerTransport(), canForwardStrictVideo: true, canPatchState: true, canPageRoomRemovals: true,
             name: joinName, ...(joinAvatar ? { avatar: joinAvatar } : {}), credential, ownerKey: sentBootstrap?.key, sessionId: this.view.sessionId ?? undefined });
           if (sent && sentBootstrap?.parameter === "launch") sentBootstrap.launch = "sent";
+          const waiting = sent && current() && this.connection.diagnosticState();
+          if (waiting) debugEvent("channel", "connection-join-sent", { waitedMs: waiting.waitedMs });
+          if (waiting && this.guestJoinSentAt !== undefined) this.patch({});
         } catch (error) {
           if (current()) {
             debugError("channel", "join-initialization-failed", error);
@@ -775,26 +802,7 @@ export class ChannelSession {
       if (readmit) this.readmit();
       this.appLink.syncHelper();
       void this.resumeWatches();
-      const socket = this.connection.socket, current = () => this.connection.socket === socket && this.view.sessionId === event.sessionId && !this.closed;
-      const restored = this.hosting.restore(event.sessionId, current, skipRestoreRoom, this.reading.prioritizedHostRooms());
-      // One directory scan, one opening state. Only a bound writer can still need its first online snapshot.
-      if (event.state.channel.hostingMode === "lightweight") {
-        // A slow sibling must not hide manual entry. Only the opening indicator expires, never the scan.
-        clearTimeout(this.restoringRooms?.timer);
-        const finish = () => {
-          if (this.restoringRooms?.current !== current) return;
-          this.endRestoreWait();
-          if (!current()) return;
-          for (const room of this.roomSnapshot?.channel.rooms ?? []) {
-            if (room.available || room.creatorId !== this.view.self?.id || !this.hosting.syncRemaining(room.id)) continue;
-            void this.action(`reopen:${room.id}`, () => this.online(room.id, current)).catch(() => {});
-          }
-          this.patch({});
-        };
-        this.restoringRooms = { current, timer: setTimeout(finish, roomRequestTimeout) };
-        this.patch({});
-        void restored.then(finish, finish);
-      }
+      void this.restoreRooms(skipRestoreRoom);
       if (resumed) {
         this.connection.resync();
         this.attachments.resume();
@@ -1024,8 +1032,10 @@ export class ChannelSession {
   }
 
   browse = (roomId: string): void => {
+    const previous = this.roomId;
     this.roomId = roomId;
     this.reading.browse(roomId);
+    if (previous !== roomId && this.view.pending.has(`browse:${previous}`)) this.patch({});
     // The room that ended a share or a voice said so while it was away; back on screen, it speaks for itself.
     const room = listedRoom(this.view.state, roomId);
     if (room?.available && !room.unanswered && can(room, "read")) this.dismissEnded(roomId);
@@ -1052,11 +1062,57 @@ export class ChannelSession {
     return this.waitForState(() => !current() || !this.hosting.syncRemaining(roomId) || !this.ownOffline(roomId), undefined, remaining);
   }
 
+  /** One directory scan, one opening state. Only a bound writer can still need its first online snapshot. */
+  private restoreRooms(skipRoom = this.provisionalCreator): Promise<void> {
+    const { state } = this.view, sessionId = this.view.sessionId!, socket = this.connection.socket;
+    const current = () => this.connection.socket === socket && this.view.sessionId === sessionId && !this.closed;
+    const restored = this.hosting.restore(sessionId, current, skipRoom, this.reading.prioritizedHostRooms());
+    if (state?.channel.hostingMode !== "lightweight") return restored;
+    // A slow sibling must not hide manual entry. Only the opening indicator expires, never the scan.
+    clearTimeout(this.restoringRooms?.timer);
+    const finish = (expired: boolean) => {
+      if (this.restoringRooms?.current !== current) return;
+      const { retry, timer } = this.restoringRooms;
+      if (expired) this.restoringRooms.timer = undefined;
+      else this.endRestoreWait();
+      if (!current()) return;
+      if (timer !== undefined) for (const room of this.roomSnapshot?.channel.rooms ?? []) {
+        if (room.available || room.creatorId !== this.view.self?.id || !this.hosting.syncRemaining(room.id)) continue;
+        void this.action(`reopen:${room.id}`, () => this.online(room.id, current)).catch(() => {});
+      }
+      if (!expired && retry && this.hosting.restoreFailure) void this.restoreRooms(skipRoom);
+      else this.patch({});
+    };
+    this.restoringRooms = { current, timer: setTimeout(() => finish(true), roomRequestTimeout) };
+    this.patch({});
+    void restored.then(() => finish(false), () => finish(false));
+    return restored;
+  }
+
+  /** Tries the rooms the last scan could not open again. */
+  restoreHostedRooms = async (): Promise<void> => {
+    if (this.view.connection !== "connected" || this.restoringRooms?.current()) return;
+    await this.restoreRooms();
+  };
+
   reopenRoom = async (roomId: string): Promise<void> => {
-    if (!this.ownOffline(roomId) || this.pendingActions.has(`reopen:${roomId}`)) return;
-    const { sessionId } = this.view, socket = this.connection.socket;
-    const current = () => !this.closed && this.connection.socket === socket && this.view.connection === "connected" && this.view.sessionId === sessionId;
-    const reopening = this.action(`reopen:${roomId}`, () => this.hosting.reopen(roomId, current).then(() => this.online(roomId, current)));
+    if (roomId === this.provisionalCreator || !this.ownOffline(roomId) || this.pendingActions.has(`reopen:${roomId}`)) return;
+    const context = this.sessionContext();
+    const lifetime = this.abortWhenStale(() => {
+      if (this.closed) throw new Error("closed");
+      context();
+    });
+    const current = () => !lifetime.signal.aborted;
+    const reopening = this.action(`reopen:${roomId}`, () =>
+      abortable(this.hosting.reopen(roomId, current), lifetime.signal).then(registered => {
+        // A successful entry may precede the scan's failure. Retry its siblings once, only if needed.
+        if (registered && current()) {
+          if (this.restoringRooms?.current()) this.restoringRooms.retry = true;
+          else if (this.hosting.restoreFailure) void this.restoreHostedRooms();
+        }
+        return this.online(roomId, current);
+      }))
+      .finally(lifetime.dispose);
     this.background(`reopen:${roomId}`, reopening, () => this.roomId === roomId);
     await reopening;
   };
@@ -1149,7 +1205,7 @@ export class ChannelSession {
   exportRoomBackup = this.archives.exportRoomBackup;
   exportRoomCopy = this.archives.exportRoomCopy;
 
-  private waitForState(ready: () => boolean, signal?: AbortSignal, timeout = roomRequestTimeout): Promise<void> {
+  private waitForState(ready: () => boolean, signal?: AbortSignal, timeout: number | null = roomRequestTimeout): Promise<void> {
     if (signal?.aborted) return Promise.reject(signal.reason);
     if (ready()) return Promise.resolve();
     return new Promise((resolve, reject) => {
@@ -1163,7 +1219,7 @@ export class ChannelSession {
       const unsubscribe = this.subscribe(() => {
         if (ready()) finish(); else if (this.closed) finish(new Error("disconnected"));
       });
-      const timer = setTimeout(() => finish(new Error("request_timeout")), Math.ceil(timeout));
+      const timer = timeout === null ? undefined : setTimeout(() => finish(new Error("request_timeout")), Math.ceil(timeout));
       signal?.addEventListener("abort", abort, { once: true });
     });
   }
@@ -1174,7 +1230,7 @@ export class ChannelSession {
    *  none sends the restore again. */
   async admitArchive(identity: ArchivedIdentity): Promise<void> {
     const { domainId, userId, skipRoom } = identity;
-    this.provisionalCreator = !!skipRoom;
+    this.provisionalCreator = skipRoom;
     this.credential = identity.credential;
     this.roomId = "";
     this.ownerBootstrap = identity.ownerKey === undefined ? undefined : { key: identity.ownerKey, restoredOwner: { domainId, userId } };
@@ -1218,7 +1274,7 @@ export class ChannelSession {
   }
 
   commitCreator(): void {
-    this.provisionalCreator = false;
+    this.provisionalCreator = undefined;
     if (stored(credentialKey, this.credential) !== this.credential) this.patch({ error: "backup_identity_not_saved" });
     try { history.replaceState(null, "", location.pathname + location.search); }
     catch { /* The active session already uses the imported account. */ }
@@ -1267,7 +1323,21 @@ export class ChannelSession {
     url.hash = roomHash(roomId, key);
     return url.href;
   }
-  getRoomInvite = async (roomId: string): Promise<RoomInvitationState> => {
+  // A room_invite rotates the key. A reopened card must wait for a submitted creation before reading again.
+  private readonly makingInvitations = new Map<string, Promise<string | null>>();
+  /** The room's current invitation, made here for a room that has none yet. */
+  getRoomInvite = async (roomId: string, signal?: AbortSignal): Promise<string | null> => {
+    const making = this.makingInvitations.get(roomId);
+    if (making) await making.catch(() => {});
+    signal?.throwIfAborted();
+    const create = () => {
+      signal?.throwIfAborted();
+      const pending = this.makingInvitations.get(roomId);
+      if (pending) return pending;
+      const write = this.makeRoomInvite(roomId).finally(() => this.makingInvitations.delete(roomId));
+      this.makingInvitations.set(roomId, write);
+      return write;
+    };
     const localWriter = () => {
       const { state, sessionId, self } = this.view;
       const room = state?.channel.rooms.find(room => room.id === roomId);
@@ -1284,17 +1354,17 @@ export class ChannelSession {
       current();
       const active = localWriter();
       if (active?.host !== writer.host || active.bindingId !== writer.bindingId) throw new Error("stale_room_host");
-      return key ? { state: "available", url: this.roomInvitationURL(roomId, key) } : { state: "missing" };
+      return key ? this.roomInvitationURL(roomId, key) : create();
     }
-    const { invitation } = await this.request({ type: "get_room_invite", roomId });
-    return invitation.state === "available"
-      ? { state: "available", url: this.roomInvitationURL(roomId, invitation.key) } : invitation;
+    const { invitation } = await this.request({ type: "get_room_invite", roomId }, { signal });
+    return invitation.state === "available" ? this.roomInvitationURL(roomId, invitation.key) : create();
   };
-  createRoomInvite = (roomId: string): Promise<string | null> => this.action(`invite:${roomId}`, async () => {
+  private async makeRoomInvite(roomId: string): Promise<string | null> {
     const { key } = await this.request({ type: "room_invite", roomId });
     if (!key) throw new Error("invalid_response");
     return this.roomInvitationURL(roomId, key);
-  });
+  }
+  createRoomInvite = (roomId: string): Promise<string | null> => this.action(`invite:${roomId}`, () => this.makeRoomInvite(roomId));
   revokeRoomAccess = (roomId: string, userId: string): Promise<void> => this.action(`revoke:${roomId}:${userId}`, async () => {
     const admitted = this.roomAdmission.admitted();
     await this.request({ type: "revoke_room_access", roomId, userId });
@@ -1356,6 +1426,7 @@ export class ChannelSession {
   watchMediaChoices = this.watchSharing.mediaChoices;
   setWatchByteSource = this.watchSharing.setByteSource;
   cancelWatchPage = this.viewing.cancelWatchPage;
+  watchSwitching = this.viewing.watchSwitching;
   watchEmbedPreparation = this.viewing.watchEmbedPreparation;
   joinWatch = this.viewing.join;
   leaveWatch = this.viewing.leave;

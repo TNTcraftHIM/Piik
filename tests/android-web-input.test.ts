@@ -26,7 +26,9 @@ vi.mock("../scripts/build-web.mjs", () => ({
   },
 }));
 vi.mock("node:child_process", () => ({
-  execFileSync: (command: string, args: string[], options: { cwd: string }) => {
+  execFileSync: (command: string, args: string[], options: { cwd: string; env?: NodeJS.ProcessEnv }) => {
+    if (command.endsWith("powershell.exe") && options.env?.PIIK_BUILD_ROOTS)
+      return JSON.parse(options.env.PIIK_BUILD_ROOTS).join("\n");
     if (command === "git" && args[0] === "rev-parse" && args[1] === "--show-toplevel") return options.cwd;
     if (command === "git" && args[0] === "rev-parse") return source.revision;
     if (command === "go") return "windows\namd64\n";
@@ -55,7 +57,8 @@ vi.mock("node:child_process", () => ({
       source.frontend = args[args.indexOf("-C") + 1]!;
       output(args[args.indexOf("--file") + 1]!, readFileSync(join(source.frontend, "assets/index-fixture.js"), "utf8"));
     } else if (command === "java") output(join(source.root, "mobile/android/app/build/outputs/apk/debug/app-debug.apk"));
-    else if (command !== "git" && !command.includes("llvm-strip")) throw new Error("Unexpected command: " + command);
+    else if (command.includes("llvm-strip")) output(args[args.indexOf("-o") + 1]!, readFileSync(args.at(-1)!, "utf8"));
+    else if (command !== "git") throw new Error("Unexpected command: " + command);
     return { status: 0 };
   },
 }));

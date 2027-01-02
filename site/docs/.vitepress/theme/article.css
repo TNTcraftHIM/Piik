@@ -22,7 +22,7 @@ html:lang(zh-CN) .VPDoc .vp-doc h1 {
 .VPDoc .vp-doc ol > li { padding: .35em 0 .35em .6em; }
 .VPDoc .vp-doc ol > li::marker { font-weight: 750; color: var(--action-text); }
 .VPDoc .vp-doc details { padding: 0 18px; background: var(--wall); }
-.VPDoc .vp-doc details > summary { margin: 0; padding: 14px 0; line-height: 1.5; }
+.VPDoc .vp-doc details > summary { margin: 0; padding: 14px 0; line-height: 1.5; text-wrap: balance; }
 .VPDoc .vp-doc details[open] { padding-bottom: 16px; }
 .VPDoc .vp-doc details[open] > summary { border-bottom: 1px solid var(--line); }
 .VPDoc .vp-doc img { max-width: 100%; height: auto; }

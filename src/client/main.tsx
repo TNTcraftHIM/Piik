@@ -27,6 +27,14 @@ function unsupportedEnvironment(): StartupRequirement {
   return "updateBrowser";
 }
 
+/** Whether the browser has the popovers the pages rely on. The first versions with them also refuse to hide one that is not shown. */
+function hasPopovers(): boolean {
+  const probe = document.createElement("div");
+  if (typeof probe.showPopover !== "function") return false;
+  probe.popover = "auto";
+  try { probe.hidePopover(); return true; } catch { return false; }
+}
+
 function loadPage(): ComponentType | StartupRequirement | Promise<ComponentType> {
   const notFound = document.querySelector('meta[name="piik-page"][content="not-found"]');
   const launcher = location.pathname === "/app" || location.pathname === "/app/";
@@ -35,7 +43,7 @@ function loadPage(): ComponentType | StartupRequirement | Promise<ComponentType>
   if (!launcher && typeof WebAssembly === "undefined") return "allowWebAssembly";
   if (!launcher && !globalThis.isSecureContext) return "secureAddress";
   // A browser with native popovers also has the dialogs, abort signals and random IDs the pages use.
-  if (typeof HTMLElement.prototype.showPopover !== "function") return unsupportedEnvironment();
+  if (!hasPopovers()) return unsupportedEnvironment();
   return loadSupportedPage(launcher);
 }
 
@@ -55,8 +63,7 @@ async function loadSupportedPage(launcher: boolean): Promise<ComponentType> {
     }
     return (await import("./pages/AppLauncherPage")).AppLauncherPage;
   }
-  // Preload the browser room runtime alongside ChannelPage so a mirror drop or stall on room-host/piik_browser
-  // is still covered by the startup mirror fallback before the page renders and consumes invitation state.
+  // Load both modules before the page consumes the invitation so a failed import can still retry on the origin.
   const [{ ChannelPage }] = await Promise.all([
     import("./pages/ChannelPage"),
     loadRoomHosting(),

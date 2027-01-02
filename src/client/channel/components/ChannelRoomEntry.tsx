@@ -162,6 +162,13 @@ function RoomPasswordForm({ channel, roomId, available, hidden = false, unlisted
   const retry = usePasswordWait();
   const restoreField = useRoomFormFocus(!available || pending);
   const canEnter = available && !pending && !!password;
+  const feedback = channelErrorCopy(error);
+  if (feedback && unlisted && ["room_host_offline", "room_unavailable", "room_not_found", "room_access_required"].includes(feedback.code)) {
+    feedback.message = "room.entry.joinFailed";
+    feedback.diagnosis = { message: feedback.message, topic: "room" };
+  } else if (feedback && error === "room_access_required") {
+    feedback.message = "room.entry.passwordRejected";
+  }
   return <form hidden={hidden} onKeyDownCapture={protectRoomComposition} onSubmit={event => {
     event.preventDefault();
     if (!canEnter || retry.waiting()) return;
@@ -172,8 +179,7 @@ function RoomPasswordForm({ channel, roomId, available, hidden = false, unlisted
     <ChannelAction icon="door" type="submit" primary label={t("room.entry.enter")}
       busy={pending} disabled={!canEnter || retry.waiting()} />
     <div className="c3-password-feedback">
-      <ChannelSettingsError error={error === "room_access_required"
-        ? { ...channelErrorCopy(error)!, message: unlisted ? "room.entry.joinFailed" : "room.entry.passwordRejected" } : error} />
+      <ChannelSettingsError error={feedback} />
       {retry.label && <p role="status">{retry.label}</p>}
     </div>
   </form>;

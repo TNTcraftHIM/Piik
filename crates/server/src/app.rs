@@ -116,6 +116,15 @@ impl WindowNavigation {
         self.latest.lock().unwrap().is_some()
     }
 
+    // Both a launcher selection and a return from the current document
+    // supersede any site check that has not yet dispatched.
+    pub(crate) fn begin_navigation(&self) -> Option<u64> {
+        let mut latest = self.latest.lock().unwrap();
+        let intent = latest.as_mut()?;
+        *intent = intent.wrapping_add(1);
+        Some(*intent)
+    }
+
     pub(crate) fn use_browser(&self) {
         *self.latest.lock().unwrap() = None;
     }
@@ -195,6 +204,54 @@ pub struct Config {
 /// Plain entry for a local launcher. Invitations and auto-start parameters belong to the initial entry only.
 pub(crate) fn launcher_address(port: u16) -> String {
     format!("http://127.0.0.1:{port}/app")
+}
+
+/// The native window supplies its current document. Never forward App activation or owner credentials.
+pub fn browser_page(launcher: &str, current: &str) -> Option<url::Url> {
+    fn public_fields(raw: &str) -> Option<String> {
+        // Preserve the site's query order and encoding, including signed invitation routes.
+        let kept = raw.split('&').filter(|field| {
+            !url::form_urlencoded::parse(field.as_bytes()).next().is_some_and(|(key, _)| {
+                matches!(key.as_ref(), "owner" | "launch" | "piik-app-port" | "piik-preferences"
+                    | "piik-app" | "piik-lang" | "piik-theme" | "piik-layout")
+            })
+        }).collect::<Vec<_>>().join("&");
+        (!kept.is_empty()).then_some(kept)
+    }
+
+    let mut page = url::Url::parse(current).ok()?;
+    if !matches!(page.scheme(), "http" | "https") || !page.username().is_empty() || page.password().is_some() {
+        return None;
+    }
+    if page.origin() == url::Url::parse(launcher).ok()?.origin() {
+        match page.path() {
+            "/app" | "/app/" => return page.join("/app").ok(),
+            "/" | "/index.html" => {}
+            _ => return None,
+        }
+    }
+    page.set_query(page.query().and_then(public_fields).as_deref());
+    page.set_fragment(page.fragment().and_then(public_fields).as_deref());
+    Some(page)
+}
+
+#[test]
+fn browser_page_keeps_invites_and_drops_app_state() {
+    let entry = "http://127.0.0.1:19883/app?start=1";
+    let browser = |current| browser_page(entry, current).map(String::from);
+    for path in [entry, "http://127.0.0.1:19883/app/?settings=1#open=example"] {
+        assert_eq!(browser(path).as_deref(), Some("http://127.0.0.1:19883/app"));
+    }
+    assert_eq!(browser("http://127.0.0.1:19883/?piik-app-port=19883#launch=test&piik-app=1").as_deref(),
+        Some("http://127.0.0.1:19883/"));
+    assert_eq!(browser("https://site.example/view?label=a%20b&piik-preferences=theme&label=2#r=x&%6Fwner=test&i=a%2Fb%3D&launch=test&piik-lang=en&l=m").as_deref(),
+        Some("https://site.example/view?label=a%20b&label=2#r=x&i=a%2Fb%3D&l=m"));
+    let full = "https://[::1]:8787/index.html#room=one&invite=two";
+    assert_eq!(browser(full).as_deref(), Some(full));
+    for page in ["http://127.0.0.1:19883/api/app-launcher", "https://user:pass@site.example/",
+        "file:///test", "blob:https://site.example/id", "about:blank", "piik://open-browser"] {
+        assert_eq!(browser(page), None);
+    }
 }
 
 /// Which URL the browser fallback opens when handing off from a native window.
@@ -1642,16 +1699,43 @@ async fn access(
     if request.method() != axum::http::Method::POST || request.uri().path() != LAUNCHER_OPEN_PATH {
         return check_access(app, request, next).await;
     }
-    let observation = Arc::new(LauncherOpenObservation::new());
-    request.extensions_mut().insert(observation.clone());
+    let mut open = LauncherOpenRequest {
+        observation: Arc::new(LauncherOpenObservation::new()),
+        status: None,
+    };
+    request.extensions_mut().insert(open.observation.clone());
     log::info!(target: "piik.app", "{}", json!({"event":"launcher_open_started"}));
     let response = check_access(app, request, next).await;
-    piik_native::diagnostics::launcher_open_completed(
-        response.status().as_u16(),
-        observation.started.elapsed().as_millis(),
-        &observation.milestones.lock().unwrap(),
-    );
+    open.status = Some(response.status().as_u16());
     response
+}
+
+// The middleware owns the outcome even when a handler retains an observation.
+struct LauncherOpenRequest {
+    observation: Arc<LauncherOpenObservation>,
+    status: Option<u16>,
+}
+
+impl Drop for LauncherOpenRequest {
+    fn drop(&mut self) {
+        let observation = &self.observation;
+        record_launcher_open(
+            self.status,
+            observation.started.elapsed(),
+            &observation.milestones.lock().unwrap_or_else(|error| error.into_inner()),
+        );
+    }
+}
+
+fn record_launcher_open(status: Option<u16>, elapsed: Duration, milestones: &LauncherOpenMilestones) {
+    // A newer selection supersedes an open with 409. A dropped request can also
+    // be a routine navigation, so only flag one that outlasted the open budget.
+    let level = match status {
+        Some(code) if code >= 400 && code != StatusCode::CONFLICT.as_u16() => log::Level::Warn,
+        None if elapsed >= EXTERNAL_OPEN_TIMEOUT => log::Level::Warn,
+        _ => log::Level::Info,
+    };
+    piik_native::diagnostics::launcher_open_finished(level, status, elapsed.as_millis(), milestones);
 }
 
 struct LauncherOpenObservation {
@@ -2423,6 +2507,12 @@ async fn verify_marker(mut response: reqwest::Response) -> std::result::Result<(
         (StatusCode::UNPROCESSABLE_ENTITY, Json(json!({"detail":"not_piik_site"})))
     };
     if response.status() == StatusCode::NOT_FOUND {
+        let mut tunnel = response.headers().get_all("piik-tunnel-status").iter();
+        if response.url().path() == "/healthz"
+            && tunnel.next().is_some_and(|value| value == "offline") && tunnel.next().is_none()
+        {
+            return Err(probe_unavailable("offline"));
+        }
         return Err(mismatch());
     }
     if response.status() != StatusCode::OK {
@@ -2469,10 +2559,7 @@ async fn open_window(
     }
     let origin = url.origin().ascii_serialization();
     let navigation = app.config.window_navigation.as_ref().and_then(|navigation| {
-        let mut latest = navigation.latest.lock().unwrap();
-        let latest = latest.as_mut()?;
-        *latest = latest.wrapping_add(1);
-        Some((navigation, *latest))
+        Some((navigation, navigation.begin_navigation()?))
     });
     let Some((navigation, intent)) = navigation else {
         verify_launcher_site(&app, &origin, SiteCheck::Open(&observation)).await?;
@@ -3770,47 +3857,52 @@ const PREVIEW_CONCURRENCY: usize = 2;
 async fn capture_targets(windows: Option<&page::Dispatcher>) -> Result<Value> {
     #[cfg(feature = "capture")]
     {
-        use piik_native::capture::{self, VideoCodec};
-        let names = |codecs: Vec<VideoCodec>| codecs.into_iter().map(VideoCodec::wire_name).collect::<Vec<_>>();
-        let catalog = capture::catalog().await?;
-        let audio = catalog.audio;
-        let codecs = names(catalog.codecs);
-        let mut result = json!({"codecs": codecs, "softwareEncodingCodecs": names(catalog.software),
-            "strictEncoding": true, "hardwareEncodingCodecs": names(catalog.hardware),
-            "previewConcurrency": PREVIEW_CONCURRENCY,
-            "processAudio": audio.process_audio, "processAudioExclusion": audio.process_audio_exclusion,
-            "systemAudio": audio.system_audio, "captureBorderControl": catalog.border,
-            "videoAdaptation": true, "liveEncoding": !codecs.is_empty()});
-        if let Some(activation) = catalog.activation {
-            result["activationURL"] = json!(activation);
-        }
-        #[cfg(target_os = "windows")]
-        {
-            if !catalog.window_icons.is_empty() {
-                result["windowIcons"] = json!(catalog.window_icons);
-            }
-            if !catalog.cloaked_windows.is_empty() {
-                result["cloakedWindows"] = json!(catalog.cloaked_windows);
-            }
-            if catalog.cursor { result["captureCursorControl"] = json!(true); }
-            result["renderEndpoints"] = json!(catalog.endpoints);
-            if let Some(windows) = windows {
-                result["sources"] = json!(capture_audio_groups(catalog.sources, windows).await);
-                return Ok(result);
-            }
-        }
-        #[cfg(not(target_os = "windows"))]
-        let _ = windows;
-        result["sources"] = json!(catalog.sources);
-        Ok(result)
+        Ok(capture_catalog_reply(piik_native::capture::catalog().await?, windows).await)
     }
     #[cfg(not(feature = "capture"))]
     {
         let _ = windows;
-        Ok(
-            empty_capture_catalog(),
-        )
+        Ok(empty_capture_catalog())
     }
+}
+
+#[cfg(feature = "capture")]
+async fn capture_catalog_reply(catalog: piik_native::capture::Catalog, windows: Option<&page::Dispatcher>) -> Value {
+    use piik_native::capture::VideoCodec;
+    let names = |codecs: Vec<VideoCodec>| codecs.into_iter().map(VideoCodec::wire_name).collect::<Vec<_>>();
+    let audio = catalog.audio;
+    let codecs = names(catalog.codecs);
+    let mut result = json!({"codecs": codecs, "softwareEncodingCodecs": names(catalog.software),
+        "strictEncoding": true, "hardwareEncodingCodecs": names(catalog.hardware),
+        "previewConcurrency": PREVIEW_CONCURRENCY,
+        "processAudio": audio.process_audio, "processAudioExclusion": audio.process_audio_exclusion,
+        "systemAudio": audio.system_audio, "captureBorderControl": catalog.border,
+        "videoAdaptation": true, "liveEncoding": !codecs.is_empty()});
+    if let Some(activation) = catalog.activation {
+        result["activationURL"] = json!(activation);
+    }
+    #[cfg(target_os = "windows")]
+    {
+        if catalog.capture_failure.is_some() {
+            result["windowsCaptureUnavailable"] = json!(true);
+        }
+        if !catalog.window_icons.is_empty() {
+            result["windowIcons"] = json!(catalog.window_icons);
+        }
+        if !catalog.cloaked_windows.is_empty() {
+            result["cloakedWindows"] = json!(catalog.cloaked_windows);
+        }
+        if catalog.cursor { result["captureCursorControl"] = json!(true); }
+        result["renderEndpoints"] = json!(catalog.endpoints);
+        if let Some(windows) = windows {
+            result["sources"] = json!(capture_audio_groups(catalog.sources, windows).await);
+            return result;
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = windows;
+    result["sources"] = json!(catalog.sources);
+    result
 }
 
 #[cfg(target_os = "windows")]
@@ -3831,6 +3923,35 @@ async fn capture_audio_groups(sources: Vec<Target>, windows: &page::Dispatcher) 
 #[cfg(test)]
 mod lifecycle_tests {
     use super::*;
+
+    #[cfg(all(target_os = "windows", feature = "capture"))]
+    #[tokio::test]
+    async fn unavailable_windows_capture_only_adds_a_public_flag_to_an_empty_catalog() {
+        use piik_native::capture::{AudioCapabilities, AudioDevice, CaptureSupportFailure, Catalog, VideoCodec};
+        let catalog = |capture_failure| Catalog {
+            capture_failure,
+            sources: vec![], window_icons: Default::default(), cloaked_windows: vec![],
+            codecs: vec![VideoCodec::H264, VideoCodec::Vp8],
+            software: vec![VideoCodec::Vp8], hardware: vec![VideoCodec::H264],
+            audio: AudioCapabilities { process_audio: true, process_audio_exclusion: true, system_audio: true },
+            activation: None, border: false, cursor: true,
+            endpoints: Some(vec![AudioDevice { id: "fixture".into(), label: "Speakers".into() }]),
+        };
+        let expected = json!({
+            "sources": [], "codecs": ["h264", "vp8"], "softwareEncodingCodecs": ["vp8"],
+            "hardwareEncodingCodecs": ["h264"], "strictEncoding": true, "liveEncoding": true,
+            "videoAdaptation": true, "previewConcurrency": PREVIEW_CONCURRENCY,
+            "processAudio": true, "processAudioExclusion": true, "systemAudio": true,
+            "captureBorderControl": false, "captureCursorControl": true,
+            "renderEndpoints": [{"id":"fixture","label":"Speakers"}],
+        });
+        assert_eq!(capture_catalog_reply(catalog(None), None).await, expected);
+        for failure in [CaptureSupportFailure::Contract(None), CaptureSupportFailure::Session(Some(0x8007000eu32 as i32))] {
+            let mut reply = capture_catalog_reply(catalog(Some(failure)), None).await;
+            assert_eq!(reply.as_object_mut().unwrap().remove("windowsCaptureUnavailable"), Some(json!(true)));
+            assert_eq!(reply, expected, "private worker diagnostics must not reach App Link");
+        }
+    }
 
     #[cfg(target_os = "windows")]
     #[tokio::test]
@@ -5072,6 +5193,57 @@ mod lifecycle_tests {
     }
 
     #[tokio::test]
+    async fn launcher_open_records_one_outcome_even_when_the_request_is_dropped() {
+        use piik_native::diagnostics::{install, recent_events};
+        use tower::ServiceExt;
+        install().unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let sites = sites::Sites::open(directory.path()).unwrap();
+        let app = Arc::new(fixture_app(directory.path(), 39799, sites));
+        for interrupted in [false, true] {
+            // Distinguish these synthetic milestones from concurrent tests sharing the recorder.
+            let marker = if interrupted { 15717001 } else { 15717002 };
+            let router = Router::new().route(LAUNCHER_OPEN_PATH, post(
+                move |Extension(observation): Extension<Arc<LauncherOpenObservation>>| async move {
+                    observation.milestones.lock().unwrap().probe_headers_ms = Some(marker);
+                    if interrupted {
+                        std::future::pending::<()>().await;
+                    }
+                    StatusCode::BAD_GATEWAY
+                },
+            )).layer(middleware::from_fn_with_state(app.clone(), access));
+            let request = HttpRequest::post(LAUNCHER_OPEN_PATH)
+                .header(header::HOST, "127.0.0.1:39799")
+                .header(header::ORIGIN, "http://127.0.0.1:39799")
+                .header(header::CONTENT_TYPE, "application/json")
+                .body(axum::body::Body::empty()).unwrap();
+            {
+                let response = router.oneshot(request);
+                tokio::pin!(response);
+                if interrupted {
+                    assert!(futures_util::poll!(&mut response).is_pending());
+                } else {
+                    assert_eq!(response.await.unwrap().status(), StatusCode::BAD_GATEWAY);
+                }
+            }
+            let facts: Vec<Value> = recent_events(128).iter()
+                .filter_map(|event| serde_json::from_str::<Value>(&event.message).ok())
+                .filter(|fact| fact["milestones"]["probeHeadersMs"] == marker as u64)
+                .collect();
+            assert_eq!(facts.len(), 1, "interrupted={interrupted}");
+            let fact = &facts[0];
+            assert!(fact["durationMs"].is_number());
+            if interrupted {
+                assert_eq!(fact["event"], "launcher_open_interrupted");
+                assert!(fact.get("status").is_none());
+            } else {
+                assert_eq!(fact["event"], "launcher_open_completed");
+                assert_eq!(fact["status"], 502);
+            }
+        }
+    }
+
+    #[tokio::test]
     async fn launcher_open_probe_distinguishes_headers_from_a_completed_marker() {
         let _ = rustls::crypto::ring::default_provider().install_default();
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -5484,6 +5656,16 @@ mod lifecycle_tests {
             assert!(app.registry.lock().await.permission(&slow).is_none());
             assert_eq!(*navigations.lock().unwrap(), vec![invitation.as_str(), remote]);
         }
+        // Returning from the main document while its invitation window is
+        // checking a different site uses IPC, not another launcher POST.
+        let response = tokio::spawn(select(&slow).send());
+        let release = timeout(IO_TIMEOUT, checks.recv()).await.unwrap().unwrap();
+        app.config.window_navigation.as_ref().unwrap().begin_navigation().unwrap();
+        release.send(()).unwrap();
+        assert_eq!(response.await.unwrap().unwrap().status(), StatusCode::CONFLICT);
+        assert!(app.registry.lock().await.permission(&slow).is_none());
+        assert!(!app.sites.lock().await.approved().unwrap().contains_key(&slow));
+        assert_eq!(*navigations.lock().unwrap(), vec![invitation.as_str(), remote]);
         marker.abort();
         let _ = marker.await;
         let (sent, mut requests) = mpsc::unbounded_channel();
@@ -5541,6 +5723,8 @@ mod lifecycle_tests {
         );
         for (reply, expected) in [
             (axum::response::Html("<html>Ordinary website</html>").into_response(), StatusCode::UNPROCESSABLE_ENTITY),
+            (StatusCode::NOT_FOUND.into_response(), StatusCode::UNPROCESSABLE_ENTITY),
+            ((StatusCode::NOT_FOUND, [("piik-tunnel-status", "offline")]).into_response(), StatusCode::SERVICE_UNAVAILABLE),
             (axum::response::Redirect::temporary(remote).into_response(), StatusCode::SERVICE_UNAVAILABLE),
             (StatusCode::SERVICE_UNAVAILABLE.into_response(), StatusCode::SERVICE_UNAVAILABLE),
         ] {
@@ -5557,6 +5741,14 @@ mod lifecycle_tests {
                 let response = client.post(endpoint).header("Origin", &local)
                     .header("Content-Type", "application/json").body(request.to_string()).send().await.unwrap();
                 assert_eq!(response.status(), expected);
+                if status == StatusCode::NOT_FOUND {
+                    let body: Value = serde_json::from_slice(&response.bytes().await.unwrap()).unwrap();
+                    if expected == StatusCode::SERVICE_UNAVAILABLE {
+                        assert_eq!(body, json!({"detail":"site_unavailable","reason":"offline"}));
+                    } else {
+                        assert_eq!(body, json!({"detail":"not_piik_site"}));
+                    }
+                }
             }
             assert!(app.registry.lock().await.permission(&origin).is_none());
             if status == StatusCode::SERVICE_UNAVAILABLE {

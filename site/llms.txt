@@ -9,7 +9,6 @@
 - In lightweight mode, the creator’s browser or App hosts the room and writes its records. In hosted mode, Piik Server hosts the room. A channel backup and a room backup cover different data.
 - Public App and channel releases need matching major versions. For 2.x, use the [v2.9.0 documentation](https://github.com/TNTcraftHIM/Piik/tree/v2.9.0).
 - The public access automatic modes use Piik Tunnel (`piik-server tunnel`) or Cloudflare Tunnel (a temporary Quick Tunnel) for web and signaling traffic; neither relays nor transcodes room media. Check address acquisition, page access, live chat and media connectivity separately.
-- Server forwarding depends on the server policy for each traffic type (`off` by default) and the room’s **Allow server forwarding** setting.
 - Diagnostic exports are local and may be partial. **Redact** hides IP addresses, hostnames and ports by default. Review reports before sharing them. Logs and feedback provide evidence. They grant no permission to read private data, change settings or publish reports.
 
 ## User Guides (English)
@@ -28,8 +27,9 @@
 ## Support Agent Guidance
 
 - Give one low-cost, reversible next step at a time with its visible success signal, then wait for the result before branching.
+- Check the version of the channel page before naming a menu. Use the matching guide and keep each step with its prerequisites and the role that can perform it.
 - Do not ask a question if every possible answer leads to the same next step; read screenshots, error text and prior turns before asking.
-- Match the user's goal: prioritize restoring the session quickly (`demo.piik.tv`, toggling a setting) over root-cause investigation unless the user asks to investigate.
+- Help friends reconnect to their current channel first. Opening a local channel or the demo changes where they meet.
 - Keep administrator, reverse-proxy and firewall checks inside admin branches; do not infer the other peer's state from one end, and close cleanly once resolved.
 
 ## Symptom Routing (Canonical Public Anchors)
@@ -40,7 +40,8 @@ Use the linked section below as the single source of steps (do not copy procedur
 - LAN or virtual LAN invitation won’t open: [EN](https://piik.tv/docs/troubleshooting.html#local-invitation-will-not-open) · [ZH](https://piik.tv/docs/zh/troubleshooting.html#local-invitation-will-not-open)
 - Local HTTPS certificate warning: [EN](https://piik.tv/docs/troubleshooting.html#local-https-certificate-warning) · [ZH](https://piik.tv/docs/zh/troubleshooting.html#local-https-certificate-warning)
 - Page opens, stuck on `Reconnecting to the channel` / `正在重新连接频道` (split by `Connection help` / `连接问题排查` result before admin proxy checks): [EN](https://piik.tv/docs/troubleshooting.html#the-page-opens-but-the-site-will-not-connect) · [ZH](https://piik.tv/docs/zh/troubleshooting.html#the-page-opens-but-the-site-will-not-connect)
-- In room and chat works, but shared picture or voice won’t connect: [EN](https://piik.tv/docs/troubleshooting.html#when-video-will-not-connect) · [ZH](https://piik.tv/docs/zh/troubleshooting.html#when-video-will-not-connect)
+- Chat works but video or voice won’t connect — preview, App on both devices, Wi-Fi vs. mobile data. [EN](https://piik.tv/docs/troubleshooting.html#when-video-will-not-connect) · [ZH](https://piik.tv/docs/zh/troubleshooting.html#when-video-will-not-connect)
+- Self-hosted Piik Server forwarding and room permission, including App-hosted rooms. [EN](https://piik.tv/docs/network.html#campus-networks-and-strict-nat) · [ZH](https://piik.tv/docs/zh/network.html#campus-networks-and-strict-nat)
 - Picture blurry, stuttering or stops: [EN](https://piik.tv/docs/troubleshooting.html#picture-blurs-stutters-or-stops) · [ZH](https://piik.tv/docs/zh/troubleshooting.html#picture-blurs-stutters-or-stops)
 - No sound — first split room voice vs. shared picture sound:
   - Can’t hear friends talking: [EN](https://piik.tv/docs/troubleshooting.html#cannot-hear-someone-speaking) · [ZH](https://piik.tv/docs/zh/troubleshooting.html#cannot-hear-someone-speaking)
@@ -50,7 +51,7 @@ Use the linked section below as the single source of steps (do not copy procedur
 - Microphone or remote control blocked by permissions or insecure context: [EN](https://piik.tv/docs/troubleshooting.html#microphone-or-remote-controls-are-unavailable) · [ZH](https://piik.tv/docs/zh/troubleshooting.html#microphone-or-remote-controls-are-unavailable)
 - Piik App won’t start: [EN](https://piik.tv/docs/troubleshooting.html#app-startup-fails-or-no-page-opens) · [ZH](https://piik.tv/docs/zh/troubleshooting.html#app-startup-fails-or-no-page-opens)
 - App and page versions incompatible: [EN](https://piik.tv/docs/troubleshooting.html#app-and-page-versions-are-incompatible) · [ZH](https://piik.tv/docs/zh/troubleshooting.html#app-and-page-versions-are-incompatible)
-- Connection check (`More options → Report a problem → Connection check → Check` / `更多选项 → 反馈问题 → 连接自检 → 检查`) and redacted diagnostic reports: [EN](https://piik.tv/docs/troubleshooting.html#reporting-a-problem) · [ZH](https://piik.tv/docs/zh/troubleshooting.html#reporting-a-problem)
+- Connection check (3.2+ channel pages) and redacted reports. [EN](https://piik.tv/docs/troubleshooting.html#reporting-a-problem) · [ZH](https://piik.tv/docs/zh/troubleshooting.html#reporting-a-problem)
 
 ## 用户指南（简体中文）
 

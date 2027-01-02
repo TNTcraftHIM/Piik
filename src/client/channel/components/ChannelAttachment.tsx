@@ -218,6 +218,8 @@ export function useOriginalImages(client: ChannelAttachments, roomId: string, me
       try {
         const verified = await client.content({ roomId, messageSeq, attachmentId: file.id }, file, request.signal);
         const runtime = await loadRoomHosting();
+        await runtime.initializeRuntime();
+        if (request.signal.aborted) return false;
         const sniffed = runtime.attachment_media_type(new Uint8Array(await verified.slice(0, 12).arrayBuffer()));
         if (request.signal.aborted) return false;
         if (sniffed !== file.mediaType.toLowerCase()) throw new Error("image_decode_failed");

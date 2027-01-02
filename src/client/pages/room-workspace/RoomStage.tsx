@@ -2,7 +2,7 @@ import { obsWaiting } from "../../channel/components/ChannelExternalInput";
 import { ChannelStage, type ChannelStageProps, type WatchStageSource } from "../../channel/components/ChannelStage";
 import { ShareTools } from "../../channel/components/ChannelShareControl";
 import { ShareStatus } from "../../channel/components/ShareWait";
-import type { useWatchSourceDialog } from "../../channel/components/WatchSourceDialog";
+import type { useWatchSourceDialog } from "../../channel/components/use-watch-source-dialog";
 import { screenAudience, screenDeliveryStatus, screenTitle, shareTitle, shareTitleKey, type shareTitles, userProfile, watchAudience } from "../../channel/presentation";
 import { can, readableRoom, viewSourceKey, type ChannelRoom, type WatchMode } from "../../channel/protocol";
 import { actionPending, type ChannelController, type SourceTarget } from "../../channel/types";
@@ -102,7 +102,8 @@ export function RoomStage({ channel, sources, actions, remoteDecisions, roomId, 
           && plan.activityId === activity.id && plan.receiving && plan.upstream === null),
         browserSource, pending: busy("watch-video", activity.id), disabled: !connected,
         onPeer: () => join("peer"),
-        onDirect: () => join("direct") } : undefined,
+        onDirect: () => join("direct"),
+        onStay: channel.watchSwitching(activity.id) ? () => channel.cancelWatchPage(activity.id) : undefined } : undefined,
       ...owned && ownShare(activity.roomId, target, title, !available),
       actionFailure: sourceAction.errors.get(`watch:${activity.id}`)?.code, clearActionFailure: () => sourceAction.clearError(`watch:${activity.id}`),
       hidden: activity.roomId !== roomId || (stageRoom === null && activeWatches.includes(activity)),
@@ -137,7 +138,8 @@ export function RoomStage({ channel, sources, actions, remoteDecisions, roomId, 
     displayTitle: titles.get(shareTitleKey("screen", publication.id)),
     avatar: userProfile(state, channel.profiles, publication.userId)?.avatar ?? undefined,
     // The App's own attempts to reach a viewer describe the share only while this person sends it.
-    audience: state ? screenAudience(state, publication, channel.profiles, channel.ownedScreens.has(publication.id) ? channel.nativePreparation : undefined) : [],
+    audience: state ? screenAudience(state, publication, channel.profiles,
+      channel.ownedScreens.has(publication.id) ? channel.nativePreparation : undefined, channel) : [],
     roomName: nameOfRoom(publication.roomId), owned: channel.ownedScreens.has(publication.id), localSource: channel.localScreens.has(publication.id),
     ...channel.ownedScreens.has(publication.id) && ownShare(publication.roomId, { kind: "screen", id: publication.id }, screenTitleFor(publication.id) ?? screenTitle(publication, nameOfUser(publication.userId), t)),
     paused: publication.paused, pausePending: publication.sessionId !== sessionId && busy("pause", publication.id),

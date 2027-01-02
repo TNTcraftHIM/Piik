@@ -1,4 +1,4 @@
-import { elementVisible } from "../../ui/element-visible";
+import { restoreSettingsFocus } from "./settings-focus";
 import { useId, useLayoutEffect, useRef, useState, useSyncExternalStore } from "react";
 import { AppearanceSettings } from "../../components/living/AppearanceSettings";
 import { participantColor } from "../../components/living/participant-color";
@@ -72,15 +72,7 @@ export function ChannelPersonalSettings({ channel, layout, onLayout, shortcuts, 
   }, [section]);
   const close = (left?: boolean) => {
     onClose();
-    if (left) return;
-    owner?.defaultView?.requestAnimationFrame(() => {
-      const trigger = entry.trigger.isConnected ? entry.trigger : entry.trigger.ownerDocument.getElementById(entry.trigger.id);
-      const returnToInvoker = owner.defaultView?.piikNativeWindow !== "integrated" || trigger?.ownerDocument === owner;
-      const target = returnToInvoker && elementVisible(trigger, { checkVisibilityCSS: true }) && !trigger.closest("[inert]")
-        ? trigger : owner.querySelector<HTMLButtonElement>(".lr-header-more button");
-      target?.ownerDocument.defaultView?.focus();
-      target?.focus({ preventScroll: true });
-    });
+    if (!left) restoreSettingsFocus(owner, entry.trigger);
   };
   const select = (next: PersonalSettingsSection | null) => {
     shortcuts.setRecording(null);

@@ -637,6 +637,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
   const pending = new Set(sample.channel.pending);
   if (pendingSource) pending.add(sourceActionKey(pendingSource.roomId, pendingSource.target));
   if (requesting) pending.add(`watch:${samplePictureId}`);
+  const loadProfiles = async (ids: readonly string[]) => [...profiles.values()].filter(user => ids.includes(user.id));
   const previewStreams = new Map(streams);
   startedScreens.forEach(({ id }, index) => {
     const stream = streams.get(`sample-screen-${index % screenUsers.length}`);
@@ -652,8 +653,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
     captureSystemPicker: systemPickerSample, externalScreenInputAvailable: query.has("obs"),
     ...(addressSample && addressSample !== "none" ? {
       canManageSiteAddress: true, appPort: 8787,
-      getRoomInvite: async (roomId: string) => ({ state: "available" as const,
-        url: effectiveSiteURL && `${effectiveSiteURL}#room=${encodeURIComponent(roomId)}&invite=sample` }),
+      getRoomInvite: async (roomId: string) => effectiveSiteURL && `${effectiveSiteURL}#room=${encodeURIComponent(roomId)}&invite=sample`,
       cancelTemporaryAddress: async () => setPreviewAddress({ state: "unavailable", reason: "tunnel-stopped" }),
       ...(previewAddress ? {
         temporaryAddress: previewAddress,
@@ -811,7 +811,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
       }
     },
     joinWatch: async (_id, mode = "direct") => { await watchFailure("watch-join"); setReceiveMode(mode); setWatchMode(watchActivity?.playback.timeline === "program" ? "live-viewer" : "viewer"); },
-    watchEmbedPreparation: () => undefined, cancelWatchPage: () => setPageSample(undefined),
+    watchEmbedPreparation: () => undefined, watchSwitching: () => false, cancelWatchPage: () => setPageSample(undefined),
     leaveWatch: async () => { setWatchPlayers(new Map()); await watchFailure("watch-leave"); setWatchMode("available"); setPageSample(undefined); },
     stopWatch: async () => { setWatchPlayers(new Map()); await watchFailure("watch-stop"); setWatchActivity(null); },
     resumeWatch: async id => {
@@ -830,7 +830,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
       setWatchActivity(previous => previous && ({ ...previous, playback: { ...previous.playback, ...patch } }));
       await watchPlayers.values().next().value?.patch(patch);
     },
-    loadProfiles: async (ids: readonly string[]) => [...profiles.values()].filter(user => ids.includes(user.id)),
+    profileNames: loadProfiles, loadProfiles,
     queryProfiles: query => queryPreviewProfiles([...profiles.values()].filter(user => !users.find(summary => summary.id === user.id)?.unlisted), query),
     messagesByRoom,
     interactionsByRoom: sample.channel.interactionsByRoom,
@@ -843,7 +843,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
       : id === samplePictureId && livePictureMetrics ? { step: "ready", peerId: "sample-bo-session" }
       : id === sampleVoiceId && voiceStep && voiceStep !== "live" ? { step: voiceStep === "routing" ? "routing" : "connecting",
         peerId: query.get("voice-peer") === "friend" ? "sample-dora-session" : "sample-bo-session" } : undefined,
-    browse: () => {}, reopenRoom: async () => {}, sendMessage: async (...sent) => { actionFails("send"); return sample.onSend(...sent); },
+    browse: () => {}, reopenRoom: async () => {}, restoreHostedRooms: async () => {}, sendMessage: async (...sent) => { actionFails("send"); return sample.onSend(...sent); },
     loadHistory: async () => sample.received(), loadLatestHistory: async () => sample.received(),
     historyByRoom: Object.fromEntries(state.channel.rooms.map(room => [room.id, { hasMore: false, atLatest: true }])),
     appConnectionMetrics: sample.channel.appConnectionMetrics,

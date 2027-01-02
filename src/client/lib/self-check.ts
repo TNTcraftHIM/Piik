@@ -1,4 +1,4 @@
-import { currentSiteResponds } from "../channel/site-health";
+import { currentSiteHealth, type SiteHealth } from "../channel/site-health";
 import { waitForConnectionOperation } from "../webrtc/connection-operation";
 import { debugEvent } from "./debug";
 import { diagnoseChannelFact, type ChannelHelpTopic } from "../ui/diagnosis";
@@ -18,10 +18,7 @@ export interface SelfCheckContext {
   iceServers?: RTCIceServer[];
 }
 
-export type SiteCheckStatus =
-  | "reused-connected"
-  | "responded"
-  | "unreachable";
+export type SiteCheckStatus = "reused-connected" | SiteHealth;
 
 export type AppCheckStatus =
   | "reused-connected"
@@ -127,7 +124,7 @@ async function gatherCandidates(iceServers: SelfCheckContext["iceServers"], sign
 /**
  * Explicit user-triggered read-only self-check.
  * Never call automatically on dialog open or diagnostic report export.
- * Reuses live channel connection, live App status, and existing channel ICE servers.
+ * Checks the site independently of the socket, reusing App status and channel ICE servers.
  */
 export async function runSelfCheck(context: SelfCheckContext, signal: AbortSignal): Promise<SelfCheckResult> {
   const connection = context.channelConnection ?? "closed";
@@ -141,17 +138,15 @@ export async function runSelfCheck(context: SelfCheckContext, signal: AbortSigna
   // A dialog closed in this turn requests neither a site check nor an ICE offer.
   await Promise.resolve();
   signal.throwIfAborted();
-  const [responded, iceGathering] = await Promise.all([
-    connected || currentSiteResponds(signal),
-    gatherCandidates(context.iceServers, signal),
-  ]);
+  const [health, iceGathering] = await Promise.all([currentSiteHealth(signal), gatherCandidates(context.iceServers, signal)]);
+  // A socket takes up to a minute to show that its network is gone.
+  const siteStatus = connected && health === "responded" ? "reused-connected" : health;
   signal.throwIfAborted();
 
-  const siteStatus = connected ? "reused-connected" : responded ? "responded" : "unreachable";
   const appStatus = context.appConnected ? "reused-connected" : context.appControlConnected ? "reused-pending" : "not-connected";
   const topics: (ChannelHelpTopic | undefined)[] = [
-    diagnoseChannelFact({ area: "error", code: context.channelError })?.topic ?? (connected ? undefined : "site"),
-    appStatus === "reused-pending" ? "app" : undefined,
+    diagnoseChannelFact({ area: "error", code: context.channelError })?.topic ?? (siteStatus === "reused-connected" ? undefined : "site"),
+    appStatus === "reused-pending" ? "appConnection" : undefined,
     outcomeTopics[iceGathering.outcome],
   ];
 

@@ -1,10 +1,9 @@
 import { DisclosureSummary } from "../../components/living/primitives";
-import { memberName } from "../member-name";
-import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from "react";
+import { useCallback, useEffect, useId, useLayoutEffect, useMemo, useRef, useState, type ReactNode, type RefObject } from "react";
 import { ForwardingLimit } from "./ChannelForwardingSettings";
 import { AudioBitrateControl } from "../../components/living/QualityPresets";
 import { Glyph } from "../../ui/icons";
-import { joinCompleteSentences, useCopy, type Copy, type CopyKey } from "../../ui/copy";
+import { joinCompleteSentences, useCopy, type CopyKey } from "../../ui/copy";
 import { saveBlob } from "../../lib/download";
 import { formatChatTranscript } from "../../lib/room-chat-export";
 import { can, readableRoom, type ChannelMessage, type ChannelUser, type ChannelRoom, type RoomCreationPolicy } from "../protocol";
@@ -19,8 +18,10 @@ import { ChannelSettingsActions, ChannelSettingsDialog, ChannelSettingsError, ty
 import { useSettingsAction, type ClosedFormOutcome } from "../../ui/use-settings-action";
 import { ChannelIdentityFields } from "./ChannelIdentity";
 import { ChannelDiagnosisHelp } from "../../components/ChannelDiagnosisHelp";
+import { defaultRoomName } from "./default-room-name";
 import "./channel-room-controls.css";
 import { BackupControls, RoomRestoreResult } from "./BackupControls";
+import { WriterWait } from "./WriterWait";
 import { roomRestoreRecovery, type RoomRestoreRecovery } from "../hosting-api";
 import { messageAuthorName, messageUsers, requiredForwarding } from "../presentation";
 import { useRoomClosure } from "../use-room-closure";
@@ -198,10 +199,6 @@ function RoomCreationForm({ formId, channel, inviteOnly, creation, disabled, can
   </div>;
 }
 
-export function defaultRoomName(self: ChannelUser, t: Copy["t"]): string {
-  return t("room.create.defaultName", { name: memberName(self.id, self.name) });
-}
-
 /** Creation inputs follow the person; a submitted restore keeps its result owner. */
 export function ChannelRoomCreateDialog({ channel, initialInterruption = null, creationPolicy, onCreated, onClose, onClosedOutcome }: {
   channel: ChannelController; onClosedOutcome?: ClosedFormOutcome; initialInterruption?: RoomCreationInterrupted | null; creationPolicy: RoomCreationPolicy; onCreated(id: string): void; onClose(): void;
@@ -254,6 +251,7 @@ export function ChannelRoomCreateDialog({ channel, initialInterruption = null, c
   const recovered = interruptedRoomId && connected && readableRoom(channel.state?.channel.rooms, interruptedRoomId)?.available;
   return <ChannelSettingsDialog connection={channel.connection} title={title} compact error={error} onClose={onClose}>
       <div className="c3-settings-panels">
+        {connected && (creation.creating || creation.inspecting || backupBusy) && <WriterWait />}
         {interrupted ? <div className="c3-backup-confirm">
           <p role="status">{recovered ? t("room.create.recovered") : channelErrorPresentation(interrupted.message, t).message}</p>
           {recovered && <ChannelAction icon="couch" primary label={t("room.create.openRecovered")} onClick={() => {
@@ -409,13 +407,13 @@ function RoomSettings({ channel, room, initialSection, onOpenRoom, onClose, onDe
   const purging = channel.pending.has(`clear-history:${room.id}`);
   const leaving = !!channel.self && channel.pending.has(`revoke:${room.id}:${channel.self.id}`);
   const working = busy || removing || leaving;
-  const members = roomMembers(room);
+  const members = useMemo(() => roomMembers(room), [room.access, room.creatorId, room.members]);
   const [membersError, setMembersError] = useState(false);
   useEffect(() => {
     let current = true; setMembersError(false);
-    if (can(room, "manage") && room.members?.length) void channel.loadProfiles(room.members).catch(() => { if (current) setMembersError(true); });
+    if (can(room, "manage") && members.length) void channel.profileNames(members).catch(() => { if (current) setMembersError(true); });
     return () => { current = false; };
-  }, [room.id, room.members, can(room, "manage"), channel.loadProfiles, channel.connection]);
+  }, [room.id, members, can(room, "manage"), channel.profileNames, channel.connection]);
   const value = { ...roomDraft(room), ...draft };
   const disabled = !available || working;
   const change = (fields: Partial<RoomDraft>) => setDraft(previous => ({ ...previous, ...fields }));
@@ -442,9 +440,11 @@ function RoomSettings({ channel, room, initialSection, onOpenRoom, onClose, onDe
     <div className="c3-settings-body">
       <div className="c3-settings-panels">
         {!can(room, "read") && !can(room, "manage") ? <p className="c3-settings-offline">{t("room.settings.notInRoom")}</p>
-        : closure && (closure.state === "offline" && can(room, "manage") && closure.message !== "channel.error.roomCreationRestricted"
+        : closure && (closure.state === "offline" && !closure.reopen && can(room, "manage") && closure.message !== "channel.error.roomCreationRestricted"
           ? <p className="c3-settings-offline">{t(serverHosted ? "room.settings.offlineHostedManager" : "room.settings.offlineManager")}</p>
-          : <div className="c3-settings-offline" role="status"><RoomClosureText closure={closure} />
+          : <div className="c3-settings-offline" role={closure.reopen ? "group" : "status"}><RoomClosureText closure={closure} />
+            {closure.reopen && <ChannelAction icon="refresh" label={t("room.offline.reopen")}
+              onClick={() => { void channel.reopenRoom(room.id).catch(() => {}); }} />}
             {closure.guide && <ChannelDiagnosisHelp diagnosis={{ topic: closure.guide }} />}</div>)}
         {can(room, "manage") && <section className="c3-settings-section" aria-labelledby={`${id}-room`}>
           <h3 id={`${id}-room`}>{t("room.settings.roomTab")}</h3>

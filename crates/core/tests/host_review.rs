@@ -1118,6 +1118,7 @@ fn host_projection_rejects_conflicting_flow_identity_and_audience_scope() {
     };
     for conflict in [
         "cross_room_id",
+        "cross_room_publication_without_flows",
         "same_room_id",
         "two_selected",
         "two_candidates",
@@ -1167,6 +1168,7 @@ fn host_projection_rejects_conflicting_flow_identity_and_audience_scope() {
         review_confirm_pairs(&mut core, "identity-carriers", &[(source,source_session),(viewer,viewer_session)], &[(0,1)]);
         let mut checked_conflict = false;
         let mut original_flow = None;
+        let mut original_publication = None;
         let mut original_pairs: Option<serde_json::Value> = None;
         for room in ["first-review", "second-review"] {
             let mut host = RoomHost::new(
@@ -1240,12 +1242,21 @@ fn host_projection_rejects_conflicting_flow_identity_and_audience_scope() {
                     .unwrap();
                 host.dispatch(input).unwrap();
                 let mut output = host.finish(None).unwrap();
-                if room == "second-review" && !output.projection.flows.is_empty() {
+                if room == "second-review" && (conflict == "cross_room_publication_without_flows" || !output.projection.flows.is_empty()) {
                     checked_conflict = true;
                     let flows = &mut output.projection.flows;
                     match conflict {
                         "cross_room_id" => flows[0].id = original_flow.unwrap(),
-                        "same_room_id" => flows.push(flows[0].clone()),
+                        "cross_room_publication_without_flows" => {
+                            assert!(flows.is_empty());
+                            output.projection.publications[0].id = original_publication.unwrap();
+                        }
+                        "same_room_id" => {
+                            // Different input roles leave the duplicate ID as the only conflict.
+                            let mut shadow = flows[0].clone();
+                            shadow.selected = false;
+                            flows.push(shadow);
+                        }
                         "two_selected" => {
                             let mut duplicate = flows[0].clone();
                             duplicate.id = Uuid::new_v4();
@@ -1396,6 +1407,7 @@ fn host_projection_rejects_conflicting_flow_identity_and_audience_scope() {
                         }
                     }
                     original_flow = Some(output.projection.flows[0].id);
+                    original_publication = Some(publication);
                     original_pairs = effects.events.into_iter().find_map(|(target, event)| {
                         if let Event::State { state } = event {
                             (target == source).then(|| serde_json::to_value(state.pairs).unwrap())

@@ -32,6 +32,122 @@ fn packet() -> rtp::Packet {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum Successor {
+    Delta,
+    Idr,
+    Replacement,
+    Oversized,
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pending_au_only_yields_to_an_independent_picture() -> Result<()> {
+    pending_before_picture(Successor::Delta, &[1, 2, 3]).await?;
+    pending_before_picture(Successor::Idr, &[1, 3]).await?;
+    pending_before_picture(Successor::Replacement, &[1, 3]).await
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn pending_au_keeps_the_first_idr_when_the_next_exceeds_the_receiver_limit() -> Result<()> {
+    pending_before_picture(Successor::Oversized, &[2, 4]).await
+}
+
+async fn pending_before_picture(case: Successor, expected: &[u8]) -> Result<()> {
+    use crate::peer::tests::support::h264;
+    let (left, _) = Runtime::fixed_loopback()?;
+    let (right, _) = Runtime::fixed_loopback()?;
+    let pair = Uuid::new_v4();
+    let (tx, _events) = add(&left, pair).await?;
+    let (rx, mut events) = add(&right, pair).await?;
+    let now = Instant::now();
+    let time = SourceTime::local(now, SystemInstant::now(now));
+    let first = Video::new(time.clone(), Arc::default());
+    first.set_codec(h264())?;
+    let source = Source {
+        id: Uuid::new_v4(), publication_id: Uuid::new_v4(), origin: SourceOrigin::Local,
+        kind: MediaKind::Video, feed: SourceFeed::Video(first.clone()), layers: None,
+    };
+    let (failures, _failed) = mpsc::channel(32);
+    let output = media::Output::new(
+        &tx, &source, "pending".into(), pair, (Uuid::new_v4(), MediaKind::Video),
+        failures, OutputStreams::default(), false, false, false,
+    ).await?;
+    let id = output.id;
+    let result = tokio::time::timeout(Duration::from_secs(10), async {
+        let offer = tx.offer().await?.context("offer")?;
+        let answer = rx.accept(offer.kind, offer.sdp.unwrap()).await?.context("answer")?;
+        tx.accept(answer.kind, answer.sdp.unwrap()).await?;
+        ensure!(output.confirm(tx.confirm(id).await?.flatten(), None));
+        let input = output.video_input().unwrap().upgrade().unwrap();
+        input.set_active(true);
+        let frame = |keyframe: bool, stamp: u8| crate::EncodedFrame {
+            bytes: vec![if keyframe { 0x65 } else { 0x41 }, 0xa5, stamp],
+            vp8: None, keyframe, presentation_time: now + Duration::from_millis(u64::from(stamp)),
+        };
+        let opening = case == Successor::Oversized;
+        if !opening { first.write(frame(true, 1)); }
+        // Only close the admission gate. Keep ICE, the packetizer and the real writer.
+        while !tx.call(move |e| {
+            let seeded = e.outputs[&id].video_outputs.get("").is_some_and(|v| v.frames > 0);
+            if !e.can_send_media() || (!opening && !seeded) {
+                return Ok(false);
+            }
+            e.state.store(PeerState::New as u8, Ordering::Release);
+            Ok(true)
+        }).await? { tokio::task::yield_now().await; }
+        first.write(frame(opening, 2));
+        while !tx.call(move |e| Ok(e.outputs[&id].waiting.contains(""))).await? {
+            tokio::task::yield_now().await;
+        }
+        let next = if case == Successor::Replacement {
+            let video = Video::new(time, Arc::default());
+            video.set_codec(h264())?;
+            input.select(&video, false)?;
+            video
+        } else { first.clone() };
+        let mut picture = frame(case != Successor::Delta, 3);
+        if opening { picture.bytes.resize(3_000_000, 0xa5); }
+        next.write(picture);
+        ensure!(input.current_unblocked_feed().is_some_and(|v| v.same(&next)));
+        tx.call(move |e| {
+            ensure!(e.outputs[&id].waiting.contains(""));
+            e.state.store(PeerState::Connected as u8, Ordering::Release);
+            e.drain();
+            Ok(())
+        }).await?;
+        if opening {
+            // The packetizer rejects the second IDR only after the writer retries.
+            while next.fits_receiver(false) || input.current_unblocked_feed().is_some() {
+                tokio::task::yield_now().await;
+            }
+            ensure!(tx.call(move |e| Ok(e.outputs[&id].video_outputs[""].frames)).await? == 1,
+                "the first IDR was lost before the oversized IDR was rejected");
+            next.write(frame(true, 4));
+        }
+        let track = loop {
+            if let Event::Track(_, track) = events.recv().await.context("missing track")? { break track; }
+        };
+        let mut seen = Vec::new();
+        loop {
+            if let TrackEvent::Rtp(packet, ..) = track.poll().await.context("missing picture")? {
+                if !packet.header.marker { continue; }
+                let stamp = *packet.payload.last().context("empty marker")?;
+                seen.push(stamp);
+                if Some(&stamp) == expected.last() { break; }
+            }
+        }
+        let admitted = tx.call(move |e| Ok(e.outputs[&id].video_outputs[""].frames)).await?;
+        ensure!(seen.as_slice() == expected && admitted == expected.len() as u64, "{case:?} {seen:?} admitted={admitted}");
+        Ok::<_, anyhow::Error>(())
+    }).await;
+    output.close(&tx).await;
+    tx.close().await?;
+    rx.close().await?;
+    left.close().await;
+    right.close().await;
+    result?
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn padding_only_queue_accepts_the_next_video_access_unit() -> Result<()> {
     use crate::peer::tests::support::{h264, send as send_packets, video_payloads};
@@ -497,6 +613,7 @@ pub async fn run() -> Result<serde_json::Value> {
                     if sample["output"] == retired_output && sample["rid"] == "q"
                         && sample["retired"] == true
                     {
+                        ensure!(sample.get("send_window").is_some_and(serde_json::Value::is_null));
                         let ready = &sample["reader"]["last_ready"];
                         let blocked = &sample["last_blocked"];
                         let submitted = &sample["last_submitted"];

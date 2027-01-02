@@ -12,6 +12,7 @@ import { buildVersion } from './release-version.mjs';
 import { assertBuildInputRetained, assertCleanRevision } from './build-workspace.mjs';
 import { prepareAndroidTunnel } from './cloudflared.mjs';
 import { sha256 } from './package-files.mjs';
+import { packageCompiler } from './packaged-build.mjs';
 
 const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const android = join(root, 'mobile', 'android');
@@ -122,6 +123,7 @@ if (!tunnelOnly) {
   const launcher = readdirSync(join(gradleHome, 'lib')).find(name => /^gradle-launcher-.*\.jar$/.test(name));
   if (!launcher) throw new Error('GRADLE_HOME does not contain a Gradle launcher.');
   const cargoTarget = resolve(process.env.CARGO_TARGET_DIR ?? join(root, 'build', 'android-rust-target'));
+  mkdirSync(cargoTarget, { recursive: true });
   const libclangName = { win32: 'libclang.dll', linux: 'libclang.so', darwin: 'libclang.dylib' }[process.platform];
   const libclang = [tools, join(dirname(tools), 'lib'), join(dirname(tools), 'lib64')]
     .find(directory => existsSync(join(directory, libclangName)));
@@ -139,10 +141,12 @@ if (!tunnelOnly) {
       [`CC_${key}`]: clang, [`CXX_${key}`]: join(tools, `clang++${exe}`),
       [`AR_${key}`]: join(tools, `llvm-ar${exe}`),
       [`CFLAGS_${key}`]: `--target=${rust}29`, [`CXXFLAGS_${key}`]: `--target=${rust}29` };
+    const compiler = packageCompiler(root, cargoTarget, rust, env);
     run('cargo', ['+1.91.0', 'build', '--locked', '--manifest-path', join(root, 'crates', 'android', 'Cargo.toml'),
-      '--target', rust, '--lib', ...(release ? ['--release'] : [])], { env });
+      '--target', rust, '--lib', ...(release ? ['--release'] : []), ...compiler.args], { env: compiler.env });
     run(join(tools, `llvm-strip${exe}`),
       ['--strip-unneeded', '-o', output, join(cargoTarget, rust, variant, rustLibrary)]);
+    compiler.check(readFileSync(output));
     rmSync(join(dirname(output), 'libpiik_channel_android.so'), { force: true });
     rmSync(join(dirname(output), 'libpiik_frame_dropper.so'), { force: true });
     const elf = execFileSync(join(tools, `llvm-readelf${exe}`), ['-h', '-l', '-d', output], { encoding: 'utf8', windowsHide: true });

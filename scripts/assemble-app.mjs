@@ -8,6 +8,7 @@ import {
   existsSync,
   lstatSync,
   mkdirSync,
+  readFileSync,
   readdirSync,
   realpathSync,
   rmSync,
@@ -26,6 +27,7 @@ import { assertBuildInputRetained, assertCleanRevision, resetBuildWorkspace } fr
 import { buildVersion } from "./release-version.mjs";
 import { assertTargetExecutable } from "./check-app-package.mjs";
 import { windowsCaptureEnvironment } from "./windows-capture-deps.mjs";
+import { packageCompiler } from "./packaged-build.mjs";
 
 function fail(message) {
   throw new Error(message);
@@ -143,18 +145,21 @@ try {
   const bundleLayout = collectAppBundleLayout(packageRoot,
     relative(packageRoot, appPath).replaceAll("\\", "/"), { pendingEntrypoint: true });
   const cargoTarget = resolve(repositoryRoot, process.env.CARGO_TARGET_DIR || "crates/server/target");
+  mkdirSync(cargoTarget, { recursive: true });
   const captureEnvironment = target.goos === "windows" ? windowsCaptureEnvironment(repositoryRoot) : {};
-  run("cargo", ["+1.91.0", "build", "--locked", "--release",
-    "--manifest-path", "crates/server/Cargo.toml", "--target-dir", cargoTarget,
-    "--target", target.rustTarget, "--features", "capture", "--bin", "piik-app"],
-  repositoryRoot, { ...process.env, ...captureEnvironment,
+  const compiler = packageCompiler(repositoryRoot, cargoTarget, target.rustTarget, { ...process.env, ...captureEnvironment,
     ...(target.goos === "darwin" ? { MACOSX_DEPLOYMENT_TARGET: MACOS_MIN_VERSION } : {}),
     PIIK_APP_BUNDLE_LAYOUT: target.goos === "windows" ? JSON.stringify(bundleLayout) : "",
     PIIK_BUILD_VERSION: version, PIIK_BUILD_REVISION: revision, PIIK_BUILD_TARGET: target.id });
+  run("cargo", ["+1.91.0", "build", "--locked", "--release",
+    "--manifest-path", "crates/server/Cargo.toml", "--target-dir", cargoTarget,
+    "--target", target.rustTarget, "--features", "capture", "--bin", "piik-app", ...compiler.args],
+  repositoryRoot, compiler.env);
   copyFileSync(join(cargoTarget, target.rustTarget, "release",
     `piik-app${target.goos === "windows" ? ".exe" : ""}`), appPath);
   chmodSync(appPath, 0o755);
   assertTargetExecutable(appPath, target, "App executable");
+  compiler.check(readFileSync(appPath));
   if (bundle) run("codesign", ["--force", "--sign", "-", bundle], packageRoot);
 
   assertCleanRevision(repositoryRoot, revision);

@@ -1759,14 +1759,14 @@ async function roomsAndFiles() {
 
   const historyWindow = created.state.channel.historyWindow;
   const pageSize = await evaluate(0, `(async () => {
-    const { history_page_size } = await import('/crates/browser/pkg/piik_browser.js');
+    const { history_page_size } = await import('/crates/browser/pkg/piik_writer.js');
     return history_page_size();
   })()`);
   // The bulk insert bypasses live delivery. Both readers must leave before it starts.
   await until("both readers have left the private room before history seeding", () => Promise.all([0, 1].map(view)), values =>
     values.every(value => value.state.channel.rooms.some(entry => entry.id === room.id && entry.reading === false)));
   await evaluate(0, `(async () => {
-    const { prepare_confirmation, message_retry_key } = await import('/crates/browser/pkg/piik_browser.js');
+    const { prepare_confirmation, message_retry_key } = await import('/crates/browser/pkg/piik_writer.js');
     const host = ${hook}.session.hosting.host(${JSON.stringify(room.id)});
     const tx = host.db.transaction('messages', 'readwrite');
     const messages = tx.objectStore('messages');
@@ -1852,15 +1852,6 @@ async function roomsAndFiles() {
   await until("returning to visible chat reads the new message", readPosition, seq => seq === readBeforeSettings + 1);
   await until("unadmitted user loses hidden directory entry", () => view(2), value => !value.state.channel.rooms.some(value => value.id === room.id));
   await roomInvitation(0, room.id);
-  const invitationState = await until("room invitation controls finish loading", () => evaluate(0, `(() => {
-    const panel = document.querySelector('.c3-room-invitation:popover-open');
-    const generate = panel?.querySelector('.c3-invitation-link button[aria-label="Copy invitation"]');
-    return { url: panel?.querySelector('.c3-invitation-link input')?.value,
-      canGenerate: !!generate?.checkVisibility() && !generate.disabled && generate.getAttribute('aria-disabled') !== 'true' };
-  })()`), value => value.url || value.canGenerate);
-  if (!invitationState.url) {
-    await browser(0, "find", "role", "button", "click", "--name", "Copy invitation", "--exact");
-  }
   const previousInvite = await until("current room invitation is loaded", () => evaluate(0,
     "document.querySelector('.c3-room-invitation:popover-open .c3-invitation-link input')?.value"), Boolean);
   await browser(0, "click", ".c3-room-invitation:popover-open .c3-invitation-link .c3-inline-confirm button");

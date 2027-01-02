@@ -10,8 +10,13 @@ import { fileURLToPath } from "node:url";
 import { appPackageTarget, appPackagePaths, MACOS_MIN_VERSION } from "./app-package-targets.mjs";
 import { collectAppBundleLayout } from "./app-bundle-layout.mjs";
 import { checkWindowsVersion, sha256 } from "./package-files.mjs";
+import { checkWebWasm } from "./channel-web-artifact.mjs";
 import { checkWebSourceIdentity } from "./container-web-identity.mjs";
 import { spawnProcess, requestShutdown } from "./process-shutdown.mjs";
+
+function checkAppWasm(web) {
+  return checkWebWasm(web, readdirSync(join(web, "assets")).map(name => `assets/${name}`));
+}
 
 function fail(message) {
   throw new Error(message);
@@ -209,11 +214,12 @@ async function verifyLocalPackage({ app, resources }, version, revision, tempora
       fail("Packaged App build identity mismatch");
     const html = await (await request("/app")).text();
     await checkWebSourceIdentity(html, revision, async asset => (await request(asset)).text());
-    const wasm = readdirSync(join(resources, "web", "assets")).find(name => name.endsWith(".wasm"));
-    if (!wasm) fail("Packaged App frontend has no Rust/WASM adapter");
-    const wasmBytes = new Uint8Array(await (await request(`/assets/${wasm}`)).arrayBuffer());
-    if (!Buffer.from(wasmBytes.subarray(0, 4)).equals(Buffer.from([0, 0x61, 0x73, 0x6d])))
-      fail("Packaged App frontend did not serve WebAssembly");
+    const web = join(resources, "web");
+    for (const name of checkAppWasm(web)) {
+      const bytes = await (await request(`/${name}`)).arrayBuffer();
+      if (!readFileSync(join(web, name)).equals(Buffer.from(bytes)))
+        fail(`Packaged App served different WebAssembly: ${name}`);
+    }
     if (!(await (await request("/third-party-licenses.txt")).text()).trim()) {
       fail("Packaged App did not serve its Web third-party notices");
     }
@@ -388,9 +394,7 @@ export async function checkAppPackageStatic(root, target, revision, version) {
   const web = join(resources, "web");
   await checkWebSourceIdentity(readFileSync(join(web, "index.html"), "utf8"), revision,
     async asset => readFileSync(join(web, asset.slice(1)), "utf8"));
-  const wasm = readdirSync(join(web, "assets")).find(name => name.endsWith(".wasm"));
-  if (!wasm || !bytesAt(join(web, "assets", wasm), 4).equals(Buffer.from([0, 0x61, 0x73, 0x6d])))
-    fail("Packaged App frontend has no Rust/WASM adapter");
+  checkAppWasm(web);
   verifyPlatformAssets(root, target, paths);
 }
 

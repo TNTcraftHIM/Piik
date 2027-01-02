@@ -74,15 +74,15 @@ impl hyper::service::Service<hyper::Request<hyper::body::Incoming>> for PeerServ
     }
 }
 
-// Hyper stops polling the body while its HTTP/1 write buffer is full. Time the
-// blocked socket write itself so dropping the connection also drops the body.
-struct HttpWriter<I> {
+// Hyper stops polling the body when its write buffer fills. Bound a blocked
+// socket write so dropping this connection also releases the upstream body.
+struct TimedWriter<I> {
     io: I,
     budget: Option<std::sync::Weak<Duration>>,
     stalled: Option<Pin<Box<tokio::time::Sleep>>>,
 }
 
-impl<I: tokio::io::AsyncRead + Unpin> tokio::io::AsyncRead for HttpWriter<I> {
+impl<I: tokio::io::AsyncRead + Unpin> tokio::io::AsyncRead for TimedWriter<I> {
     fn poll_read(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -92,7 +92,7 @@ impl<I: tokio::io::AsyncRead + Unpin> tokio::io::AsyncRead for HttpWriter<I> {
     }
 }
 
-impl<I: tokio::io::AsyncWrite + Unpin> HttpWriter<I> {
+impl<I: tokio::io::AsyncWrite + Unpin> TimedWriter<I> {
     fn write_progress(
         &mut self,
         cx: &mut Context<'_>,
@@ -115,7 +115,7 @@ impl<I: tokio::io::AsyncWrite + Unpin> HttpWriter<I> {
     }
 }
 
-impl<I: tokio::io::AsyncWrite + Unpin> tokio::io::AsyncWrite for HttpWriter<I> {
+impl<I: tokio::io::AsyncWrite + Unpin> tokio::io::AsyncWrite for TimedWriter<I> {
     fn poll_write(
         mut self: Pin<&mut Self>,
         cx: &mut Context<'_>,
@@ -147,6 +147,18 @@ impl<I: tokio::io::AsyncWrite + Unpin> tokio::io::AsyncWrite for HttpWriter<I> {
     }
 }
 
+/// The visitor's upgraded socket outlives the HTTP budget. Only time a blocked
+/// write to that visitor. Idle sockets and slow writes that make progress stay open.
+pub(crate) async fn copy_to_visitor<V, U>(visitor: V, mut upstream: U, idle: Duration) -> std::io::Result<(u64, u64)>
+where
+    V: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+    U: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin,
+{
+    let budget = Arc::new(idle);
+    let mut visitor = TimedWriter { io: visitor, budget: Some(Arc::downgrade(&budget)), stalled: None };
+    tokio::io::copy_bidirectional(&mut visitor, &mut upstream).await
+}
+
 async fn drive_http1_connection<I>(
     io: I,
     service: PeerService,
@@ -169,7 +181,7 @@ async fn drive_http1_connection<I>(
         HttpEntry::Tunnel(idle) => Some(Arc::new(idle)),
         _ => None,
     };
-    let io = HttpWriter {
+    let io = TimedWriter {
         io,
         budget: budget.as_ref().map(Arc::downgrade),
         stalled: None,
@@ -631,8 +643,14 @@ fn render_external_shell(
     let importmap_json = json_for_script(&serde_json::json!({
         "integrity": importmap_integrity,
     }))?;
+    // A custom mirror may include a private path. Its failure
+    // hint in browser storage only needs equality across visits.
+    use base64ct::{Base64UrlUnpadded, Encoding};
+    let identity = serde_json::to_vec(&(base_url, &manifest.version, &manifest.entry_script, &manifest.entry_style))?;
+    let mirror_key = ring::digest::digest(&ring::digest::SHA256, &identity);
     let config_json = json_for_script(&serde_json::json!({
         "base": base_url,
+        "mirrorKey": Base64UrlUnpadded::encode_string(mirror_key.as_ref()),
         "entryScript": manifest.entry_script,
         "entryStyle": manifest.entry_style,
         "preloads": manifest.preloads,
@@ -1563,6 +1581,9 @@ mod tests {
         let config: serde_json::Value =
             serde_json::from_str(&doc.2[config_start..config_end]).unwrap();
         assert_eq!(config["base"], "https://assets.piik.tv/v3.2.0");
+        let hint = config["mirrorKey"].as_str().unwrap();
+        assert_eq!(hint.len(), 43);
+        assert!(hint.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-')));
         assert_eq!(config["entryScript"], "/assets/index-aaa.js");
         assert_eq!(config["entryStyle"], "/assets/index-ccc.css");
         assert_eq!(config["preloads"], serde_json::json!(["/assets/chunk-bbb.js"]));

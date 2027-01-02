@@ -60,7 +60,7 @@ it("checks the same upstream pin for a local or downloaded desktop helper before
   } finally { vi.unstubAllGlobals(); rmSync(root, { recursive: true, force: true }); }
 });
 
-it.each(["valid", "revision", "web", "wasm", "architecture", "notices", "tunnel"] as const)(
+it.each(["valid", "legacy", "writer", "revision", "web", "wasm", "architecture", "notices", "tunnel"] as const)(
   "checks existing package contents without running binaries (%s)", async scenario => {
     const root = mkdtempSync(join(tmpdir(), "piik-package-check-"));
     const write = (path: string, value: string | Buffer) => writeFileSync(join(root, path), value);
@@ -79,6 +79,14 @@ it.each(["valid", "revision", "web", "wasm", "architecture", "notices", "tunnel"
       write("web/assets/adapter.wasm", Buffer.from([0, 0x61, 0x73, 0x6d]));
       write("share/applications/piik-app.desktop", "Icon=piik-app\nTerminal=true\n");
       write("share/icons/hicolor/256x256/apps/piik-app.png", Buffer.from([0x89, 0x50, 0x4e, 0x47, 13, 10, 26, 10]));
+      if (scenario === "legacy" || scenario === "writer") {
+        const file = "assets/piik_browser_bg-a1234567.wasm";
+        write(`web/${file}`, Buffer.from([0, 97, 115, 109]));
+        write("web/vite-manifest.json", JSON.stringify({
+          "crates/browser/pkg/piik_browser_bg.wasm": { file },
+          ...(scenario === "writer" && { "crates/browser/pkg/piik_writer_bg.wasm": { file: "assets/piik_writer_bg-b1234567.wasm" } }),
+        }));
+      }
       if (scenario === "revision") write("REVISION", "b".repeat(40));
       if (scenario === "web") write("web/assets/index-current.js", "export{};");
       if (scenario === "wasm") write("web/assets/adapter.wasm", "invalid");
@@ -86,9 +94,9 @@ it.each(["valid", "revision", "web", "wasm", "architecture", "notices", "tunnel"
       if (scenario === "notices") write("web/third-party-licenses.txt", "");
       if (scenario === "tunnel") write("runtime/tunnel/cloudflared", Buffer.concat([executable, Buffer.from("changed")]));
       const checking = checkAppPackageStatic(root, target, revision, "development");
-      if (scenario === "valid") await expect(checking).resolves.toBeUndefined();
+      if (scenario === "valid" || scenario === "legacy") await expect(checking).resolves.toBeUndefined();
       else await expect(checking).rejects.toThrow({ revision: "revision mismatch", web: "same source identity",
-        wasm: "Rust/WASM adapter", architecture: "does not match", notices: "license text is missing",
+        writer: "piik_writer_bg", wasm: "Rust/WASM adapter", architecture: "does not match", notices: "license text is missing",
         tunnel: "Packaged cloudflared differs from its pin" }[scenario]);
       expect(readFileSync(join(root, "REVISION"), "ascii")).toBe(scenario === "revision" ? "b".repeat(40) : revision);
     } finally { rmSync(root, { recursive: true, force: true }); }

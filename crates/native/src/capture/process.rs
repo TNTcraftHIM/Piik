@@ -1,6 +1,6 @@
 //! One Encoding owns one child and its AU slot. WGC remains in the parent.
 use super::{
-    frames::RawFrame,
+    frames::{RawFrame, SourceFailure},
     gpu,
     worker::{self, Command, Reply},
     CaptureClock, EncoderImplementation, EncodingExecution, FrameTiming, Settings, VideoCodec,
@@ -57,11 +57,30 @@ impl State {
         self.restart = None;
     }
 }
+#[derive(Debug, PartialEq)]
+enum Failure {
+    Source(String),
+    MissingExecutable,
+    Other(String),
+}
+
+impl Failure {
+    fn error(&self) -> anyhow::Error {
+        match self {
+            Self::MissingExecutable => super::WorkerExecutableMissing.into(),
+            Self::Source(message) => anyhow::Error::msg(SourceFailure(message.clone())),
+            Self::Other(message) => anyhow!(message.clone()),
+        }
+    }
+}
+
+type Terminal = Option<Result<(), Failure>>;
+
 pub(super) struct Shared {
     state: Mutex<State>,
     changed: Notify,
     available: Notify,
-    stop: watch::Sender<Option<Result<(), String>>>,
+    stop: watch::Sender<Terminal>,
     capture_metrics: Option<Arc<crate::diagnostics::CaptureFrames>>,
 }
 impl Shared {
@@ -84,10 +103,13 @@ impl Shared {
         true
     }
     pub fn stop(&self, error: Option<&str>) {
+        self.terminate(error.map(|message| Failure::Source(message.to_owned())));
+    }
+    fn terminate(&self, error: Option<Failure>) {
         let mut s = self.state.lock().unwrap();
         self.stop.send_if_modified(|terminal| {
             if terminal.is_none() || (matches!(terminal, Some(Ok(()))) && error.is_some()) {
-                *terminal = Some(error.map_or(Ok(()), |e| Err(e.to_owned())));
+                *terminal = Some(error.map_or(Ok(()), Err));
                 true
             } else {
                 false
@@ -100,15 +122,26 @@ impl Shared {
         self.available.notify_waiters();
     }
     fn finish(&self, result: &Result<()>) {
-        if let Err(error) = result {
+        if let Some(error) = result.as_ref().err().filter(|error| !error.is::<SourceFailure>()) {
             log::warn!(target: "piik.encoder", "Encoding process ended: {error:#}");
         }
-        self.stop(result.as_ref().err().map(|e| format!("{e:#}")).as_deref());
+        self.terminate(result.as_ref().err().map(|error| {
+            if error.is::<super::WorkerExecutableMissing>() {
+                Failure::MissingExecutable
+            } else {
+                Failure::Other(format!("{error:#}"))
+            }
+        }));
         self.state.lock().unwrap().done = true;
         self.available.notify_waiters();
     }
     pub(super) fn stopped(&self) -> bool {
         self.stop.borrow().is_some()
+    }
+    // The old pipe can still deliver observations while the child is retiring.
+    fn current_child(&self) -> Option<std::sync::MutexGuard<'_, State>> {
+        let state = self.state.lock().ok()?;
+        state.terminal_work(self.stopped()).is_none().then_some(state)
     }
     fn output(
         &self,
@@ -117,7 +150,7 @@ impl Shared {
         implementation: &mut Option<EncoderImplementation>,
     ) {
         let mut s = self.state.lock().unwrap();
-        if self.stopped() || s.restart.is_some() {
+        if s.terminal_work(self.stopped()).is_some() {
             return;
         }
         // A new child shares the logical feed's clock and consumers, so its
@@ -146,14 +179,7 @@ impl EncodingControl {
         &self,
     ) -> impl Fn() -> Option<EncoderImplementation> + Send + Sync {
         let worker = Arc::downgrade(&self.0);
-        move || {
-            let worker = worker.upgrade()?;
-            let state = worker.state.lock().ok()?;
-            if worker.stopped() || state.restart.is_some() {
-                return None;
-            }
-            state.implementation.clone()
-        }
+        move || worker.upgrade()?.current_child()?.implementation.clone()
     }
 
     /// Reads what has held this encoding's picture down and which child counted it, while the
@@ -162,8 +188,7 @@ impl EncodingControl {
         let worker = Arc::downgrade(&self.0);
         move || {
             let worker = worker.upgrade()?;
-            if worker.stopped() { return None; }
-            let state = worker.state.lock().ok()?;
+            let state = worker.current_child()?;
             Some(super::adaptation::LimitationReading { encoder: state.child, observation: state.limitation? })
         }
     }
@@ -271,7 +296,7 @@ impl Encoding {
                     }
                     self.error_reported = true;
                     return match &*self.shared.stop.borrow() {
-                        Some(Err(e)) => Some(Err(anyhow!(e.clone()))),
+                        Some(Err(e)) => Some(Err(e.error())),
                         _ => None,
                     };
                 }
@@ -298,6 +323,7 @@ impl Drop for Encoding {
         if let Some(thread) = self.thread.take() {
             match thread.join() {
                 Ok(Ok(())) => {}
+                Ok(Err(e)) if e.is::<SourceFailure>() => {}
                 Ok(Err(e)) => log::warn!("Native encoding cleanup failed: {e:#}"),
                 Err(_) => log::warn!("Native encoding supervisor panicked"),
             }
@@ -326,7 +352,7 @@ fn can_retry_in_software(
 
 async fn supervise(
     shared: Arc<Shared>,
-    stopped: watch::Receiver<Option<Result<(), String>>>,
+    stopped: watch::Receiver<Terminal>,
     clock: CaptureClock,
     timing: FrameTiming,
     settings: Settings,
@@ -404,7 +430,7 @@ async fn supervise(
 
 async fn child(
     shared: Arc<Shared>,
-    mut stopped: watch::Receiver<Option<Result<(), String>>>,
+    mut stopped: watch::Receiver<Terminal>,
     clock: CaptureClock,
     timing: FrameTiming,
     mut settings: Settings,
@@ -614,7 +640,7 @@ async fn child(
     result.with_context(|| format!("encoding process exited {status}"))?;
     ensure!(status.success(), "encoding process exited {status}");
     if let Some(Err(error)) = &*shared.stop.borrow() {
-        return Err(anyhow!(error.clone()));
+        return Err(error.error());
     }
     Ok(())
 }
@@ -840,6 +866,11 @@ mod tests {
         state().begin_child();
         state().limitation = Some(record);
         let first = read().unwrap();
+        encoding.shared.device_lost(windows::Win32::Graphics::Dxgi::DXGI_ERROR_DEVICE_REMOVED);
+        assert_eq!(read(), None);
+        // A final NeedFrame can still be drained from the retiring child.
+        state().limitation = Some(record);
+        assert_eq!(read(), None);
         // The next child has no record until its first reply. One that has caught up is still its own.
         state().begin_child();
         assert_eq!(read(), None);
@@ -927,16 +958,48 @@ mod tests {
         assert!(!state.read);
     }
     #[test]
-    fn final_child_error_refines_requested_stop() {
+    fn source_error_refines_requested_stop() {
         let encoding = proxy();
         encoding.shared.stop(None);
-        encoding.shared.stop(Some("child failed"));
+        encoding.shared.stop(Some("source failed"));
         encoding.shared.stop(Some("generic later failure"));
         encoding.shared.stop(None);
         assert_eq!(
             *encoding.shared.stop.borrow(),
-            Some(Err("child failed".into()))
+            Some(Err(Failure::Source("source failed".into())))
         );
+    }
+    #[tokio::test]
+    async fn source_and_worker_failures_with_the_same_message_stay_distinct() {
+        let mut source = proxy();
+        source.shared.stop(Some("same detail"));
+        let forwarded = source.shared.stop.borrow().as_ref().unwrap().as_ref().unwrap_err().error();
+        assert!(forwarded.is::<SourceFailure>());
+        source.shared.finish(&Err(forwarded));
+        let reported = source.recv().await.unwrap().unwrap_err();
+        assert!(reported.is::<SourceFailure>());
+        assert_eq!(reported.to_string(), "same detail");
+
+        let mut worker = proxy();
+        worker.shared.finish(&Err(anyhow!("same detail")));
+        worker.shared.stop(Some("same detail"));
+        let error = worker.recv().await.unwrap().unwrap_err();
+        assert!(!error.is::<SourceFailure>());
+        assert_eq!(error.to_string(), "same detail");
+    }
+    #[tokio::test]
+    async fn missing_executable_survives_recv_without_classifying_error_text() {
+        use super::super::WorkerExecutableMissing;
+        let mut encoding = proxy();
+        encoding.control().stop();
+        let failure = anyhow::Error::new(WorkerExecutableMissing).context("attempted worker replacement");
+        encoding.shared.finish(&Err(failure));
+        assert!(encoding.recv().await.unwrap().unwrap_err().is::<WorkerExecutableMissing>());
+        assert!(encoding.recv().await.is_none());
+
+        let mut encoding = proxy();
+        encoding.shared.finish(&Err(anyhow!("capture_worker_executable_missing")));
+        assert!(!encoding.recv().await.unwrap().unwrap_err().is::<WorkerExecutableMissing>());
     }
     #[tokio::test]
     async fn terminal_wait_preserves_unread_failure_without_frame_credit() {

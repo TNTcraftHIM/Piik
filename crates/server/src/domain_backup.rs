@@ -238,7 +238,7 @@ pub(super) async fn create_copy(
                 .clients
                 .get(&connection)
                 .ok_or_else(|| creation_error("disconnected"))?;
-            Ok((connection, client.close.subscribe()))
+            Ok((connection, client.output.close.subscribe()))
         },
     )
     .await?;
@@ -253,7 +253,7 @@ pub(super) async fn create_copy(
         upload = backup::receive_copy_upload(&headers, body, scratch, Some(&domain.tasks), domain.tmp_dir.clone()) => upload?,
     };
     let authority = domain.hub.clone();
-    let (creation, snapshot, scratch) = domain.tasks.spawn_blocking(move || {
+    let (creation, staged) = domain.tasks.spawn_blocking(move || {
         let (command, submission) =
             native_backup::open_room_copy(archive).map_err(backup::upload_error)?;
         let Command::CreateRoom {
@@ -288,7 +288,8 @@ pub(super) async fn create_copy(
         let room = submission
             .stage(directory.path(), metadata)
             .map_err(backup::upload_error)?;
-        Ok((creation, RoomSnapshot { room, directory }, scratch))
+        // Keep the snapshot ahead of its permit on cancellation or failed handoff.
+        Ok((creation, (RoomSnapshot { room, directory }, scratch)))
     })
     .await
     .map_err(|cause| backup::storage_error("copy-room", &cause))??;
@@ -314,33 +315,35 @@ pub(super) async fn create_copy(
                 .reserve_hosted_creation(&creation)
                 .map_err(creation_error)?;
             let (result, response) = oneshot::channel();
+            let (snapshot, scratch) = staged;
             writer.send(HostCommand::CreateCopy { snapshot, scratch, result });
             Ok::<_, ApiError>((creation, response))
         }).await?;
         let room_id = &creation.summary().id;
         let result = tokio::select! {
             biased;
-            result = response => result,
-            _ = super::wait_closing(&mut stopping) => return Err(creation_error("hosting_unavailable")),
+            result = response => result.ok(),
+            // Once handed off, shutdown cannot tell us whether the writer committed.
+            _ = super::wait_closing(&mut stopping) => None,
         };
         match result {
-            Ok(Ok(room)) => Ok((
+            Some(Ok(room)) => Ok((
                 StatusCode::CREATED,
                 Json(serde_json::json!({ "room": room })),
             )
                 .into_response()),
-            Ok(Err(code)) if code.reason() == "room_created_connection_failed" => Err((
+            Some(Err(code)) if code.reason() == "room_created_connection_failed" => Err((
                 StatusCode::CONFLICT,
                 Json(serde_json::json!({ "error": code.reason(), "roomId": room_id })),
             )),
-            Ok(Err(code)) if code.reason() != "room_creation_unconfirmed" => {
+            Some(Err(code)) if code.reason() != "room_creation_unconfirmed" => {
                 state.turn(move |hub| {
                     let effects = hub.authority.cancel_hosted_creation(&creation);
                     hub.apply(effects);
                 }).await;
                 Err(creation_error(code.reason()))
             }
-            Ok(Err(_)) | Err(_) => Err((
+            Some(Err(_)) | None => Err((
                 StatusCode::SERVICE_UNAVAILABLE,
                 Json(
                     serde_json::json!({ "error": "room_creation_unconfirmed", "roomId": room_id }),

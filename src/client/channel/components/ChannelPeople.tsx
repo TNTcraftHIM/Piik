@@ -92,7 +92,7 @@ export const ChannelPeople = memo(function ChannelPeople({ channel, roomId, acti
   // Scoped presence already includes every listed member, including offline grants.
   const lookup = listedUsers && listedUsers.length === state?.channel.userCount ? null : query;
   const directory = useProfileDirectory(channel.queryProfiles, lookup, active && lookup ? listedUsers : undefined);
-  const loadAvatars = active && connected && directory.settled;
+  const loadAvatars = active && !inert && connected && directory.settled;
   useEffect(() => {
     if (active && connected && lookup && directory.next === undefined) void directory.load();
   }, [active, lookup, connected]);
@@ -105,6 +105,35 @@ export const ChannelPeople = memo(function ChannelPeople({ channel, roomId, acti
     </div>
   </aside>;
 });
+
+/** The rows on screen, and the ref that each row takes to be counted among them. */
+function useRowsInView() {
+  const [shown, setShown] = useState<readonly string[]>([]);
+  const [mounted] = useState(() => new WeakSet<Element>());
+  const observer = useRef<IntersectionObserver | null>(null);
+  const row = useCallback((node: HTMLElement | null) => {
+    if (!node) return;
+    if (typeof IntersectionObserver === "undefined") return;
+    const rows = observer.current ??= new IntersectionObserver(batch => {
+      const entries = batch.filter(entry => mounted.has(entry.target));
+      if (!entries.length) return;
+      setShown(previous => {
+        const next = new Set(previous);
+        for (const { target, isIntersecting } of entries) next[isIntersecting ? "add" : "delete"](target.getAttribute("data-user-id")!);
+        return [...next];
+      });
+    });
+    mounted.add(node);
+    rows.observe(node);
+    const id = node.getAttribute("data-user-id");
+    return () => {
+      mounted.delete(node);
+      rows.unobserve(node);
+      setShown(previous => previous.includes(id!) ? previous.filter(other => other !== id) : previous);
+    };
+  }, [mounted]);
+  return [shown, row] as const;
+}
 
 function PeopleRows({ channel, roomId, active, loadAvatars, listed, directory }: {
   active: boolean;
@@ -119,7 +148,12 @@ function PeopleRows({ channel, roomId, active, loadAvatars, listed, directory }:
   const inRoom = state ? roomPresentUserIds(state, roomId) : new Set<string>();
   const summaries = useMemo(() => new Map(state?.users.map(user => [user.id, user])), [state?.users]);
   const ids = useMemo(() => [...new Set([...listed.map(user => user.id), ...directory.ids])], [listed, directory.ids]);
-  useProfileAvatars(loadAvatars ? ids : undefined, channel.profiles, channel.loadProfiles);
+  const [shown, shownRow] = useRowsInView();
+  // Ref cleanup runs after render. A new directory can already have different readers.
+  const current = useMemo(() => new Set(ids.filter(id => !summaries.get(id)?.unlisted)), [ids, summaries]);
+  const visible = useMemo(() => typeof IntersectionObserver === "undefined"
+    ? [...current] : shown.filter(id => current.has(id)), [current, shown]);
+  useProfileAvatars(loadAvatars ? visible : undefined, channel.profiles, channel.loadProfiles);
   // A new identity can sort before the last cursor while the panel is closed.
   const missingAfterLastPage = directory.next === null && ids.length < (state?.channel.userCount ?? 0);
   const [here, elsewhere, offline] = presenceGroups(state, roomId, ids.flatMap(id => {
@@ -146,7 +180,7 @@ function PeopleRows({ channel, roomId, active, loadAvatars, listed, directory }:
         disabled={!connected}
         onHide={() => channel.hideOfflineMember(user.id)} />
       : undefined;
-    return <ChannelUser key={user.id} id={user.id} name={displayName} avatar={user.avatar ?? undefined}
+    return <ChannelUser key={user.id} rowRef={shownRow} id={user.id} name={displayName} avatar={user.avatar ?? undefined}
       self={user.id === self?.id} owner={user.id === room?.creatorId} channelOwner={user.id === state?.channel.ownerId} online={isOnline}
       onOpenMember={openMember}
       actions={hideAction} />;
