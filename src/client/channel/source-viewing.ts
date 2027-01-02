@@ -338,7 +338,8 @@ export class SourceViewing {
       check();
     } catch (error) {
       controller.signal.throwIfAborted();
-      if (withdrawn && this.watching.get(publicationId) === watch) {
+      // A lost connection keeps the watch, which the resumed one subscribes again.
+      if (withdrawn && this.watching.get(publicationId) === watch && !(error instanceof Error && error.message === "disconnected")) {
         this.retire(publicationId);
         this.session.refreshActivity();
       }

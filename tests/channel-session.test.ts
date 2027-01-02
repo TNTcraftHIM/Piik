@@ -30444,6 +30444,22 @@ test("manual picture retry reports a rejected reacquisition without retiring sib
   } finally { session.close(); }
 });
 
+test("a picture retry cut off between its two steps is finished by the resumed connection", async () => {
+  const { session, socket, state } = await retryPictureFixture();
+  try {
+    const retry = session.retryPicture("one"), rejected = expect(retry).rejects.toThrow("disconnected"), off = socket.sent.at(-1)!;
+    state.subscriptions = ["two", "voice"]; socket.receive({ type: "state", state });
+    socket.receive({ type: "reply", requestId: off.requestId, result: { type: "done" } });
+    await vi.waitFor(() => expect(socket.sent.at(-1)).toMatchObject({ type: "subscribe", publicationId: "one", enabled: true }));
+    session.reconnect();
+    await rejected;
+    const resumed = ChannelSocket.current;
+    await resumed.onopen?.();
+    resumed.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint", state });
+    expect(resumed.sent.filter(command => command.type === "subscribe")).toMatchObject([{ publicationId: "one", enabled: true }]);
+  } finally { session.close(); }
+});
+
 test("manual picture retry rejects a duplicate or failed withdrawal through the existing pending/error owner", async () => {
   const { session, socket, pc } = await retryPictureFixture();
   try {

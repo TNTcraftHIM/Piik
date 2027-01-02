@@ -268,11 +268,17 @@ export class SourceFollowing {
       const room = state.channel.rooms.find(room => room.id === intent.roomId);
       if (anchor.recovery && (!room?.available || room.unanswered)) continue;
       if (!can(room, "read")) { delete intent.confirmed; continue; }
+      if (anchor.kind === "screen" && !anchor.recovery && !anchor.successor && !this.isWatching(id)) {
+        delete intent.confirmed;
+        continue;
+      }
       const sources = anchor.kind === "screen" ? state.publications : state.watchActivities;
       const subscribed = anchor.kind === "screen" ? state.subscriptions.includes(id) : state.watchSubscriptions.some(value => value.id === id);
       const named = [...state.publications, ...state.watchActivities].some(source => matchingAnchor(source, id, intent));
       if (subscribed || named) continue;
       const present = sources.some(source => source.id === id);
+      // A picture retry temporarily withdraws the subscription without leaving the source.
+      if (present && anchor.kind === "screen" && this.isWatching(id)) continue;
       if (anchor.recovery) {
         // End the wait for a departed sender when a new screen appears. Leave the choice to the viewer.
         if (anchor.recovery === "session" && anchor.kind === "screen" && !present
