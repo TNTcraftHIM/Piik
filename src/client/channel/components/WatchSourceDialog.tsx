@@ -15,7 +15,7 @@ import { ChannelSettingsActions, ChannelSettingsDialog } from "./ChannelSettings
 import { OpenedPageAddress, PageVideoChoice } from "./OpenedWatchPage";
 import { dismissWatchSource } from "./use-watch-source-dialog";
 import { useSettingsAction, type SettingsAction } from "../../ui/use-settings-action";
-import { completeWatchURL, hasUnsupportedWatchScheme, readableRoom, watchEntryURL } from "../protocol";
+import { completeWatchURL, hasUnsupportedWatchScheme, parseWatchAddress, readableRoom } from "../protocol";
 import "./channel-share-control.css";
 import { CaptureSourceCard } from "../../components/living/CaptureSourceCard";
 
@@ -48,11 +48,12 @@ export function WatchSourceDialog({ channel, roomId, target, address = "", opera
   const confirmLabel = replacing ? "watch.switchVideo" : "watch.startVideo";
   const preview = channel.watchPreview(roomId, target);
   const closeAfterPublish = () => { if (!channel.watchPreview(roomId, target) && !channel.watchPage(roomId, target)?.watchSources) onClose(); };
-  const mediaURL = watchEntryURL(url);
-  const validURL = mediaURL !== null;
+  const parsed = parseWatchAddress(url);
+  const tooLong = parsed === "too_long";
+  const mediaURL = tooLong ? null : parsed;
   const resolvedURL = mediaURL?.href ?? url.trim();
-  const unsupportedScheme = !validURL && hasUnsupportedWatchScheme(url);
-  const invalidURL = unsupportedScheme || error === "invalid_watch_url";
+  const blockedAddress = tooLong || (!mediaURL && hasUnsupportedWatchScheme(url));
+  const invalidURL = blockedAddress || error === "invalid_watch_url";
   const addressKind = mediaURL && watchEntry(mediaURL, channel.pagePlayer);
   // An address that is neither a file nor a supported player may be a webpage, which only the App can open.
   const maybePage = !!mediaURL && !channel.pagePlayer && watchEntry(mediaURL, true) === "page";
@@ -305,7 +306,7 @@ export function WatchSourceDialog({ channel, roomId, target, address = "", opera
           onBlur={() => { const completed = completeWatchURL(url); if (completed !== url) setURL(completed); }}
           onChange={event => { clearError(); setURL(event.target.value); }} autoComplete="off" />
       </span></label>
-      {invalidURL ? <p id={`${addressForm}-url-note`} className="c3-settings-error" role="alert">{t("client.bookmarks.invalidAddress")}</p>
+      {invalidURL ? <p id={`${addressForm}-url-note`} className="c3-settings-error" role="alert">{t(tooLong ? "watch.urlTooLong" : "client.bookmarks.invalidAddress")}</p>
         : pageHint && <p id={`${addressForm}-url-note`} className={`c3-diagnosis-app${unplayable ? " c3-settings-error" : ""}`} role={unplayable ? "alert" : undefined}>
           {t(pageHint)}{onConnectApp && <>{" "}
             <button type="button" onClick={event => {
@@ -322,7 +323,7 @@ export function WatchSourceDialog({ channel, roomId, target, address = "", opera
         <Btn icon="x" quiet title="common.cancel" cap="common.cancel" disabled={committing} onClick={close} />
         <Btn type="submit" form={addressForm} icon={retryAddress ? "refresh" : "play"} tone="primary"
           title={addressAction} cap={addressAction}
-          busy={busy && !retryAddress} disabled={busy ? !retryAddress : !url.trim() || unsupportedScheme} />
+          busy={busy && !retryAddress} disabled={busy ? !retryAddress : !url.trim() || blockedAddress} />
       </ChannelSettingsActions>
     </form>}
   </ChannelSettingsDialog>;

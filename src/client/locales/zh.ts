@@ -703,6 +703,7 @@ export const zh = {
   "watch.file.unsupported": "无法播放此文件。请选择其他 MP4、MOV 或 WebM 视频。",
   "watch.file.unavailable": "无法读取此文件。请重新选择。",
   "watch.url": "视频或网页地址",
+  "watch.urlTooLong": "网址过长，请换用较短的链接。",
   "watch.urlHelp": "播放、进度和速度由你控制。",
   "watch.preparingVideo": "正在准备视频。如果长时间没有开始，请在原网页中点击播放。",
   "watch.manual": "手动选择播放方式",

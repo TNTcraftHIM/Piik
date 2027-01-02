@@ -157,9 +157,9 @@ export const watchSourceSchema = z.discriminatedUnion("kind", [
   z.object({ kind: z.literal("website"), url: watchURLSchema.optional(), mediaUrl: watchURLSchema.optional() }),
 ]);
 export type WatchSource = z.infer<typeof watchSourceSchema>;
+const watchURLTooLong = (url: string) => utf8.encode(url).byteLength > MAX_WATCH_URL_BYTES;
 /** Validate a locally authored media address before submission. */
-export const sharableWatchURL = (url: string) => utf8.encode(url).byteLength <= MAX_WATCH_URL_BYTES
-  && watchURLSchema.safeParse(url).success;
+export const sharableWatchURL = (url: string) => !watchURLTooLong(url) && watchURLSchema.safeParse(url).success;
 const WATCH_EXPLICIT_SCHEME = /^[a-zA-Z][a-zA-Z0-9+.-]*:/;
 const WATCH_HOST_PORT_PREFIX = /^[a-zA-Z0-9.-]+:\d+(?:[/?#]|$)/;
 /** True when the entered text begins with an explicit non-HTTP(S) scheme rather than a host:port prefix. */
@@ -168,14 +168,18 @@ export function hasUnsupportedWatchScheme(rawURL: string): boolean {
   return WATCH_EXPLICIT_SCHEME.test(address) && !WATCH_HOST_PORT_PREFIX.test(address) && !/^https?:/i.test(address);
 }
 /** Parse a person-entered watch address, defaulting a bare host/path to HTTPS while keeping full path, query, hash and explicit HTTP. */
-export function watchEntryURL(rawURL: string): URL | null {
+export function parseWatchAddress(rawURL: string): URL | "too_long" | null {
   const address = rawURL.trim();
   if (!address || address.startsWith("/")) return null;
   const hasScheme = WATCH_EXPLICIT_SCHEME.test(address) && !WATCH_HOST_PORT_PREFIX.test(address);
   const url = absoluteURL(hasScheme ? address : `https://${address}`);
-  if (!url || !sharableWatchURL(url.href)) return null;
+  if (!url || !watchURLSchema.safeParse(url.href).success) return null;
   if (!hasScheme && !url.hostname.includes(".") && url.hostname !== "localhost" && !url.hostname.startsWith("[")) return null;
-  return url;
+  return watchURLTooLong(url.href) ? "too_long" : url;
+}
+export function watchEntryURL(rawURL: string): URL | null {
+  const result = parseWatchAddress(rawURL);
+  return result === "too_long" ? null : result;
 }
 /** Complete a bare watch address with HTTPS on blur without altering explicit schemes or invalid entries. */
 export function completeWatchURL(rawURL: string): string {

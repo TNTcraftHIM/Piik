@@ -695,6 +695,7 @@ export const ja = {
   "watch.file.unsupported": "このファイルは再生できません。別の MP4、MOV、WebM の動画を選んでください。",
   "watch.file.unavailable": "このファイルを読み込めません。もう一度選んでください。",
   "watch.url": "動画またはウェブページの URL",
+  "watch.urlTooLong": "URL が長すぎます。短いリンクをお試しください。",
   "watch.urlHelp": "再生、再生位置、速度はあなたが操作します。",
   "watch.connectApp": "ページ上部から、ウェブページの再生に対応した Piik App に接続してください。",
   "watch.pageNeedsApp": "ウェブページを開いて動画を選ぶには、Piik App に接続してください。",

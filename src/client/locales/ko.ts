@@ -695,6 +695,7 @@ export const ko = {
   "watch.file.unsupported": "이 파일은 재생할 수 없어요. 다른 MP4, MOV 또는 WebM 동영상을 선택해 주세요.",
   "watch.file.unavailable": "이 파일을 읽을 수 없어요. 다시 선택해 주세요.",
   "watch.url": "동영상 또는 웹페이지 URL",
+  "watch.urlTooLong": "주소가 너무 길어요. 더 짧은 링크를 사용해 주세요.",
   "watch.urlHelp": "재생, 진행, 속도는 내가 제어해요.",
   "watch.connectApp": "페이지 상단에서 웹페이지 재생을 지원하는 Piik App에 연결하세요.",
   "watch.pageNeedsApp": "웹페이지를 열어 동영상을 선택하려면 Piik App에 연결하세요.",

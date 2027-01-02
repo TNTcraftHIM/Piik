@@ -528,6 +528,19 @@ describe("Webpage watch presentation", () => {
     expect(entered.text).not.toContain(t("en", "watch.pageNeedsApp"));
   });
 
+  it("explains the encoded watch address limit only for otherwise valid addresses", async () => {
+    setCopy({ lang: "en" });
+    const browser = { appConnected: false, pagePlayer: false };
+    const address = "media.test/movie.mp4?q=".padEnd(MAX_WATCH_URL_BYTES - "https://".length - 1, "a");
+    const long = await enteredAddress(browser, address + "界");
+    expect(long).toMatchObject({ ready: false, invalid: true });
+    expect(long.text).toContain(t("en", "watch.urlTooLong"));
+    expect(long.text).not.toContain(t("en", "client.bookmarks.invalidAddress"));
+    expect(await enteredAddress(browser, " " + address + "b ")).toMatchObject({ ready: true, invalid: false });
+    const invalid = await enteredAddress(browser, "https://user@" + address, "invalid_watch_url");
+    expect(invalid.text).toContain(t("en", "client.bookmarks.invalidAddress"));
+  });
+
   it("keeps the entire watch address until the canonical URL is checked", () => {
     const channel = { pending: new Set(), watchPage: () => undefined, watchPreview: () => undefined,
       sourceSelectionCommitting: () => false } as unknown as ChannelController;

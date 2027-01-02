@@ -705,6 +705,7 @@ export const en: Record<CopyKey, string> = {
   "watch.file.unsupported": "This file can't be played. Choose another MP4, MOV or WebM video.",
   "watch.file.unavailable": "This file can't be read. Choose it again.",
   "watch.url": "Video or webpage URL",
+  "watch.urlTooLong": "This URL is too long. Try a shorter link.",
   "watch.urlHelp": "You control play, position and speed.",
   "watch.preparingVideo": "Preparing this video. If it doesn’t start, press play on its webpage.",
   "watch.manual": "Choose the playback method yourself",

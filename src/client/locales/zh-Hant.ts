@@ -695,6 +695,7 @@ export const zhHant = {
   "watch.file.unsupported": "無法播放此檔案。請選擇其他 MP4、MOV 或 WebM 影片。",
   "watch.file.unavailable": "無法讀取此檔案。請重新選擇。",
   "watch.url": "影片或網頁網址",
+  "watch.urlTooLong": "網址過長，請改用較短的連結。",
   "watch.urlHelp": "播放、進度和速度由你控制。",
   "watch.connectApp": "請用頁面上方的入口連線至支援網頁播放的 Piik App。",
   "watch.pageNeedsApp": "連線至 Piik App 後，即可開啟網頁選影片。",
