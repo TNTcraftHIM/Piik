@@ -305,6 +305,7 @@ pub(crate) struct Runtime {
 }
 #[derive(Clone)]
 pub(crate) struct Transport {
+    pub(super) negotiation_needed: Arc<AtomicBool>,
     initial_candidates: Weak<()>,
     trickle: Weak<Mutex<Option<String>>>,
     shared_v4: Option<Weak<UdpIo>>,
@@ -319,6 +320,7 @@ pub(super) fn external_close_gate() -> (Transport, impl std::future::Future<Outp
     let (tx, mut rx) = mpsc::channel(1);
     let (pair, instance) = (Uuid::new_v4(), Uuid::new_v4());
     let transport = Transport {
+        negotiation_needed: Default::default(),
         initial_candidates: Weak::new(), trickle: Weak::new(), shared_v4: None,
         pair, turn_possible: false, instance, tx,
     };
@@ -1427,6 +1429,7 @@ impl Runtime {
         let initial_candidates = Arc::new(());
         let trickle = Arc::new(Mutex::new(None));
         let handle = Transport {
+            negotiation_needed: Default::default(),
             trickle: Arc::downgrade(&trickle),
             initial_candidates: Arc::downgrade(&initial_candidates),
             turn_possible: urls.iter().any(|url| url.is_turn),
@@ -2141,7 +2144,7 @@ impl Transport {
             if e.outputs.values().any(|o| !o.retired && o.mid.is_none())
                 || e.channels.values().any(|c| c.id.is_none())
             {
-                e.emit(Event::Negotiate(e.handle.pair));
+                e.request_negotiation();
             }
             let mut floors = FloorTracks::default();
             let mut supplies = Vec::new();
@@ -2171,7 +2174,7 @@ impl Transport {
                 e.end_receive_track(supply.mid);
                 e.prune_stats();
             }
-            e.emit(Event::Negotiate(e.handle.pair));
+            e.request_negotiation();
             Ok(true)
         }).await
     }
@@ -2189,7 +2192,7 @@ impl Transport {
             }
             if changed {
                 e.prune_stats();
-                e.emit(Event::Negotiate(e.handle.pair));
+                e.request_negotiation();
             }
             Ok(())
         }).await
@@ -2311,7 +2314,7 @@ impl Transport {
                     closed,
                 },
             );
-            e.emit(Event::Negotiate(e.handle.pair));
+            e.request_negotiation();
             Ok(())
         })
         .await?;
@@ -2394,7 +2397,7 @@ impl Transport {
                     waiting: HashSet::new(),
                 },
             );
-            e.emit(Event::Negotiate(e.handle.pair));
+            e.request_negotiation();
             Ok((rx, writable, stream))
         })
         .await
@@ -2519,7 +2522,7 @@ impl Transport {
                 }
             }
             e.prune_stats();
-            e.emit(Event::Negotiate(e.handle.pair));
+            e.request_negotiation();
             Ok(())
         })
         .await
@@ -3315,6 +3318,14 @@ impl Engine {
             }
         }
     }
+    // The driver reads the latest desired channels and tracks, not each edit.
+    // Keep the request on this transport instance even if the event queue is full.
+    fn request_negotiation(&self) {
+        if !self.events.local() && !self.handle.negotiation_needed.swap(true, Ordering::AcqRel) {
+            self.bandwidth_changed.notify_one();
+        }
+    }
+
     fn emit(&mut self, event: Event) -> bool {
         #[cfg(not(target_os = "android"))]
         if matches!(

@@ -769,7 +769,7 @@ async fn saturated_channel_announcement_closes_only_the_unclaimed_input() -> Res
         let (room, remote_room) = open(&left, &right, &mut events).await?;
         right.call(|engine| {
             let EventTarget::Peer(events) = &engine.events else { unreachable!() };
-            while events.try_send(Event::Negotiate(engine.handle.pair)).is_ok() {}
+            while events.try_send(Event::State(engine.handle.pair, PeerState::Connected)).is_ok() {}
             Ok(())
         }).await?;
 
@@ -840,6 +840,7 @@ async fn reader_end_case(resume: Option<ResumeReader>) -> Result<()> {
     let (commands, receiver) = mpsc::channel(1);
     drop(receiver); // Exercise Driver/Track queues without constructing a network engine.
     let pc = Transport {
+        negotiation_needed: Default::default(),
         initial_candidates: Weak::new(),
         trickle: Weak::new(),
         turn_possible: false,
@@ -906,7 +907,6 @@ async fn reader_end_case(resume: Option<ResumeReader>) -> Result<()> {
             pending_offer: None,
             stable_outputs: None,
             answer: None,
-            negotiate: false,
             ignore_offer: false,
             candidates: vec![],
             remote: HashMap::from([
@@ -1250,6 +1250,7 @@ async fn install_retirement_pair(
     let id = Uuid::new_v4();
     let instance = Uuid::new_v4();
     let pc = Transport {
+        negotiation_needed: Default::default(),
         initial_candidates: Weak::new(),
         trickle: Weak::new(),
         turn_possible: false,
@@ -1303,7 +1304,6 @@ async fn install_retirement_pair(
             pending_offer: None,
             stable_outputs: None,
             answer: None,
-            negotiate: false,
             ignore_offer: false,
             candidates: vec![],
             remote: HashMap::new(),
@@ -3600,7 +3600,7 @@ async fn full_driver_queue_retries_track_on_the_next_rtp_packet() -> Result<()> 
             })
         };
 
-        while f.driver.events.try_send(Event::Negotiate(pair)).is_ok() {}
+        while f.driver.events.try_send(Event::State(pair, PeerState::Connected)).is_ok() {}
         send_packet(960).await?;
         assert!(next_track(&mut f.events).is_none());
         send_packet(1920).await?;
@@ -3632,7 +3632,7 @@ async fn initial_candidate_overflow_retires_only_its_pair() -> Result<()> {
     plan.peer_id = Uuid::new_v4();
     let (events, mut received) = mpsc::channel(1);
     f.driver.events = events;
-    f.driver.events.try_send(Event::Negotiate(plan.id)).unwrap();
+    f.driver.events.try_send(Event::State(plan.id, PeerState::Connected)).unwrap();
     f.driver.create_pair(&plan).await?;
     let missed = plan.id;
     received.try_recv()?;
@@ -3645,6 +3645,42 @@ async fn initial_candidate_overflow_retires_only_its_pair() -> Result<()> {
     assert!(f.driver.pairs.contains_key(&plan.id));
     f.close().await;
     Ok(())
+}
+
+#[tokio::test]
+async fn a_full_driver_queue_preserves_room_data_and_new_channel_negotiation() -> Result<()> {
+    use crate::peer::tests::support::{vp8, Fixture};
+
+    let mut f = Fixture::new(vp8()).await?;
+    let result = async {
+        f.until(|f| f.driver.pairs.values().all(|p| {
+            p.connected() && p.data.control_open() && p.pending_offer.is_none()
+        })).await?;
+        let busy = f.parents[0].pair;
+        let healthy = f.sink;
+        let pc = f.driver.pairs[&healthy].pc.clone();
+        // Hold the driver's next turn while another pair fills the callback queue.
+        while f.driver.events.try_send(Event::State(busy, PeerState::Connected)).is_ok() {}
+        ensure!(f.driver.events.capacity() == 0);
+        let first = pc.create_channel("test-first").await?.token;
+        let second = pc.create_channel("test-second").await?.token;
+        while f.events.try_recv().is_ok() {}
+        f.driver.reconcile_pair_events().await;
+        for id in [busy, healthy] {
+            let p = &f.driver.pairs[&id];
+            ensure!(p.connected() && p.data.control_open() && !p.room_data_failed);
+        }
+        // On an established SCTP association offer() assigns the channel IDs
+        // even when there is no new SDP to send.
+        pc.call(move |engine| {
+            for token in [first, second] {
+                ensure!(engine.channels[&token].id.is_some());
+            }
+            Ok(())
+        }).await
+    }.await;
+    f.close().await;
+    result
 }
 
 #[tokio::test]
@@ -3664,7 +3700,7 @@ async fn saturated_connection_transition_retires_only_its_pair() -> Result<()> {
         }).await?;
         f.until(|f| f.reported.iter().any(|command| matches!(command,
             WireCommand::LinkState { pair_id, state: LinkState::Disconnected } if *pair_id == pair))).await?;
-        while f.driver.events.try_send(Event::Negotiate(pair)).is_ok() {}
+        while f.driver.events.try_send(Event::State(pair, PeerState::Connected)).is_ok() {}
         ensure!(f.events.len() == 1024);
         f.driver.pairs[&pair].pc.call(|engine| {
             engine.event(RtcEvent::Connected);
@@ -3842,7 +3878,7 @@ async fn live_ice_adopts_prepared_path_on_original_pair() -> Result<()> {
                 let mut stats = engine.peer_stats.clone().context("selected pair stats")?;
                 stats.selected_candidate_pair = None;
                 let EventTarget::Peer(events) = &engine.events else { unreachable!() };
-                while events.try_send(Event::Negotiate(id)).is_ok() {}
+                while events.try_send(Event::State(id, PeerState::Connected)).is_ok() {}
                 engine.event(RtcEvent::PeerStats(stats.clone()));
                 ensure!(!engine.overflow.load(Ordering::Acquire));
                 Ok(stats)

@@ -707,7 +707,6 @@ pub(crate) enum VideoReadFailure {
 pub(crate) enum Event {
     InputMessage(Uuid, Uuid, piik_core::input::InputFrame),
     InputClosed(Uuid, Uuid, bool),
-    Negotiate(Uuid),
     Candidate(
         Uuid,
         IceCandidate,
@@ -859,7 +858,6 @@ struct Pair {
     pending_offer: Option<PendingOffer>,
     stable_outputs: Option<HashSet<Uuid>>,
     answer: Option<Signal>,
-    negotiate: bool,
     ignore_offer: bool,
     candidates: Vec<String>,
     remote: HashMap<String, Uuid>,
@@ -1089,7 +1087,7 @@ impl Pair {
             let Some(codec) = self.pc.confirm(output.id).await? else {
                 continue;
             };
-            // A remote offer can arrive before our queued Negotiate. An idle MID
+            // A remote offer can arrive before our next offer. An idle MID
             // then describes the previous lease, not a rejection of its successor.
             if offered.is_none() && codec.is_none() && !output.has_negotiated_format() {
                 continue;
@@ -1507,8 +1505,7 @@ impl NativePeers {
                                 Event::OutputFailed { pair, .. } => Some(*pair),
                                 Event::SourceEnded { pair, .. } => Some(*pair),
                                 Event::DataWriteFailed { pair, .. } => Some(*pair),
-                                Event::Negotiate(id)
-                                | Event::Candidate(id, _, _)
+                                Event::Candidate(id, _, _)
                                 | Event::ResumeCandidate(id, _, _)
                                 | Event::PreparedPath(id, ..)
                                 | Event::State(id, _)
@@ -3099,7 +3096,6 @@ impl Driver {
                 pending_offer: None,
                 stable_outputs: None,
                 answer: None,
-                negotiate: false,
                 ignore_offer: false,
                 candidates: vec![],
                 remote: HashMap::new(),
@@ -3462,11 +3458,11 @@ impl Driver {
         let Some(p) = self.pairs.get_mut(&id) else {
             return Ok(());
         };
-        if p.pending_offer.is_some() {
-            p.negotiate = true;
+        // Leave the request pending until the answer. Claim it before awaiting
+        // the transport so an edit made during the offer schedules another turn.
+        if p.pending_offer.is_some() || !p.pc.negotiation_needed.swap(false, Ordering::AcqRel) {
             return Ok(());
         }
-        p.negotiate = false;
         let Some(description) = p.pc.offer().await? else {
             return Ok(());
         };
@@ -3550,7 +3546,7 @@ impl Driver {
                 p.pending_offer = None;
                 // The incoming offer replaces protocol state, not our desired
                 // outputs. Existing MID direction changes need a fresh offer too.
-                p.negotiate = true;
+                p.pc.negotiation_needed.store(true, Ordering::Release);
             }
             let admitted: Vec<_> = signal.tracks.unwrap_or_default().into_iter()
                 .filter(|t| p.plan.incoming.iter().any(|flow| flow.id == t.flow_id))
@@ -3631,9 +3627,7 @@ impl Driver {
                     self.retire_output(id, key, source, output, true).await;
                 }
             }
-            if self.pairs[&id].negotiate {
-                self.offer(id).await?;
-            }
+            self.offer(id).await?;
             self.reconcile_receivers(id).await?;
             self.refresh_outputs().await;
         } else if let Some(c) = signal.candidate {
@@ -3871,13 +3865,18 @@ impl Driver {
 
             let p = &self.pairs[&id];
             let established = p.established();
-            if !p.overflow.swap(false, Ordering::AcqRel) {
-                continue;
-            }
-            if established {
+            if p.overflow.swap(false, Ordering::AcqRel) {
+                if !established {
+                    self.fail(id, RetirementReason::EventFailed).await;
+                    continue;
+                }
                 self.fail_room_data(id).await;
-            } else {
-                self.fail(id, RetirementReason::EventFailed).await;
+            }
+            if self.pairs[&id].pc.negotiation_needed.load(Ordering::Acquire) {
+                if let Err(error) = self.offer(id).await {
+                    log::warn!("Native pair negotiation failed: {error}");
+                    self.fail(id, RetirementReason::EventFailed).await;
+                }
             }
         }
     }
@@ -4116,11 +4115,6 @@ impl Driver {
                 source,
                 output,
             } => self.output_failed(pair, key, source, output).await,
-            Event::Negotiate(id) => {
-                if self.pairs.contains_key(&id) {
-                    self.offer(id).await?;
-                }
-            }
             Event::ResumeCandidate(id, instance, candidate) => {
                 if self.pairs.get(&id).is_some_and(|pair| pair.pc.instance == instance) {
                     self.send_candidate(id, candidate, None).await?;
