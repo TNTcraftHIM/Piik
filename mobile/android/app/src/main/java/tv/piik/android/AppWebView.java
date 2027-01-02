@@ -36,7 +36,6 @@ import java.util.LinkedHashSet;
 import java.util.List;
 
 final class AppWebView implements AutoCloseable {
-  private static final int WEB_MEDIA = 41;
   @SuppressWarnings("deprecation")
   private static final int LEGACY_FULLSCREEN_UI_FLAGS = View.SYSTEM_UI_FLAG_LAYOUT_STABLE
       | View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
@@ -60,8 +59,8 @@ final class AppWebView implements AutoCloseable {
   private ValueCallback<Uri[]> chooser;
   private Page permissionOwner;
   private PermissionRequest permission;
+  private int androidPermissionRequest = -1;
   private AlertDialog mediaPrompt;
-  private boolean androidPermissionPending;
   private AlertDialog tlsError;
   private boolean closed;
 
@@ -526,7 +525,7 @@ final class AppWebView implements AutoCloseable {
 
     @Override
     public void onPermissionRequest(PermissionRequest request) {
-      if (page != active() || permission != null || androidPermissionPending
+      if (page != active() || permission != null
           || !activity.hasWindowFocus() || !sameOrigin(page, request)) {
         request.deny();
         return;
@@ -541,9 +540,11 @@ final class AppWebView implements AutoCloseable {
       mediaPrompt = new AlertDialog.Builder(activity)
           .setMessage(NativeStrings.of(activity).getString(mediaPromptText(androidPermissions),
               origin(request.getOrigin()).toString()))
-          .setNegativeButton(android.R.string.cancel, (dialog, button) -> finishPermission(false))
-          .setPositiveButton(NativeStrings.of(activity).getText(R.string.webview_allow), (dialog, button) -> grantAndroidPermissions(androidPermissions))
-          .setOnCancelListener(dialog -> finishPermission(false))
+          .setNegativeButton(android.R.string.cancel, (dialog, button) -> { if (permission == request) finishPermission(false); })
+          .setPositiveButton(NativeStrings.of(activity).getText(R.string.webview_allow), (dialog, button) -> {
+            if (permission == request) grantAndroidPermissions(androidPermissions);
+          })
+          .setOnCancelListener(dialog -> { if (permission == request) finishPermission(false); })
           .create();
       mediaPrompt.show();
     }
@@ -585,15 +586,18 @@ final class AppWebView implements AutoCloseable {
     if (missing.length == 0) {
       finishPermission(true);
     } else {
-      androidPermissionPending = true;
-      activity.requestPermissions(missing, WEB_MEDIA);
+      int code = activity.nextWebMediaRequest();
+      androidPermissionRequest = code;
+      try {
+        activity.requestPermissions(missing, code);
+      } catch (RuntimeException unavailable) {
+        if (androidPermissionRequest == code) finishPermission(false);
+      }
     }
   }
 
   void onRequestPermissionsResult(int request) {
-    if (request != WEB_MEDIA) return;
-    androidPermissionPending = false;
-    if (permission == null) return;
+    if (permission == null || androidPermissionRequest != request) return;
     String[] required = androidPermissions(permission);
     finishPermission(required != null && Arrays.stream(required)
         .allMatch(name -> activity.checkSelfPermission(name) == PackageManager.PERMISSION_GRANTED));
@@ -626,6 +630,7 @@ final class AppWebView implements AutoCloseable {
   }
 
   private void clearPermission() {
+    androidPermissionRequest = -1;
     permission = null;
     permissionOwner = null;
     AlertDialog dialog = mediaPrompt;

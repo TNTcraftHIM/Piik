@@ -29,11 +29,13 @@ public final class WebViewActivity extends Activity {
   private static final int NOTIFICATIONS = 13;
   private static final int SAVE_DOCUMENT = 18;
   private static final int FILE_PICKER = 40;
+  private static final int FIRST_WEB_MEDIA = 42;
   static WebViewActivity current;
 
   // The picker result outlives the WebView document that requested it.
   private boolean savePending;
   private boolean filePickerPending;
+  private int nextWebMedia = FIRST_WEB_MEDIA;
   private WebViewDownloads saveOwner;
   private Runnable unregisterBack = () -> {};
   private FrameLayout root;
@@ -92,6 +94,7 @@ public final class WebViewActivity extends Activity {
       notificationRequest = state.getBoolean("notificationRequest");
       savePending = state.getBoolean("savePending");
       filePickerPending = state.getBoolean("filePickerPending");
+      nextWebMedia = state.getInt("nextWebMedia", FIRST_WEB_MEDIA);
       history = (RetainedHistory) getLastNonConfigurationInstance();
     } else if (Build.VERSION.SDK_INT >= 33
         && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -161,6 +164,7 @@ public final class WebViewActivity extends Activity {
     state.putBoolean("notificationRequest", notificationRequest);
     state.putBoolean("savePending", savePending);
     state.putBoolean("filePickerPending", filePickerPending);
+    state.putInt("nextWebMedia", nextWebMedia);
 
     super.onSaveInstanceState(state);
   }
@@ -281,6 +285,13 @@ public final class WebViewActivity extends Activity {
     } else if (browser != null) {
       browser.onRequestPermissionsResult(request);
     }
+  }
+
+  // Only the next code survives recreation. The request belongs to its WebView.
+  int nextWebMediaRequest() {
+    int code = nextWebMedia;
+    nextWebMedia = code == 0xffff ? FIRST_WEB_MEDIA : code + 1;
+    return code;
   }
 
   // The Android result can outlive the requesting WebView, including Activity recreation.
