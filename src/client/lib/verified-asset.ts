@@ -1,6 +1,5 @@
-// The build's hashed files can also come from a mirror, such as assets.piik.tv for a release. The external shell's loader
-// (asset-loader.ts) commits to the mirror only after the browser proved it enforces the import map's integrity and
-// the mirror answered, and then sets __PIIK_ASSETS__. Without it every file comes from the page's own origin.
+// The external shell sets __PIIK_ASSETS__ when it chooses a verified mirror.
+// Without it, assets come from the page's own origin.
 
 declare global {
   interface Window {
@@ -13,14 +12,16 @@ declare global {
     };
     /** The loader is still choosing where the entry comes from, so index.html leaves its failure panel to it. */
     __piikBooting?: boolean;
-    /** The first page, or its failure, has rendered: the loader stops watching the mirror. */
+    /** While starting from the mirror, retry once on the page's own origin. */
+    __piikRetryEntry?: () => void;
+    /** The first page, or its failure, has rendered. */
     __piikBootReady?: () => void;
     /** index.html's failure panel, for a page that cannot start. */
     __piikShowEntryFailure?: () => void;
   }
 }
 
-/** Set when the mirror failed in this tab: the tab then keeps to the page's own copy and later loads lose no time. */
+/** A failed build key, optionally prefixed for one origin load in this tab. */
 export const MIRROR_FAILED_KEY = "piik:asset-fallback";
 // A new server supplies a digest. Older servers include the URL in the tab key.
 const shareable = (entry: string) => /^[\w-]{43}$/.test(entry);
@@ -61,15 +62,16 @@ export function externalAssetTarget(url: string): { url: string; integrity: stri
 
 /**
  * Whether this tab may use the mirror: it has not failed here, and the tab can remember if it does. Without that
- * memory a reload after a stall would only meet the mirror again, so such a tab keeps to the page's own copy.
+ * memory an automatic reload could return to the same failed mirror.
  */
 export function mirrorUsable(entry: string): boolean {
   try {
     const failed = sessionStorage.getItem(MIRROR_FAILED_KEY);
-    // A rolling deploy may change the key during an automatic reload.
+    // A rolling deploy may change the key during a reload.
     // Always finish that one navigation on the origin before trying again.
     if (failed?.startsWith(RELOAD_ONCE)) {
-      sessionStorage.setItem(MIRROR_FAILED_KEY, failed.slice(RELOAD_ONCE.length));
+      if (failed === RELOAD_ONCE) sessionStorage.removeItem(MIRROR_FAILED_KEY);
+      else sessionStorage.setItem(MIRROR_FAILED_KEY, failed.slice(RELOAD_ONCE.length));
       return false;
     }
     if (failed === entry) return false;
@@ -86,6 +88,15 @@ export function mirrorUsable(entry: string): boolean {
   } catch {
     return true;
   }
+}
+
+/** A manual retry requests one origin load, even if a different build answers the reload. */
+export function retryFromOrigin(): void {
+  try {
+    const failed = sessionStorage.getItem(MIRROR_FAILED_KEY) ?? "";
+    if (!failed.startsWith(RELOAD_ONCE)) sessionStorage.setItem(MIRROR_FAILED_KEY, RELOAD_ONCE + failed);
+  } catch { /* A user-requested reload is safe even without a loop guard. */ }
+  location.reload();
 }
 
 /**

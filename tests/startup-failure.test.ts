@@ -30,13 +30,23 @@ describe("startup failure fallback and diagnostics", () => {
   it("offers help without JavaScript and skips the brief wait if the HTML itself arrives late", () => {
     expect(html).toMatch(/<noscript>[\s\S]*JavaScript[\s\S]*<\/noscript>/);
     const message = entryPart(), controls = entryPart(), setTimeout = vi.fn();
+    const window: Partial<Window> = {};
+    const reload = vi.fn();
     const panel = { querySelector: (key: string) => key === "p" ? message : controls };
-    runInNewContext(fallback, { window: {}, navigator: { language: "en" }, location: { hostname: "channel.example" },
+    runInNewContext(fallback, { window, navigator: { language: "en" }, location: { hostname: "channel.example", reload },
       document: { getElementById: () => panel, addEventListener: vi.fn() },
       performance: { now: () => LONG_WAIT_MS + 1 }, setTimeout });
     expect(message.textContent).toBe(startupCopy.en["common.waitingLong"]);
     expect(controls.style.display).toBe("");
     expect(setTimeout).not.toHaveBeenCalled();
+    // A streamed page can show this button before the external loader starts.
+    window.__piikRetryEntry = vi.fn();
+    controls.onclick!();
+    expect(window.__piikRetryEntry).toHaveBeenCalledOnce();
+    expect(reload).not.toHaveBeenCalled();
+    delete window.__piikRetryEntry;
+    controls.onclick!();
+    expect(reload).toHaveBeenCalledOnce();
   });
 
   it("says that a slow entry is loading, then offers a reload, until the entry renders or fails", () => {

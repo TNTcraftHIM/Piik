@@ -85,7 +85,10 @@
         panel.querySelector("div").style.display = wait === "loading" ? "none" : "";
         var retry = panel.querySelector("button");
         retry.textContent = copy[2];
-        retry.onclick = function () { location.reload(); };
+        retry.onclick = function () {
+          if (window.__piikRetryEntry) window.__piikRetryEntry();
+          else location.reload();
+        };
         // No entry module is available. The host still validates the current document and gesture.
         var launcher = /^(localhost|127\.0\.0\.1|\[::1\])$/.test(location.hostname) && /^\/app\/?$/.test(location.pathname);
         var guide = panel.querySelector("#entry-guide");

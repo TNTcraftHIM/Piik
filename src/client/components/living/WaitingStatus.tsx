@@ -45,7 +45,8 @@ export function StartupLoading() {
   return <div className="lr-app"><main className="lr-join">{slow
     ? <PageStatus title={t("common.loading")} waiting={<BrandLoader />} help={<GuideLink topic="troubleshooting" label="help.troubleshooting" />}>
         <p role="status">{t("common.waitingLong")}</p>
-        <Btn icon="refresh" title="common.refresh" cap="common.refresh" onClick={() => window.location.reload()} />
+        <Btn icon="refresh" title="common.refresh" cap="common.refresh" onClick={() =>
+          window.__piikRetryEntry ? window.__piikRetryEntry() : window.location.reload()} />
       </PageStatus>
     : <PageLoading label="common.loading" />}</main></div>;
 }

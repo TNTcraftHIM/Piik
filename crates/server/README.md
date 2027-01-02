@@ -365,12 +365,15 @@ scripts (`importmap.integrity`), the entry stylesheet (`<link integrity>`) and
 streamed WebAssembly modules (WebCrypto SHA-384 with `wasmSizes` raw byte
 limits) from the mirror only when they support integrity enforcement and
 writable tab `sessionStorage`. The App launcher and local visits to a
-loopback channel skip external mirrors. Missing
-manifests, timeouts, verification failures or unavailable storage fall back
-automatically to the channel’s own origin, and dynamic CSS chunks,
-AudioWorklets, APIs, `/channel` WebSocket and media traffic always stay on the
-channel’s origin. After the mirror fails during startup, reloading the
-same tab uses the channel’s copy. A root page with no query or fragment
+loopback channel skip external mirrors. Missing manifests, unavailable
+storage and explicit startup load or integrity failures select the channel’s
+own copy. The browser waits for slow scripts and styles. After 10 s, using
+the page’s reload button selects the channel’s copy for the next load in
+that tab only, if tab storage is writable. WebAssembly still falls back
+after 10 s without data. Dynamic CSS chunks, AudioWorklets, APIs, the
+`/channel` WebSocket and media traffic always stay on the channel’s origin.
+The tab remembers a mirror that failed during startup for that build.
+A root page with no query or fragment
 can save the failed mirror and build’s opaque key in `localStorage` for
 other tabs on the same origin. A change of mirror, build version or hashed
 entry files allows a new attempt after any automatic recovery reload. See the

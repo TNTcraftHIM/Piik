@@ -9,6 +9,8 @@ import {
   MIRROR_SILENCE_MS,
   compileVerifiedWasm,
   externalAssetTarget,
+  mirrorUsable,
+  retryFromOrigin,
   sameOriginAssetUrl,
 } from "../src/client/lib/verified-asset";
 import { writeAssetIntegrity } from "../scripts/build-web.mjs";
@@ -204,6 +206,44 @@ describe("verified external static assets", () => {
     await vi.advanceTimersByTimeAsync((MIRROR_SILENCE_MS - 1_000) * 4 + MIRROR_SILENCE_MS);
     expect(await stalled).toBeInstanceOf(WebAssembly.Module);
     expect(urls).toEqual([`${MIRROR}/assets/mod.wasm`, "https://room.trycloudflare.com/assets/mod.wasm"]);
+  });
+
+  it("retries on the origin once without sharing a failure or losing an earlier tab decision", () => {
+    const entry = "a".repeat(43);
+    const previous = "b".repeat(43);
+    const reload = vi.fn();
+    const shared = vi.fn();
+    const storage = new Map<string, string>();
+    vi.stubGlobal("location", { pathname: "/", search: "", hash: "", reload });
+    vi.stubGlobal("localStorage", { getItem: () => null, setItem: shared });
+    vi.stubGlobal("sessionStorage", {
+      getItem: (key: string) => storage.get(key) ?? null,
+      setItem: (key: string, value: string) => storage.set(key, value),
+      removeItem: (key: string) => storage.delete(key),
+    });
+
+    retryFromOrigin();
+    expect(reload).toHaveBeenCalledOnce();
+    expect(mirrorUsable(entry)).toBe(false);
+    expect(storage.has(MIRROR_FAILED_KEY)).toBe(false);
+    expect(mirrorUsable(entry)).toBe(true);
+
+    for (const value of [previous, "!" + previous]) {
+      storage.set(MIRROR_FAILED_KEY, value);
+      retryFromOrigin();
+      expect(mirrorUsable(entry)).toBe(false);
+      expect(mirrorUsable(entry)).toBe(true);
+      expect(mirrorUsable(previous)).toBe(false);
+    }
+    expect(shared).not.toHaveBeenCalled();
+  });
+
+  it("still honors a manual reload when tab storage becomes unavailable", () => {
+    const reload = vi.fn();
+    vi.stubGlobal("location", { hash: "#r=fixture", reload });
+    vi.stubGlobal("sessionStorage", { getItem: () => null, setItem: () => { throw new Error("denied"); } });
+    retryFromOrigin();
+    expect(reload).toHaveBeenCalledOnce();
   });
 
   it("leaves the mirror once for a module it dropped, but not for other startup failures or without storage", async () => {

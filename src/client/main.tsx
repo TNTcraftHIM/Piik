@@ -63,8 +63,7 @@ async function loadSupportedPage(launcher: boolean): Promise<ComponentType> {
     }
     return (await import("./pages/AppLauncherPage")).AppLauncherPage;
   }
-  // Preload the browser room runtime alongside ChannelPage so a mirror drop or stall on room-host/piik_browser
-  // is still covered by the startup mirror fallback before the page renders and consumes invitation state.
+  // Load both modules before the page consumes the invitation so a failed import can still retry on the origin.
   const [{ ChannelPage }] = await Promise.all([
     import("./pages/ChannelPage"),
     loadRoomHosting(),
