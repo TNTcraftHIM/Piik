@@ -458,7 +458,8 @@ fn ambiguous_room_code_never_routes_to_the_first_matching_writer() {
     assert!(matches!(channel.issue_room_code(session, "example-592"), Err("room_code_ambiguous")));
     assert!(matches!(channel.resolve_room_code(40970), Err("room_code_ambiguous")));
     let attempt = |now| RequestContext { connection, session_id: session, request_id: None, now };
-    for _ in 0..ROOM_CODE_MISSES {
+    // A collision spends a miss and leaves the last slot to another member.
+    for _ in 1..ROOM_CODE_MISSES {
         assert!(matches!(channel.enter_room_code(attempt(5), "040970", None), Err("room_code_ambiguous")));
     }
     assert!(matches!(channel.enter_room_code(attempt(6), "040970", None), Err("rate_limited")));

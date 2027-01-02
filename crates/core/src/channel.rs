@@ -65,6 +65,7 @@ pub struct Channel {
     pub(crate) room_creation_policy: RoomCreationPolicy,
     // When the channel's room-code budget will be full again.
     room_code_full_at: u64,
+    last_room_code_miss: Option<Uuid>,
     ask_unnamed_member_name: bool,
     restorable_rooms: BTreeMap<String, Uuid>,
     pub(crate) pending_room_deletions: BTreeMap<String, Uuid>,
@@ -419,6 +420,7 @@ impl Channel {
             room_writer: None,
             room_creation_policy: RoomCreationPolicy::default(),
             room_code_full_at: 0,
+            last_room_code_miss: None,
             ask_unnamed_member_name: false,
             restorable_rooms: BTreeMap::new(),
             pending_room_deletions: BTreeMap::new(),
@@ -984,8 +986,10 @@ impl Channel {
         let mut sync = BTreeSet::new();
         let replies = ids.iter().flat_map(|id| self.retire_session(*id, retiring[id].1, &mut sync)).collect();
         let recipients = if scoped {
-            self.reconcile_scoped(now, &rooms).map(|pairs| {
-                for endpoint in pairs.into_iter().flat_map(|(a, b)| [a, b]) {
+            // A retiring helper can change grants outside its own rooms.
+            let mut sessions = BTreeSet::new();
+            self.scoped_changes(now, &rooms, None, None, Some(&mut sessions)).map(|pairs| {
+                for endpoint in pairs.into_iter().flat_map(|(a, b)| [a, b]).chain(sessions) {
                     if let Some(session) = self.identity.sessions.get(&endpoint) {
                         users.insert(session.user_id);
                     }
@@ -1241,6 +1245,7 @@ impl Channel {
         self.room_writer = None;
         self.room_creation_policy = header.room_creation_policy;
         self.room_code_full_at = 0;
+        self.last_room_code_miss = None;
         self.ask_unnamed_member_name = header.ask_unnamed_member_name;
         self.directory_version = self.directory_version.saturating_add(1);
         self.restorable_rooms = header.restorable_rooms;
@@ -1319,16 +1324,19 @@ impl Channel {
         if code.len() != 6 || !code.bytes().all(|b| b.is_ascii_digit()) {
             return Err("room_access_required");
         }
-        // Check before resolving. Only a miss or collision consumes a slot,
-        // so friends using the right code can all join at once.
+        // Check before resolving so a limited caller learns nothing about hidden rooms.
+        // Leave the last lookup for someone other than the member who spent the previous one.
+        let user = self.identity.sessions[&context.session_id].user_id;
+        let reserve = u64::from(self.last_room_code_miss == Some(user));
         let debt = self.room_code_full_at.saturating_sub(context.now);
-        if debt > (ROOM_CODE_MISSES - 1) * ROOM_CODE_REFILL_MS {
+        if debt > (ROOM_CODE_MISSES - 1 - reserve) * ROOM_CODE_REFILL_MS {
             return Err("rate_limited");
         }
         let number = code.parse().map_err(|_| "room_access_required")?;
         let (id, digest) = match self.resolve_room_code(number) {
             Ok(found) => found,
             Err(error) => {
+                self.last_room_code_miss = Some(user);
                 self.room_code_full_at = self.room_code_full_at.max(context.now)
                     .saturating_add(ROOM_CODE_REFILL_MS);
                 return Err(error);

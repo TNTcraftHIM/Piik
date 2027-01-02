@@ -1234,6 +1234,41 @@ fn issued_code(net: &mut RoomNetwork, creator: Uuid, id: &str, protected: bool, 
 }
 
 #[test]
+fn one_member_cannot_spend_the_last_room_code_slot_across_sessions() {
+    let mut net = core();
+    let [owner, visitor, sibling, friend] = [(); 4].map(|_| Uuid::new_v4());
+    admit(&mut net, owner, json!({"type":"join","name":"Host"}));
+    let id = room(&mut net, owner, "private", true);
+    let link = invite(&mut net, owner, &id);
+    let code = issued_code(&mut net, owner, &id, false, 100);
+    let (_, key, _) = admit(&mut net, visitor, json!({"type":"join","name":"Visitor"}));
+    admit(&mut net, sibling, json!({"type":"join","credential":key,"name":"Other tab"}));
+    admit(&mut net, friend, json!({"type":"join","name":"Friend"}));
+    let enter = |value: &str| json!({"type":"enter_room_code","code":value,"requestId":"entry"});
+    let miss = if code == "000000" { "000001" } else { "000000" };
+    let limited = |effects: Effects| assert!(effects.events.iter().any(|(_, event)| matches!(event,
+        Event::Reply { result: ReplyResult::Error { code }, .. } if code == "rate_limited")));
+    for who in [visitor, sibling].into_iter().cycle().take(10) {
+        net.command_at(who, enter(miss), 100);
+    }
+    // A different member can still enter the hidden room immediately.
+    net.command_at(friend, enter(&code), 101);
+    assert!(net.state(friend).channel.rooms.iter().any(|room| room.id == id && room.reads()));
+    limited(net.command_at(sibling, enter(&code), 102));
+    limited(net.command_at(visitor, enter(miss), 6_099));
+    assert!(!net.state(sibling).channel.rooms.iter().any(|room| room.id == id));
+    // Each refill lets this member spend one more slot, without taking the last.
+    for now in [6_100, 12_100] {
+        let attempt = net.command_at(visitor, enter(miss), now);
+        assert!(attempt.events.iter().any(|(_, event)| matches!(event,
+            Event::Reply { result: ReplyResult::Error { code }, .. } if code == "room_access_required")));
+        limited(net.command_at(sibling, enter(&code), now));
+    }
+    net.command_at(visitor, json!({"type":"enter_room","roomId":id,"inviteKey":link}), 12_101);
+    assert!(net.state(visitor).channel.rooms.iter().any(|room| room.id == id && room.reads()));
+}
+
+#[test]
 fn room_code_misses_share_one_channel_limit_and_do_not_block_invitation_links() {
     let mut net = core();
     let [owner, visitor, second, resumed] = [(); 4].map(|_| Uuid::new_v4());
@@ -3181,6 +3216,52 @@ fn linking_an_unlimited_app_skips_unrelated_private_rooms() {
     assert!(before.sessions.iter().any(|s| s.id == page && s.helper_session_id == Some(helper)));
     assert!(!before.sessions.iter().any(|s| s.id == helper));
     assert!(!unrelated, "linking the App sent State to an unrelated private room");
+}
+
+#[test]
+fn retiring_a_forwarding_helper_skips_unrelated_rooms_and_preserves_revocation() {
+    use piik_core::{wire::RoomCreationPolicy, StandbyScope};
+
+    for expires in [false, true] {
+        let mut net = core();
+        net.authority.set_room_creation_policy(RoomCreationPolicy::InviteOnly);
+        net.authority.set_standby_scope(StandbyScope::Room);
+        net.authority.set_room_scoped_presence(true);
+        let [writer, reader, app, neighbour, text] = [(); 5].map(|_| Uuid::new_v4());
+        admit(&mut net, writer, json!({"type":"join","name":"Host"}));
+        let (page, credential, _) = admit(&mut net, reader, json!({"type":"join","name":"Reader"}));
+        admit(&mut net, neighbour, json!({"type":"join","name":"Neighbour"}));
+        command(&mut net, text, json!({"type":"join","name":"Text","snapshotForm":"conversation","canUsePeerTransport":false}));
+        room(&mut net, neighbour, "private", true);
+        let id = room(&mut net, writer, "private", true);
+        let key = invite(&mut net, writer, &id);
+        command(&mut net, reader, json!({"type":"enter_room","roomId":id,"inviteKey":key}));
+        let (helper, _, _) = admit(&mut net, app, json!({
+            "type":"join","name":"App","credential":credential,"appForwardingLimit":null
+        }));
+        command(&mut net, reader, json!({"type":"set_helper","helperSessionId":helper}));
+        assert_eq!(net.state(reader).linked_forwarding.as_ref().unwrap().app_session_id, helper);
+        let user = net.state(reader).sessions.iter().find(|s| s.id == page).unwrap().user_id;
+        assert!(net.state(writer).sessions.iter().any(|s| s.id == page && s.helper_session_id == Some(helper)));
+
+        let now = 101 + piik_core::RECOVERY_MS;
+        let retired = if expires {
+            let disconnected = net.authority.disconnect(app, 101);
+            net.deliver(disconnected);
+            let expired = net.authority.expire(now);
+            net.deliver(expired)
+        } else {
+            net.command_at(app, json!({"type":"leave"}), now)
+        };
+        assert!(!retired.events.iter().any(|(to, event)| [neighbour, text].contains(to)
+            && matches!(event, Event::State { .. } | Event::ConversationState { .. })), "expires={expires}");
+        assert!(net.state(reader).linked_forwarding.is_none());
+        assert!(net.state(writer).sessions.iter().any(|s| s.id == page && s.helper_session_id.is_none()));
+        assert!(net.state(reader).channel.rooms.iter().any(|r| r.id == id && r.reads()));
+        let revoked = net.command_at(writer, json!({"type":"revoke_room_access","roomId":id,"userId":user}), now + 1);
+        assert!(!state(revoked, reader).channel.rooms.iter().any(|r| r.id == id && r.reads()));
+        assert!(!net.state(writer).sessions.iter().any(|s| s.id == page || s.id == helper));
+    }
 }
 
 #[test]

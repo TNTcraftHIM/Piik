@@ -933,11 +933,16 @@ impl Authority {
             (None, channel::BroadcastScope::None) => {}
         }
         let mut replies = Vec::new();
-        let mut sync = Vec::new();
+        let mut writers = Vec::new();
         let mut due = Vec::new();
         for (id, room) in &mut self.channel.remote {
-            if room.binding_mut().is_some_and(|binding| binding.expire_requests(now, id, &mut replies)) {
-                sync.push(id.clone());
+            if let Some(binding) = room.binding_mut() {
+                let full = !binding.accepts_request();
+                let sync = binding.expire_requests(now, id, &mut replies);
+                // Covered requests can free admission without another writer turn.
+                if sync || (full && binding.accepts_request()) {
+                    writers.push((id.clone(), sync));
+                }
             }
             if room.projection().and_then(|p| p.next_route_deadline).is_some_and(|deadline| deadline <= now) {
                 due.push(id.clone());
@@ -946,8 +951,13 @@ impl Authority {
         for (id, reply) in replies {
             self.room_reply(&id, reply, &mut effects);
         }
-        for id in sync {
-            if let Ok((session, event)) = self.channel.host_input(&id, host::HostAction::Sync, now) {
+        for (id, sync) in writers {
+            if sync {
+                if let Ok((session, event)) = self.channel.host_input(&id, host::HostAction::Sync, now) {
+                    self.deliver(session, event, &mut effects);
+                }
+            }
+            for (session, event) in self.channel.replay_media_reports(&id, now) {
                 self.deliver(session, event, &mut effects);
             }
         }

@@ -58,8 +58,10 @@ The client sends `enter_room_code` only when the Domain advertises
 `room.capabilities.inviteCode`. The `room_code` reply carries six digits as a
 string, preserving leading zeros. Reading the code does not rotate it or
 start an expiry timer. The Domain shares a budget for missing and ambiguous
-codes across all sessions in a channel. When the budget is exhausted, code
-lookups return `rate_limited` until a slot refills. Using a matching code or
+codes across all sessions in a channel. With one slot left, the member who
+last spent a slot gets `rate_limited` across all their sessions. With no slots
+left, every member gets `rate_limited`. Both checks precede lookup, including
+for hidden rooms. Using a matching code or
 receiving a password prompt consumes no slot. Invitation links remain usable.
 The room's password governs code entry. The request's `requirePassword` field
 cannot change that policy. Clients use the full invitation link when code
