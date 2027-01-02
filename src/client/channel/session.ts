@@ -251,7 +251,7 @@ export class ChannelSession {
   /** A restored identity's admission, which every attempt to connect carries until a Welcome settles it. */
   private admission?: (event: Extract<ChannelEvent, { type: "welcome" }>) => string | undefined;
   private closed = true;
-  private provisionalCreator = false;
+  private provisionalCreator?: string;
   private releaseDebug?: () => void;
   private readonly feedback = new ChannelFeedback({
     view: () => this.view,
@@ -413,7 +413,7 @@ export class ChannelSession {
   });
   private captureLifetime = new AbortController();
   private readonly pendingActions = new Set<string>();
-  private restoringRooms?: { current(): boolean; timer: ReturnType<typeof setTimeout> };
+  private restoringRooms?: { current(): boolean; retry?: boolean; timer?: ReturnType<typeof setTimeout> };
   private readonly stages = new RoomStages({
     view: () => this.view,
     snapshot: () => this.roomSnapshot,
@@ -562,8 +562,9 @@ export class ChannelSession {
     const browsing = this.reading.initialBrowse;
     if (browsing && (patch.connection ?? this.view.connection) === "connected") nextPending.add(`browse:${browsing}`);
     if (this.restoringRooms?.current()) {
+      if (this.hosting.restoreFailure) nextPending.add("restore-rooms");
       const channel = this.roomSnapshot?.channel;
-      if (channel?.hostingMode === "lightweight") for (const room of channel.rooms) {
+      if (this.restoringRooms.timer !== undefined && channel?.hostingMode === "lightweight") for (const room of channel.rooms) {
         if (!room.available && room.creatorId === this.view.self?.id) nextPending.add(`reopen:${room.id}`);
       }
     }
@@ -801,26 +802,7 @@ export class ChannelSession {
       if (readmit) this.readmit();
       this.appLink.syncHelper();
       void this.resumeWatches();
-      const socket = this.connection.socket, current = () => this.connection.socket === socket && this.view.sessionId === event.sessionId && !this.closed;
-      const restored = this.hosting.restore(event.sessionId, current, skipRestoreRoom, this.reading.prioritizedHostRooms());
-      // One directory scan, one opening state. Only a bound writer can still need its first online snapshot.
-      if (event.state.channel.hostingMode === "lightweight") {
-        // A slow sibling must not hide manual entry. Only the opening indicator expires, never the scan.
-        clearTimeout(this.restoringRooms?.timer);
-        const finish = () => {
-          if (this.restoringRooms?.current !== current) return;
-          this.endRestoreWait();
-          if (!current()) return;
-          for (const room of this.roomSnapshot?.channel.rooms ?? []) {
-            if (room.available || room.creatorId !== this.view.self?.id || !this.hosting.syncRemaining(room.id)) continue;
-            void this.action(`reopen:${room.id}`, () => this.online(room.id, current)).catch(() => {});
-          }
-          this.patch({});
-        };
-        this.restoringRooms = { current, timer: setTimeout(finish, roomRequestTimeout) };
-        this.patch({});
-        void restored.then(finish, finish);
-      }
+      void this.restoreRooms(skipRestoreRoom);
       if (resumed) {
         this.connection.resync();
         this.attachments.resume();
@@ -1080,8 +1062,41 @@ export class ChannelSession {
     return this.waitForState(() => !current() || !this.hosting.syncRemaining(roomId) || !this.ownOffline(roomId), undefined, remaining);
   }
 
+  /** One directory scan, one opening state. Only a bound writer can still need its first online snapshot. */
+  private restoreRooms(skipRoom = this.provisionalCreator): Promise<void> {
+    const { state } = this.view, sessionId = this.view.sessionId!, socket = this.connection.socket;
+    const current = () => this.connection.socket === socket && this.view.sessionId === sessionId && !this.closed;
+    const restored = this.hosting.restore(sessionId, current, skipRoom, this.reading.prioritizedHostRooms());
+    if (state?.channel.hostingMode !== "lightweight") return restored;
+    // A slow sibling must not hide manual entry. Only the opening indicator expires, never the scan.
+    clearTimeout(this.restoringRooms?.timer);
+    const finish = (expired: boolean) => {
+      if (this.restoringRooms?.current !== current) return;
+      const { retry, timer } = this.restoringRooms;
+      if (expired) this.restoringRooms.timer = undefined;
+      else this.endRestoreWait();
+      if (!current()) return;
+      if (timer !== undefined) for (const room of this.roomSnapshot?.channel.rooms ?? []) {
+        if (room.available || room.creatorId !== this.view.self?.id || !this.hosting.syncRemaining(room.id)) continue;
+        void this.action(`reopen:${room.id}`, () => this.online(room.id, current)).catch(() => {});
+      }
+      if (!expired && retry && this.hosting.restoreFailure) void this.restoreRooms(skipRoom);
+      else this.patch({});
+    };
+    this.restoringRooms = { current, timer: setTimeout(() => finish(true), roomRequestTimeout) };
+    this.patch({});
+    void restored.then(() => finish(false), () => finish(false));
+    return restored;
+  }
+
+  /** Tries the rooms the last scan could not open again. */
+  restoreHostedRooms = async (): Promise<void> => {
+    if (this.view.connection !== "connected" || this.restoringRooms?.current()) return;
+    await this.restoreRooms();
+  };
+
   reopenRoom = async (roomId: string): Promise<void> => {
-    if (!this.ownOffline(roomId) || this.pendingActions.has(`reopen:${roomId}`)) return;
+    if (roomId === this.provisionalCreator || !this.ownOffline(roomId) || this.pendingActions.has(`reopen:${roomId}`)) return;
     const context = this.sessionContext();
     const lifetime = this.abortWhenStale(() => {
       if (this.closed) throw new Error("closed");
@@ -1089,7 +1104,14 @@ export class ChannelSession {
     });
     const current = () => !lifetime.signal.aborted;
     const reopening = this.action(`reopen:${roomId}`, () =>
-      abortable(this.hosting.reopen(roomId, current), lifetime.signal).then(() => this.online(roomId, current)))
+      abortable(this.hosting.reopen(roomId, current), lifetime.signal).then(registered => {
+        // A successful entry may precede the scan's failure. Retry its siblings once, only if needed.
+        if (registered && current()) {
+          if (this.restoringRooms?.current()) this.restoringRooms.retry = true;
+          else if (this.hosting.restoreFailure) void this.restoreHostedRooms();
+        }
+        return this.online(roomId, current);
+      }))
       .finally(lifetime.dispose);
     this.background(`reopen:${roomId}`, reopening, () => this.roomId === roomId);
     await reopening;
@@ -1208,7 +1230,7 @@ export class ChannelSession {
    *  none sends the restore again. */
   async admitArchive(identity: ArchivedIdentity): Promise<void> {
     const { domainId, userId, skipRoom } = identity;
-    this.provisionalCreator = !!skipRoom;
+    this.provisionalCreator = skipRoom;
     this.credential = identity.credential;
     this.roomId = "";
     this.ownerBootstrap = identity.ownerKey === undefined ? undefined : { key: identity.ownerKey, restoredOwner: { domainId, userId } };
@@ -1252,7 +1274,7 @@ export class ChannelSession {
   }
 
   commitCreator(): void {
-    this.provisionalCreator = false;
+    this.provisionalCreator = undefined;
     if (stored(credentialKey, this.credential) !== this.credential) this.patch({ error: "backup_identity_not_saved" });
     try { history.replaceState(null, "", location.pathname + location.search); }
     catch { /* The active session already uses the imported account. */ }

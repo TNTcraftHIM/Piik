@@ -199,27 +199,27 @@ export class BrowserHosting {
   }
 
   /** An explicit room entry may reopen its local copy after another hosting tab leaves. */
-  async reopen(roomId: string, current: () => boolean): Promise<void> {
-    if (typeof indexedDB === "undefined") return;
+  async reopen(roomId: string, current: () => boolean): Promise<boolean> {
+    if (typeof indexedDB === "undefined") return false;
     await this.cleanup;
-    if (!current()) return;
+    if (!current()) return false;
     const { state, self } = this.session.view();
-    if (!state || !self || state.channel.hostingMode !== "lightweight") return;
+    if (!state || !self || state.channel.hostingMode !== "lightweight") return false;
     const offline = () => {
       const room = listedRoom(this.session.view().state, roomId);
       return room?.creatorId === self.id && !room.available;
     };
-    if (!offline()) return;
+    if (!offline()) return false;
     const storage = await browserRoomStorage(state.channel.id, self.id);
-    if (!current() || !offline()) return;
+    if (!current() || !offline()) return false;
     const writer = this.rooms.get(roomId);
     if (writer?.firstSync && writer.registeredOn === this.session.socket()) {
-      if (this.syncRemaining(roomId)) return;
+      if (this.syncRemaining(roomId)) return false;
       writer.firstSync = undefined;
     }
     const refused = await this.restoreRoom(roomId, storage, self.id, current, offline);
     if (refused) throw refused;
-    if (current()) this.setRestoreFailure();
+    return current() && this.rooms.get(roomId)?.registeredOn === this.session.socket();
   }
 
   private setRestoreFailure(failure?: string): void {

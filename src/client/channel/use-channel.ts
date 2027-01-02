@@ -306,7 +306,7 @@ export function useChannel(initialSession?: ChannelSession, onInvitationRefused?
     cancelTemporaryAddress: view.temporaryAddress ? () => session.temporaryAddressAction("cancel") : undefined,
     retryTunnelAddress: tunnel ? (joinKey?: string) => session.tunnelAddressAction(tunnel, "retry", joinKey) : undefined,
     renewTunnelAddress: tunnel ? () => session.tunnelAddressAction(tunnel, "renew") : undefined,
-    browse: session.browse, dismissEnded: session.dismissEnded, reopenRoom: session.reopenRoom, sendMessage: session.sendMessage, discardMessageRetry: session.discardMessageRetry, updateProfile: session.updateProfile, hideOfflineMember: session.hideOfflineMember, updateDomain: session.updateDomain, setRoomCreationPolicy: session.setRoomCreationPolicy, setHostingMode: session.setHostingMode,
+    browse: session.browse, dismissEnded: session.dismissEnded, reopenRoom: session.reopenRoom, restoreHostedRooms: session.restoreHostedRooms, sendMessage: session.sendMessage, discardMessageRetry: session.discardMessageRetry, updateProfile: session.updateProfile, hideOfflineMember: session.hideOfflineMember, updateDomain: session.updateDomain, setRoomCreationPolicy: session.setRoomCreationPolicy, setHostingMode: session.setHostingMode,
     markRead: session.markRead, loadMessage: session.loadMessage, findUnreadMessage: session.findUnreadMessage,
     editMessage: session.editMessage, deleteMessage: session.deleteMessage, purgeRoomHistory: session.purgeRoomHistory,
     clearLocalRoomCache: roomId => session.clearLocalRoomCache(roomId, cacheLifetime),

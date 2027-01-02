@@ -344,6 +344,20 @@ function offlineRoom() {
   return { owner, room, rooms, failures, write, report, request, storedRoomIds, openExisting, host, reconnect: () => { socket = {} as WebSocket; } };
 }
 
+test("only a successful registration can trigger a sibling scan", async () => {
+  const { owner, room, request, storedRoomIds, openExisting } = offlineRoom();
+  try {
+    storedRoomIds.mockResolvedValueOnce([]);
+    expect(await owner.reopen(room.id, () => true)).toBe(false);
+    openExisting.mockRejectedValueOnce(new Error("invalid_room_policy"));
+    expect(await owner.reopen(room.id, () => true)).toBe(false);
+    expect(await owner.reopen(room.id, () => true)).toBe(true);
+    owner.bound(room.id, "waiting");
+    expect(await owner.reopen(room.id, () => true)).toBe(false);
+    expect(request).toHaveBeenCalledOnce();
+  } finally { owner.release(); }
+});
+
 test("a failed writer download stops one restore scan without marking rooms unreadable, and entry retries it", async () => {
   const { owner, room, rooms, request, write, failures, openExisting, storedRoomIds } = offlineRoom();
   const sibling = { ...room, id: "second" };
@@ -365,11 +379,16 @@ test("a failed writer download stops one restore scan without marking rooms unre
     await expect(owner.reopen(room.id, () => true)).rejects.toThrow("room_writer_unavailable");
     expect(request).not.toHaveBeenCalled();
     await owner.reopen(room.id, () => true);
-    expect(owner.restoreFailure).toBeUndefined();
     expect(openExisting).toHaveBeenCalledTimes(3);
     expect(request).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ type: "host_register", room }));
     expect(owner.host(room.id)).toBeDefined();
     expect(failures).not.toHaveBeenCalled();
+    // Its sibling is still closed, so the failure stands until a scan has opened that one too.
+    expect(owner.restoreFailure).toBe("room_writer_unavailable");
+    await owner.restore("session", () => true);
+    expect(owner.restoreFailure).toBeUndefined();
+    expect(openExisting).toHaveBeenCalledTimes(4);
+    expect(owner.host(sibling.id)).toBeDefined();
   } finally { owner.release(); }
 });
 
@@ -564,7 +583,10 @@ test("manual entry retries a timed out registration with the late binding on the
   expect(request).toHaveBeenCalledTimes(2);
   expect(request).toHaveBeenLastCalledWith(expect.objectContaining({ resumeBinding: "late" }));
   expect(openExisting).toHaveBeenCalledOnce();
+  // The session scans again after such an entry, which finds no room left to open.
+  await owner.restore("session", () => true);
   expect(owner.restoreFailure).toBeUndefined();
+  expect(request).toHaveBeenCalledTimes(2);
   owner.release();
 });
 

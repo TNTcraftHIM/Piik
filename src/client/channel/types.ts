@@ -320,6 +320,8 @@ export interface ChannelActions {
   /** The person has read that their share or voice in this room ended. */
   dismissEnded?(roomId: string): void;
   reopenRoom(roomId: string): Promise<void>;
+  /** Tries the rooms of this browser that did not open again, after `hostingRestoreFailure`. */
+  restoreHostedRooms(): Promise<void>;
   roomTopology(roomId: string, publicationId?: string, signal?: AbortSignal): Promise<ChannelTopology>;
   connectionMetrics(roomId: string, publicationId?: string, signal?: AbortSignal): Promise<ChannelMediaMetrics>;
   appConnectionMetrics(roomId: string, publicationId?: string, signal?: AbortSignal): Promise<NativeConnectionMetrics>;

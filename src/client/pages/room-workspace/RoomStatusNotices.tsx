@@ -38,19 +38,26 @@ export function RoomStatusNotices({ channel, room, connected, dismissals }: {
   const { t, lang } = useCopy();
   const { mediaNoticeDismissed, dismissMediaNotice, dismissedRestoreFailure, setDismissedRestoreFailure } = dismissals;
   const warning = forwardingWarning(room?.serviceRelay, requiredForwarding(room, lang, t), t);
-  const closure = useRoomClosure(channel, room);
+  const closure = useRoomClosure(channel, room), restoring = channel.pending.has("restore-rooms");
+  const restoreFailure = dismissedRestoreFailure !== channel.hostingRestoreFailure
+    && (restoring || closure?.state !== "opening") && channel.hostingRestoreFailure;
+  // Keep independent room diagnoses and call endings visible even if a directory scan also failed.
+  const covered = restoreFailure && room?.creatorId === channel.self?.id && closure
+    && !closure.shareEnded && !closure.voiceEnded && (closure.state === "opening"
+      || closure.message === "room.offline.owner" || closure.message === "room.offline.unavailable");
   return <>
     {connected && room?.available && !hasPeerTransport() && !mediaNoticeDismissed &&
       <Notice bar tone="off" icon="barsOff" onDismiss={() => dismissMediaNotice(true)} action={<GuideLink topic="webrtcBlocked" />}>
         <span className="lr-notice-message">{t("channel.mediaUnavailable")}</span>
       </Notice>}
-    {channel.hostingRestoreFailure && dismissedRestoreFailure !== channel.hostingRestoreFailure
-      && closure?.state !== "opening" && <Notice bar tone="bad" icon="alert" role="group"
-      onDismiss={() => setDismissedRestoreFailure(channel.hostingRestoreFailure ?? null)}>
-      <div className="lr-notice-message"><strong>{t("room.hosting.restoreFailed")}</strong><ChannelSettingsError error={channel.hostingRestoreFailure} /></div>
+    {restoreFailure && <Notice bar tone="bad" icon="alert" role="group"
+      action={<Btn icon="refresh" title="common.retry" cap="common.retry" size="compact" disabled={!connected || restoring} busy={restoring}
+        onClick={() => void channel.restoreHostedRooms()} />}
+      onDismiss={() => setDismissedRestoreFailure(restoreFailure)}>
+      <div className="lr-notice-message"><strong>{t("room.hosting.restoreFailed")}</strong><ChannelSettingsError error={restoreFailure} /></div>
     </Notice>}
     {warning && <Notice bar tone="warn" icon="barsOff"><span className="lr-notice-message">{warning}</span></Notice>}
-    {room && closure && <Notice bar {...CLOSURE_LOOK[closure.state]} role={closure.reopen ? "group" : "status"} action={closure.reopen
+    {room && closure && !covered && <Notice bar {...CLOSURE_LOOK[closure.state]} role={closure.reopen ? "group" : "status"} action={closure.reopen
       ? <Btn icon="refresh" title="room.offline.reopen" cap="room.offline.reopen" size="compact"
         onClick={() => { void channel.reopenRoom(room.id).catch(() => {}); }} />
       : closure.guide && <GuideLink topic={closure.guide} />}>

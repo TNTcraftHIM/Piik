@@ -843,7 +843,7 @@ export function ChannelRoomPreview({ firstUse = false }: { firstUse?: boolean })
       : id === samplePictureId && livePictureMetrics ? { step: "ready", peerId: "sample-bo-session" }
       : id === sampleVoiceId && voiceStep && voiceStep !== "live" ? { step: voiceStep === "routing" ? "routing" : "connecting",
         peerId: query.get("voice-peer") === "friend" ? "sample-dora-session" : "sample-bo-session" } : undefined,
-    browse: () => {}, reopenRoom: async () => {}, sendMessage: async (...sent) => { actionFails("send"); return sample.onSend(...sent); },
+    browse: () => {}, reopenRoom: async () => {}, restoreHostedRooms: async () => {}, sendMessage: async (...sent) => { actionFails("send"); return sample.onSend(...sent); },
     loadHistory: async () => sample.received(), loadLatestHistory: async () => sample.received(),
     historyByRoom: Object.fromEntries(state.channel.rooms.map(room => [room.id, { hasMore: false, atLatest: true }])),
     appConnectionMetrics: sample.channel.appConnectionMetrics,

@@ -440,9 +440,11 @@ function RoomSettings({ channel, room, initialSection, onOpenRoom, onClose, onDe
     <div className="c3-settings-body">
       <div className="c3-settings-panels">
         {!can(room, "read") && !can(room, "manage") ? <p className="c3-settings-offline">{t("room.settings.notInRoom")}</p>
-        : closure && (closure.state === "offline" && can(room, "manage") && closure.message !== "channel.error.roomCreationRestricted"
+        : closure && (closure.state === "offline" && !closure.reopen && can(room, "manage") && closure.message !== "channel.error.roomCreationRestricted"
           ? <p className="c3-settings-offline">{t(serverHosted ? "room.settings.offlineHostedManager" : "room.settings.offlineManager")}</p>
-          : <div className="c3-settings-offline" role="status"><RoomClosureText closure={closure} />
+          : <div className="c3-settings-offline" role={closure.reopen ? "group" : "status"}><RoomClosureText closure={closure} />
+            {closure.reopen && <ChannelAction icon="refresh" label={t("room.offline.reopen")}
+              onClick={() => { void channel.reopenRoom(room.id).catch(() => {}); }} />}
             {closure.guide && <ChannelDiagnosisHelp diagnosis={{ topic: closure.guide }} />}</div>)}
         {can(room, "manage") && <section className="c3-settings-section" aria-labelledby={`${id}-room`}>
           <h3 id={`${id}-room`}>{t("room.settings.roomTab")}</h3>

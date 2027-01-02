@@ -1054,8 +1054,9 @@ input.c3-input[aria-invalid="true"], .lr-input:has(> input[aria-invalid="true"])
 }
 .lr-notice > .lr-glyph, .lr-pill > .lr-glyph { flex: none; color: var(--pill-tone); }
 .lr-notice-message { flex: 1; min-width: 0; overflow-wrap: anywhere; text-wrap: balance; word-break: var(--phrase-break); }
-/* A message keeps about twelve characters a line beside its actions; on a narrower bar the actions wrap below it, to the end. */
-.lr-notice.is-bar > .lr-notice-message:not(:last-child) { flex-basis: 12em; }
+/* A message keeps about twelve characters a line beside its actions, or its own width where it is shorter; on a narrower
+   bar the actions wrap below it, to the end. */
+.lr-notice.is-bar > .lr-notice-message:not(:last-child) { flex-basis: 12em; max-width: max-content; margin-inline-end: auto; }
 /* Actions on a line of their own narrower than their words wrap the words instead of leaving the bar. */
 .lr-notice.is-bar > .lr-notice-actions { flex-shrink: 1; min-width: 0; }
 .lr-notice.is-bad { --pill-tone: var(--danger); }

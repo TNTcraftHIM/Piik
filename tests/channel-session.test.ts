@@ -11772,6 +11772,136 @@ test.each(["online", "refused"])("a creator's offline room counts as opening aft
   } finally { session.close(); }
 });
 
+test.each(["manual", "Welcome"])("a slow %s directory scan owns retry only on its own socket", async phase => {
+  const { session } = await setup();
+  let release!: () => void;
+  const delayed = new Promise<string[]>(resolve => { release = () => resolve([]); });
+  const storedRoomIds = vi.fn(async (): Promise<string[]> => [])
+    .mockRejectedValueOnce(new Error("storage_failed")).mockReturnValueOnce(delayed)
+    .mockRejectedValueOnce(new Error("room_writer_unavailable"));
+  vi.stubGlobal("indexedDB", {});
+  vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({
+    BrowserRoomHost: { storedRoomIds },
+  } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
+  const view = () => session.getSnapshot();
+  const welcome = async () => {
+    const state = structuredClone(view().state!);
+    session.reconnect();
+    const socket = ChannelSocket.current;
+    await socket.onopen?.();
+    socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint", state });
+  };
+  vi.useFakeTimers();
+  try {
+    await welcome();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(view().hostingRestoreFailure).toBe("storage_failed");
+    if (phase === "manual") void session.restoreHostedRooms();
+    else await welcome();
+    await vi.advanceTimersByTimeAsync(10_001);
+    expect(storedRoomIds).toHaveBeenCalledTimes(2);
+    void session.restoreHostedRooms();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(storedRoomIds).toHaveBeenCalledTimes(2);
+    expect(view().pending.has("restore-rooms")).toBe(true);
+
+    await welcome();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(view().hostingRestoreFailure).toBe("room_writer_unavailable");
+    expect(view().pending.has("restore-rooms")).toBe(false);
+    release();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(view().hostingRestoreFailure).toBe("room_writer_unavailable");
+    await session.restoreHostedRooms();
+    expect(storedRoomIds).toHaveBeenCalledTimes(4);
+    expect(view().hostingRestoreFailure).toBeUndefined();
+  } finally { release(); session.close(); vi.useRealTimers(); }
+});
+
+test.each(["retry", "still failed"])("a queued retry preserves the archived room exclusion (%s)", async outcome => {
+  const { session } = await setup(1000, false);
+  const state = structuredClone(session.getSnapshot().state!);
+  session.close();
+  state.channel.rooms = state.channel.rooms.map(room => ({ ...room, available: false, delivery: undefined }));
+  const admitted = new ChannelSession();
+  let fail!: () => void;
+  const pending = new Promise<string[]>((_, reject) => { fail = () => reject(new Error("storage_failed")); });
+  const scan = vi.fn(async () => ["first", "second"]).mockReturnValueOnce(pending);
+  const openExisting = vi.fn(async (_db: string, id: string) => ({
+    roomId: id, installation: crypto.randomUUID(), summary: () => state.channel.rooms.find(room => room.id === id)!,
+    bind: vi.fn(async () => {}), close: vi.fn(async () => {}),
+  }));
+  vi.stubGlobal("indexedDB", {});
+  vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ BrowserRoomHost: {
+    storedRoomIds: (_db: string, id?: string) => id ? [id] : scan(), openExisting,
+  } } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
+  vi.useFakeTimers();
+  try {
+    const admission = admitted.admitArchive({ domainId: state.channel.id, userId: "self", credential: "credential", skipRoom: "first" });
+    const socket = ChannelSocket.current;
+    await socket.onopen?.();
+    socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint", state });
+    await admission;
+    await vi.advanceTimersByTimeAsync(10_001);
+    expect(admitted.getSnapshot().pending.has("reopen:second")).toBe(false);
+    const entry = admitted.reopenRoom("second");
+    await vi.advanceTimersByTimeAsync(0);
+    const request = socket.sent.find(command => command.type === "host_register")!;
+    socket.receive({ type: "reply", requestId: request.requestId, result: { type: "done" } });
+    await entry;
+    expect(scan).toHaveBeenCalledOnce();
+    if (outcome === "still failed") scan.mockRejectedValueOnce(new Error("room_writer_unavailable"));
+    fail();
+    await vi.advanceTimersByTimeAsync(0);
+    expect(scan).toHaveBeenCalledTimes(2);
+    if (outcome === "still failed") {
+      expect(admitted.getSnapshot().hostingRestoreFailure).toBe("room_writer_unavailable");
+      await admitted.restoreHostedRooms();
+      expect(scan).toHaveBeenCalledTimes(3);
+    }
+    expect(openExisting).toHaveBeenCalledOnce();
+    expect(admitted.getSnapshot().hostingRestoreFailure).toBeUndefined();
+  } finally { admitted.close(); vi.useRealTimers(); }
+});
+
+test.each(["entry", "retry"])("rooms one restore could not open all come back with the next that works (%s)", async by => {
+  const rooms = ["first", "second"].map(id => ({ ...roomDefaults, id, creatorId: "self", name: id, icon: "couch", access: "public", hidden: false, hasPassword: false }));
+  const openExisting = vi.fn(async (_db: string, id: string) => ({ roomId: id, installation: crypto.randomUUID(), summary: () => rooms.find(room => room.id === id)!,
+    bind: vi.fn(async () => {}), close: vi.fn(async () => {}) })).mockRejectedValueOnce(new Error("room_writer_unavailable"));
+  const { session } = await setup();
+  vi.stubGlobal("indexedDB", {});
+  vi.spyOn(hosting, "loadRoomHosting").mockResolvedValue({ BrowserRoomHost: {
+    storedRoomIds: async (_db: string, id?: string) => rooms.map(room => room.id).filter(room => id === undefined || room === id), openExisting,
+  } } as unknown as Awaited<ReturnType<typeof hosting.loadRoomHosting>>);
+  const view = () => session.getSnapshot();
+  try {
+    const state = structuredClone(view().state!);
+    state.channel.rooms = state.channel.rooms.map(room => ({ ...room, available: false, delivery: undefined }));
+    session.reconnect();
+    const socket = ChannelSocket.current;
+    await socket.onopen?.();
+    socket.receive({ type: "welcome", ...PRODUCT_VERSION, credential: "credential", sessionId: "endpoint", state });
+    await vi.waitFor(() => expect(view().hostingRestoreFailure).toBe("room_writer_unavailable"));
+    const registered = () => socket.sent.filter(command => command.type === "host_register") as unknown as { requestId: string; room: { id: string } }[];
+    const accept = (index: number) => {
+      const { requestId, room } = registered()[index];
+      socket.receive({ type: "host_bound", roomId: room.id, bindingId: `bound-${room.id}` });
+      socket.receive({ type: "reply", requestId, result: { type: "done" } });
+    };
+    expect(registered()).toEqual([]);
+    if (by === "entry") void session.reopenRoom("second");
+    else void session.restoreHostedRooms();
+    await vi.waitFor(() => expect(registered()).toHaveLength(1));
+    accept(0);
+    await vi.waitFor(() => expect(registered().map(({ room }) => room.id).toSorted()).toEqual(["first", "second"]));
+    expect(view().pending.has("restore-rooms")).toBe(true);
+    expect(view().hostingRestoreFailure).toBe("room_writer_unavailable");
+    accept(1);
+    await vi.waitFor(() => expect(view().pending.has("restore-rooms")).toBe(false));
+    expect(view().hostingRestoreFailure).toBeUndefined();
+  } finally { session.close(); }
+});
+
 test("explicit offline room entry reopens only that Browser copy without reconnecting", async () => {
   const room = { ...roomDefaults, id: "first", creatorId: "self", name: "Retained room", icon: "couch", access: "public", hidden: false, hasPassword: false };
   const host = { roomId: room.id, installation: crypto.randomUUID(), summary: () => room, bind: vi.fn(async () => {}), close: vi.fn(async () => {}) };
