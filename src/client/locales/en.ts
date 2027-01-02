@@ -594,6 +594,7 @@ export const en: Record<CopyKey, string> = {
   "channel.siteEntry.connectionHelp": "Connection help",
   "channel.siteEntry.checkingSite": "Checking the channel address…",
   "channel.siteEntry.siteResponded": "The channel address responded, but you’re not connected yet. If this continues, contact the channel administrator.",
+  "channel.siteEntry.tunnelBusy": "This channel has reached its connection limit. Try again later.",
   "channel.siteEntry.siteUnconfirmed": "Couldn’t confirm a Piik channel at this address. Check the link with whoever sent it.",
   "channel.siteEntry.temporaryLinkAdvice": "For a temporary link, ask the sender to check that their App is running or send a new link.",
   "channel.siteEntry.connectionAdvice": "Try this link in another browser or on another network. If it still fails, note the exact error shown here.",

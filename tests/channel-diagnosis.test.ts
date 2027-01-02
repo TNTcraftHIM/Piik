@@ -271,6 +271,35 @@ describe("diagnosis using the current operation", () => {
     }
   });
 
+  it("checks on demand and ignores a busy result from a closed check", async () => {
+    setCopy({ lang: "en" });
+    vi.stubGlobal("location", new URL("https://site.invalid/"));
+    const busy = () => new Response(null, { status: 503, headers: { "Piik-Tunnel-Status": "busy" } });
+    let finish!: (response: Response) => void;
+    const fetch = vi.fn().mockReturnValueOnce(new Promise<Response>(resolve => { finish = resolve; }))
+      .mockResolvedValueOnce(new Response(null, { status: 503 })).mockResolvedValueOnce(busy());
+    vi.stubGlobal("fetch", fetch);
+    const { root, container, dispatch } = mountReactDOM();
+    try {
+      await act(() => root.render(createElement(SiteConnectionHelp, { checkSite: true })));
+      expect(fetch).not.toHaveBeenCalled();
+      const details = container.getElementsByTagName("details")[0]!;
+      const toggle = (open: boolean) => act(async () => dispatch("toggle", Object.assign(details, { open })));
+      await toggle(true);
+      await toggle(false);
+      expect(fetch.mock.calls[0][1].signal.aborted).toBe(true);
+      await toggle(true);
+      await act(async () => finish(busy()));
+      expect(container.textContent).toContain(t("en", "client.bookmarks.serviceUnavailable"));
+      expect(container.textContent).not.toContain(t("en", "channel.siteEntry.temporaryLinkAdvice"));
+      await toggle(false);
+      await toggle(true);
+      expect(container.textContent).toContain(t("en", "channel.siteEntry.tunnelBusy"));
+      expect(container.textContent).not.toContain(t("en", "channel.siteEntry.temporaryLinkAdvice"));
+      expect(fetch).toHaveBeenCalledTimes(3);
+    } finally { await act(() => root.unmount()); vi.restoreAllMocks(); vi.unstubAllGlobals(); }
+  });
+
   it("shows uplink and encoder limits only in sending video details with reported values", () => {
     setCopy({ lang: "en" });
     const details = (direction: "send" | "receive", metrics: typeof EMPTY_METRICS) =>

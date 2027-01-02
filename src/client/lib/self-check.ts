@@ -1,4 +1,4 @@
-import { currentSiteResponds } from "../channel/site-health";
+import { currentSiteHealth, type SiteHealth } from "../channel/site-health";
 import { waitForConnectionOperation } from "../webrtc/connection-operation";
 import { debugEvent } from "./debug";
 import { diagnoseChannelFact, type ChannelHelpTopic } from "../ui/diagnosis";
@@ -18,10 +18,7 @@ export interface SelfCheckContext {
   iceServers?: RTCIceServer[];
 }
 
-export type SiteCheckStatus =
-  | "reused-connected"
-  | "responded"
-  | "unreachable";
+export type SiteCheckStatus = "reused-connected" | SiteHealth;
 
 export type AppCheckStatus =
   | "reused-connected"
@@ -141,13 +138,12 @@ export async function runSelfCheck(context: SelfCheckContext, signal: AbortSigna
   // A dialog closed in this turn requests neither a site check nor an ICE offer.
   await Promise.resolve();
   signal.throwIfAborted();
-  const [responded, iceGathering] = await Promise.all([
-    connected || currentSiteResponds(signal),
+  const [siteStatus, iceGathering] = await Promise.all([
+    connected ? "reused-connected" as const : currentSiteHealth(signal),
     gatherCandidates(context.iceServers, signal),
   ]);
   signal.throwIfAborted();
 
-  const siteStatus = connected ? "reused-connected" : responded ? "responded" : "unreachable";
   const appStatus = context.appConnected ? "reused-connected" : context.appControlConnected ? "reused-pending" : "not-connected";
   const topics: (ChannelHelpTopic | undefined)[] = [
     diagnoseChannelFact({ area: "error", code: context.channelError })?.topic ?? (connected ? undefined : "site"),

@@ -1307,13 +1307,16 @@ test.each(["app-update", "domain_update_required"])("Native hello rejection %s r
   expect(Socket.current.readyState).toBe(3);
 });
 
-test("an App that cannot reach the channel is told apart from an App that was not found", async () => {
+test.each([
+  ["hosting_unavailable", { message: "app_channel_unreachable", cause: { message: "hosting_unavailable" } }],
+  ["owner_mismatch", { message: "owner_mismatch" }],
+] as const)("an App answering hello with %s is told apart from an App that was not found", async (error, expected) => {
   vi.stubGlobal("WebSocket", Socket);
   const app = new ChannelApp({ service: "piik-app", ...PRODUCT_VERSION,
     token: "test-token", port: 8793 }, "site", "user", "credential", "Me", { onClose: () => {}, onCaptureState: () => {} });
   Socket.current.onopen?.();
-  Socket.current.receive({ id: Socket.current.sent[0].id, error: "hosting_unavailable" });
-  await expect(app.waitReady()).rejects.toMatchObject({ message: "app_channel_unreachable", cause: { message: "hosting_unavailable" } });
+  Socket.current.receive({ id: Socket.current.sent[0].id, error });
+  await expect(app.waitReady()).rejects.toMatchObject(expected);
   expect(app.connected).toBe(false);
 });
 

@@ -193,19 +193,25 @@ describe("App connection entry", () => {
       expect(page.open).not.toHaveBeenCalled();
     } finally { await page.close(); }
   });
-  it("says that the App cannot reach the channel, offers no other App and tries again on return", async () => {
+  it.each([
+    ["app_channel_unreachable", "client.connect.channelUnreachable"],
+    ["owner_mismatch", "channel.error.ownerMismatch"],
+  ] as const)("keeps the App handshake reason %s and retries the same App on return", async (code, message) => {
     const url = "http://127.0.0.1:39721/app";
     const discovery = { health: vi.fn(async () => ({ managementURL: url })), connect: vi.fn(async () => url), compatibilityIssue: () => null };
-    const onConnected = vi.fn().mockRejectedValue(new Error("app_channel_unreachable"));
-    const page = await mount({ connected: false, onConnected, discovery });
+    const onConnected = vi.fn().mockRejectedValueOnce(new Error(code)).mockResolvedValue(undefined);
+    const page = await mount({ connected: false, connectedPort: 39721, onConnected, discovery });
     try {
-      const reason = t("en", "client.connect.channelUnreachable");
+      const reason = t("en", message);
       expect(page.button().getAttribute("aria-description")).toBe(reason);
       expect(page.container.textContent).toContain(reason);
       expect(page.container.textContent).not.toContain(t("en", "client.connect.unavailable"));
       expect(page.container.textContent).not.toContain(t("en", "client.connect.download"));
       await act(async () => { window.dispatchEvent(new Event("focus")); });
       expect(onConnected).toHaveBeenCalledTimes(2);
+      expect(discovery.connect).toHaveBeenLastCalledWith(expect.objectContaining({ port: 39721 }));
+      expect(page.container.textContent).not.toContain(reason);
+      expect(page.open).not.toHaveBeenCalled();
     } finally { await page.close(); }
   });
   it("requires site admission, then verifies approval from the opened App before the owner reports ready", async () => {

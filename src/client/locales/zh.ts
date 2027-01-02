@@ -592,6 +592,7 @@ export const zh = {
   "channel.siteEntry.connectionHelp": "连接问题排查",
   "channel.siteEntry.checkingSite": "正在检查频道地址…",
   "channel.siteEntry.siteResponded": "频道地址有响应，尚未连接。若仍无法连接，请联系频道管理员。",
+  "channel.siteEntry.tunnelBusy": "频道连接已满，请稍后重试。",
   "channel.siteEntry.siteUnconfirmed": "无法确认此地址是否为 Piik 频道，请与发送链接的人核对。",
   "channel.siteEntry.temporaryLinkAdvice": "如果是临时链接，请确认对方的 App 仍在运行，或请对方发送新链接。",
   "channel.siteEntry.connectionAdvice": "请更换浏览器或网络后重新打开此链接。如仍无法连接，请记录页面上的完整错误。",

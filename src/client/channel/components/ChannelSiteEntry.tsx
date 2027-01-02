@@ -9,7 +9,7 @@ import { ReportProblemButton } from "../../components/living/ReportProblem";
 import type { ChannelController } from "../types";
 import type { ChannelErrorPresentation } from "../../ui/error-presentation";
 import { GuideLink } from "../../components/GuideLink";
-import { currentSiteResponds } from "../site-health";
+import { currentSiteHealth, serviceMessages, type SiteHealth } from "../site-health";
 import { launcherReturn } from "../../native/activation";
 import { Btn } from "../../components/living/primitives";
 import { WaitingGame, WaitingGameInvite } from "./WaitingGame";
@@ -17,37 +17,36 @@ import "./channel-room-controls.css";
 
 export function SiteConnectionHelp({ checkSite, defaultOpen = false }: { checkSite: boolean; defaultOpen?: boolean }) {
   const { t } = useCopy();
-  const [responded, setResponded] = useState<boolean | null>(null);
+  const [health, setHealth] = useState<SiteHealth | null>(null);
   const check = useRef<AbortController | null>(null);
   const runCheck = useCallback(() => {
     check.current?.abort();
-    setResponded(null);
+    setHealth(null);
     if (!checkSite) return;
     const request = check.current = new AbortController();
-    void currentSiteResponds(request.signal).then(result => {
-      if (!request.signal.aborted) setResponded(result);
+    void currentSiteHealth(request.signal).then(result => {
+      if (!request.signal.aborted) setHealth(result);
     });
   }, [checkSite]);
   useEffect(() => {
     if (defaultOpen && checkSite) runCheck();
     return () => { check.current?.abort(); };
   }, [defaultOpen, checkSite, runCheck]);
-  const failedCheck = checkSite && responded === false;
   return <details className="c3-connection-help" open={defaultOpen || undefined} onToggle={event => {
     if (!event.currentTarget.open) {
       check.current?.abort();
-      setResponded(null);
+      setHealth(null);
       return;
     }
     if (checkSite && !check.current) runCheck();
     else if (checkSite && check.current?.signal.aborted) runCheck();
   }}>
     <DisclosureSummary>{t("channel.siteEntry.connectionHelp")}</DisclosureSummary>
-    {failedCheck ? <>
+    {!checkSite ? <p>{t("channel.siteEntry.connectionAdvice")}</p> : health === "unreachable" ? <>
       <p role="status">{t("channel.siteEntry.temporaryLinkAdvice")}</p>
       <p>{t("channel.siteEntry.siteUnconfirmed")}</p>
-    </> : checkSite ? <p role="status">{t(responded === null ? "channel.siteEntry.checkingSite" : "channel.siteEntry.siteResponded")}</p>
-      : <p>{t("channel.siteEntry.connectionAdvice")}</p>}
+    </> : <p role="status">{t(!health ? "channel.siteEntry.checkingSite"
+      : health === "responded" ? "channel.siteEntry.siteResponded" : serviceMessages[health])}</p>}
     <GuideLink topic="site" />
   </details>;
 }

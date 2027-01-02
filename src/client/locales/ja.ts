@@ -581,6 +581,7 @@ export const ja = {
   "channel.siteEntry.connectionAdvice": "別のブラウザーか別のネットワークでこのリンクを試してください。それでもつながらない場合は、表示されているエラーをそのまま控えてください。",
   "channel.siteEntry.checkingSite": "チャンネルのアドレスを確認中…",
   "channel.siteEntry.siteResponded": "チャンネルのアドレスから応答がありましたが、まだ接続されていません。接続できない状態が続く場合は、チャンネル管理者にお問い合わせください。",
+  "channel.siteEntry.tunnelBusy": "チャンネルの接続数が上限に達しました。しばらくしてから再試行してください。",
   "channel.siteEntry.siteUnconfirmed": "このアドレスで Piik チャンネルを確認できませんでした。送ってきた人にリンクを確認してください。",
   "channel.siteEntry.temporaryLinkAdvice": "一時リンクの場合は、送信者に App が起動しているか確認してもらうか、新しいリンクを送ってもらってください。",
   "channel.siteEntry.connecting": "チャンネルに接続中",

@@ -581,6 +581,7 @@ export const ko = {
   "channel.siteEntry.connectionAdvice": "다른 브라우저나 네트워크에서 이 링크를 열어 보세요. 그래도 안 되면 여기에 표시된 오류 내용을 그대로 적어 두세요.",
   "channel.siteEntry.checkingSite": "채널 주소 확인 중…",
   "channel.siteEntry.siteResponded": "채널 주소에서 응답이 왔지만 아직 연결되지 않았어요. 계속 연결되지 않으면 채널 관리자에게 문의하세요.",
+  "channel.siteEntry.tunnelBusy": "채널 연결 수가 한도에 도달했어요. 잠시 후 다시 시도해 주세요.",
   "channel.siteEntry.siteUnconfirmed": "이 주소에서 Piik 채널을 확인하지 못했어요. 링크를 보낸 사람에게 확인해 보세요.",
   "channel.siteEntry.temporaryLinkAdvice": "임시 링크라면 보낸 사람에게 App이 실행 중인지 확인하거나 새 링크를 보내 달라고 하세요.",
   "channel.siteEntry.connecting": "채널에 연결 중",

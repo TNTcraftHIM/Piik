@@ -7,7 +7,7 @@ import { ChannelRoomPage } from "../src/client/pages/ChannelPage";
 import type { ChannelController } from "../src/client/channel/types";
 import * as diagnosticExport from "../src/client/lib/diagnostic-export";
 import { channelErrorPresentation } from "../src/client/ui/error-presentation";
-import { currentSiteResponds } from "../src/client/channel/site-health";
+import { currentSiteHealth } from "../src/client/channel/site-health";
 import { setCopy, t } from "../src/client/ui/copy";
 import { mountReactDOM } from "./fixtures/react-dom";
 
@@ -121,6 +121,7 @@ it.each([
 it.each([
   ["page_update_required", "channel.error.pageUpdateRequired", "common.refresh"],
   ["domain_update_required", "channel.error.domainUpdateRequired", "channel.siteEntry.reconnect"],
+  ["forbidden", "channel.error.forbidden", "channel.siteEntry.reconnect"],
   ["invalid_credential", "channel.error.invalidCredential", "channel.siteEntry.reconnect"],
 ] as const)("shows the required recovery action for %s", (error, message, action) => {
   setCopy({ lang: "en" });
@@ -144,13 +145,23 @@ it("checks only the current origin and recognizes the Domain response", async ()
     .mockRejectedValueOnce(new Error("unreachable"));
   vi.stubGlobal("fetch", request);
   const signal = new AbortController().signal;
-  expect(await currentSiteResponds(signal)).toBe(true);
+  expect(await currentSiteHealth(signal)).toBe("responded");
   expect(request).toHaveBeenCalledWith(new URL("https://site.invalid/healthz"), expect.objectContaining({
     mode: "same-origin", credentials: "omit", redirect: "error", referrerPolicy: "no-referrer",
   }));
-  expect(await currentSiteResponds(signal)).toBe(false);
-  expect(await currentSiteResponds(signal)).toBe(false);
-  expect(await currentSiteResponds(signal)).toBe(false);
+  expect(await currentSiteHealth(signal)).toBe("unreachable");
+  expect(await currentSiteHealth(signal)).toBe("unavailable");
+  expect(await currentSiteHealth(signal)).toBe("unreachable");
+});
+
+it.each([
+  [503, null, "unavailable"], [503, "unknown", "unavailable"], [503, "busy, busy", "unavailable"],
+  [503, "busy", "busy"], [502, "busy", "unavailable"], [429, null, "unavailable"],
+  [403, "busy", "unreachable"], [200, "busy", "unreachable"],
+] as const)("checks an empty HTTP %i response with a tunnel status of %s", async (status, marker, expected) => {
+  vi.stubGlobal("location", new URL("https://site.invalid"));
+  vi.stubGlobal("fetch", vi.fn(async () => new Response(null, { status, headers: marker ? { "piik-tunnel-status": marker } : undefined })));
+  expect(await currentSiteHealth(new AbortController().signal)).toBe(expected);
 });
 
 it("stops reading a response as soon as it differs from the site marker", async () => {
@@ -161,7 +172,7 @@ it("stops reading a response as soon as it differs from the site marker", async 
     cancel,
   });
   vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(body)));
-  expect(await currentSiteResponds(new AbortController().signal)).toBe(false);
+  expect(await currentSiteHealth(new AbortController().signal)).toBe("unreachable");
   expect(cancel).toHaveBeenCalledOnce();
 });
 

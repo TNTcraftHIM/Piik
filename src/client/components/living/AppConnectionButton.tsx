@@ -17,7 +17,7 @@ import { AppReleaseNotice } from "./AppReleaseNotice";
 import { OpenInClient, type AppNavigationIssue } from "./OpenInClient";
 import { currentTheme, subscribeTheme } from "../../ui/theme";
 import type {} from "../../ui/native-window";
-import { diagnoseChannelFact, isAppConnectionIssue, type AppConnectionState } from "../../ui/diagnosis";
+import { diagnoseChannelFact, isAppConnectionIssue, isAppHandshakeIssue, type AppConnectionState } from "../../ui/diagnosis";
 import { ChannelDiagnosisHelp } from "../ChannelDiagnosisHelp";
 
 // A suggestion only. Do not gate discovery or the browser experience on platform detection.
@@ -217,7 +217,7 @@ export function AppConnectionButton<Health extends DiscoveredApp>({ onConnected,
     };
     let approval: URL | undefined;
     const connectionIssue = (error: unknown) => discovery.compatibilityIssue(error)
-      ?? (error instanceof Error && error.message === "app_channel_unreachable" ? error.message : "unavailable");
+      ?? (error instanceof Error && isAppHandshakeIssue(error.message) ? error.message : "unavailable");
     const finish = (result: typeof state) => {
       window.removeEventListener("message", onMessage);
       window.removeEventListener("focus", onFocus);
@@ -227,7 +227,7 @@ export function AppConnectionButton<Health extends DiscoveredApp>({ onConnected,
       if (pending.current === attempt) {
         pending.current = null;
         // Cancel and compatibility errors wait for a user action. A transient miss may recover on return.
-        automaticSuppressed.current = result !== "ready" && result !== "unavailable" && result !== "app_channel_unreachable";
+        automaticSuppressed.current = result !== "ready" && result !== "unavailable" && !isAppHandshakeIssue(result);
         const failed = isAppConnectionIssue(result);
         setAutomaticHint(false);
         setState(attempt.automatic && result === "unavailable" && !approval ? "idle" : result);
@@ -375,7 +375,7 @@ export function AppConnectionButton<Health extends DiscoveredApp>({ onConnected,
     : state === "unavailable" ? t("client.connect.recover")
     : label;
   const triggerLabel = ready ? label : action;
-  const failureScene = incompatible ? "app-mismatch" : state === "app_channel_unreachable" ? "signal-failed" : "app-missing";
+  const failureScene = incompatible || state === "owner_mismatch" ? "app-mismatch" : state === "app_channel_unreachable" ? "signal-failed" : "app-missing";
   const scene = !available ? undefined : state === "idle" ? "hint-app-connect" : failed ? failureScene : undefined;
   const badge = availableUpdate ? "arrowUp" : ready ? "check" : busy ? "loader" : incompatible ? "alert" : undefined;
   // Discovery can finish after the popover opened. Move focus only if no action has taken it.

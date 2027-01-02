@@ -137,6 +137,22 @@ describe("runSelfCheck", () => {
     expect(FakePeerConnection.instances.every(pc => pc.closed && !pc.createdChannels.length)).toBe(true);
   });
 
+  it.each([
+    ["busy", "busy", "channel.siteEntry.tunnelBusy"],
+    [null, "unavailable", "client.bookmarks.serviceUnavailable"],
+  ] as const)("reports a 503 with marker %s consistently in feedback", async (marker, status, copy) => {
+    vi.stubGlobal("location", new URL("https://site.invalid/"));
+    vi.stubGlobal("fetch", vi.fn(async () => new Response(null, {
+      status: 503, headers: marker ? { "Piik-Tunnel-Status": marker } : undefined,
+    })));
+    const selfCheck = await runSelfCheck({ channelConnection: "reconnecting" }, open);
+    expect(selfCheck.channel.siteStatus).toBe(status);
+    expect(formatSelfCheckSummary(selfCheck)).toContain("site-check=" + status);
+    const summary = formatFeedbackSummary({ selfCheck }, key => en[key]!);
+    expect(summary).toContain(en[copy]);
+    expect(summary).not.toContain(en["report.check.siteUnreachable"]);
+  });
+
   it("reuses live channel connection, live App state, and channel ICE servers without adding public servers", async () => {
     FakePeerConnection.behavior = (pc) => {
       pc.emitCandidate({ candidate: "candidate:1 1 udp 2122260223 192.168.1.42 54321 typ host", type: "host", protocol: "udp" });

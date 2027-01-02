@@ -1,6 +1,7 @@
 import valid from "semver/functions/valid";
 import { webVersion } from "./release-update";
 import type { CopyKey } from "../locales";
+import { serviceMessages } from "../channel/site-health";
 import type { AppCheckStatus, IceGatheringOutcome, SiteCheckStatus, SelfCheckResult } from "./self-check";
 import type { ChannelHelpTopic } from "../ui/diagnosis";
 
@@ -226,6 +227,8 @@ export const siteFindings: Record<SiteCheckStatus, Finding> = {
   "reused-connected": { copy: "report.check.connected", tone: "live" },
   responded: { copy: "report.check.siteResponds" },
   unreachable: { copy: "report.check.siteUnreachable", tone: "warn" },
+  busy: { copy: serviceMessages.busy, tone: "warn" },
+  unavailable: { copy: serviceMessages.unavailable, tone: "warn" },
 };
 export const appFindings: Record<AppCheckStatus, Finding> = {
   "reused-connected": { copy: "report.check.connected", tone: "live" },

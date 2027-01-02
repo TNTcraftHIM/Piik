@@ -1,23 +1,34 @@
 import { anySignal } from "../lib/abort-signal";
-/** Check the HTTP response from the Domain serving this page. */
-export async function currentSiteResponds(signal: AbortSignal): Promise<boolean> {
+
+export const serviceMessages = {
+  busy: "channel.siteEntry.tunnelBusy",
+  unavailable: "client.bookmarks.serviceUnavailable",
+} as const;
+export type SiteHealth = "responded" | "unreachable" | keyof typeof serviceMessages;
+
+/** A 503 alone cannot distinguish tunnel capacity from a service or upstream failure. */
+export async function currentSiteHealth(signal: AbortSignal): Promise<SiteHealth> {
   try {
     const response = await fetch(new URL("/healthz", location.origin), {
       mode: "same-origin", credentials: "omit", redirect: "error", cache: "no-store", referrerPolicy: "no-referrer",
       signal: anySignal([signal, AbortSignal.timeout(5000)]),
     });
-    if (!response.body) return false;
+    if (response.status !== 200) {
+      void response.body?.cancel().catch(() => {});
+      if (response.status === 503 && response.headers.get("Piik-Tunnel-Status") === "busy") return "busy";
+      return response.status === 429 || response.status >= 500 ? "unavailable" : "unreachable";
+    }
+    if (!response.body) return "unreachable";
     const expected = new TextEncoder().encode("piik-channel"), reader = response.body.getReader();
     let offset = 0;
     try {
-      if (response.status !== 200) return false;
       while (true) {
         const { done, value } = await reader.read();
-        if (done) return offset === expected.length;
-        for (const byte of value) if (byte !== expected[offset++]) return false;
+        if (done) return offset === expected.length ? "responded" : "unreachable";
+        for (const byte of value) if (byte !== expected[offset++]) return "unreachable";
       }
     } finally { await reader.cancel(); }
   } catch {
-    return false;
+    return "unreachable";
   }
 }

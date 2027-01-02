@@ -581,6 +581,7 @@ export const zhHant = {
   "channel.siteEntry.connectionAdvice": "請更換瀏覽器或網路後重新開啟此連結。如仍無法連線，請記下頁面上的完整錯誤。",
   "channel.siteEntry.checkingSite": "正在檢查頻道網址…",
   "channel.siteEntry.siteResponded": "頻道網址有回應，尚未連線。若仍無法連線，請聯絡頻道管理員。",
+  "channel.siteEntry.tunnelBusy": "頻道連線已滿，請稍後再試。",
   "channel.siteEntry.siteUnconfirmed": "無法確認此網址是否為 Piik 頻道，請與傳送連結的人核對。",
   "channel.siteEntry.temporaryLinkAdvice": "如果是臨時連結，請確認對方的 App 仍在執行，或請對方傳送新連結。",
   "channel.siteEntry.connecting": "正在連線至頻道",
