@@ -1,8 +1,9 @@
 import { mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { brotliCompressSync } from "node:zlib";
 import { expect, it, vi } from "vitest";
-import { recordChannelWeb, verifyChannelWeb } from "../scripts/channel-web-artifact.mjs";
+import { checkWasmBuildPaths, checkWebWasm, copyChannelWeb, recordChannelWeb, verifyChannelWeb } from "../scripts/channel-web-artifact.mjs";
 import { fileRecords } from "../scripts/package-files.mjs";
 import { buildWeb } from "../scripts/build-web.mjs";
 
@@ -134,6 +135,66 @@ function wasmFunction(name: string) {
     10, 4, 1, 2, 0, 0x0b, // empty function body
   ]);
 }
+
+it.each([
+  "C:\\Users\\fixture name\\.cargo\\config.toml",
+  "d:/shared/fixture/crates/browser/src/lib.rs",
+  "/Users/fixture/Library/toolchain",
+  "/home/fixture/.rustup/toolchains",
+  "/root/.cargo/registry/src/index.example-1234/dep/src/lib.rs",
+  "/cache/fixture/registry/src/index.example-1234/dep/src/lib.rs",
+  "/work/fixture/checkout/crates/core/src/channel.rs",
+  "/mnt/fixture/checkout/crates/browser/src/lib.rs",
+])("rejects a host path in WASM without echoing it (%#)", path => {
+  const bytes = Buffer.concat([Buffer.from([0xff, 0]), Buffer.from(path), Buffer.from([0, 0xfe])]);
+  expect(() => checkWasmBuildPaths(bytes)).toThrow(/^WebAssembly contains a local build path$/);
+  // The export name length can itself be a printable byte.
+  expect(() => checkWasmBuildPaths(wasmFunction(path))).toThrow(/local build path/);
+});
+
+it("allows portable sources, relative names, URLs and ordinary text", () => {
+  const slice = Buffer.from("/Users/fixture/src/ok").subarray(-2);
+  expect(() => checkWasmBuildPaths(slice)).not.toThrow();
+  for (const text of [
+    "/piik/src/crates/core/src/channel.rs", "/piik/cargo/registry/src/index.example-1234/dep/src/lib.rs",
+    "/piik/home/.cargo/registry/src/index.example-1234/dep/src/lib.rs", "/piik/out/wasm32-unknown-unknown/release/build",
+    "/rustc/012345/library/core/src/panicking.rs", "crates/browser/src/lib.rs", "https://example.org/home/fixture/help",
+    "https://example.org/users/guest", "no users/home directory", "registry/src", "C:relative", "https://example.org/crates/core/src/help", "a:/",
+    "https://example.org/registry/src/index.html", "../crates/core/src/lib.rs",
+  ]) expect(() => checkWasmBuildPaths(Buffer.from(text))).not.toThrow();
+});
+
+it.each(["raw", "different", "broken", "trailing", "orphan", "same", "absent"] as const)(
+  "checks WASM before issuing or repackaging a receipt (%s)", scenario => {
+    const root = mkdtempSync(join(tmpdir(), "piik-paths-")), web = join(root, "web");
+    try {
+      webFixture(web);
+      const file = join(web, "assets/runtime.wasm");
+      const clean = wasmFunction("safe");
+      const leaked = wasmFunction("/home/fixture/src/main.rs");
+      writeFileSync(file, scenario === "raw" ? leaked : clean);
+      if (scenario === "same") writeFileSync(file + ".br", brotliCompressSync(clean));
+      if (scenario === "different") writeFileSync(file + ".br", brotliCompressSync(wasmFunction("else")));
+      if (scenario === "broken") writeFileSync(file + ".br", "invalid");
+      if (scenario === "trailing") writeFileSync(file + ".br", Buffer.concat([brotliCompressSync(clean), leaked]));
+      if (scenario === "orphan") writeFileSync(join(web, "assets/extra.wasm.br"), brotliCompressSync(leaked));
+      const record = () => recordChannelWeb(web, identity);
+      if (scenario === "same" || scenario === "absent") {
+        record();
+        expect(verifyChannelWeb(web, identity)).toBe(web);
+        return;
+      }
+      const message = scenario === "raw" ? /local build path/ : /Brotli/;
+      expect(record).toThrow(message);
+      // An inventory can describe a pre-check build exactly. It cannot authorize a new package.
+      const files = fileRecords(web);
+      writeFileSync(web + ".build.json", JSON.stringify({ ...identity, files }));
+      expect(() => verifyChannelWeb(web, identity)).toThrow(message);
+      expect(() => copyChannelWeb(web, join(root, "reused"), identity)).toThrow(message);
+      expect(() => copyChannelWeb(web, join(root, "fresh"), undefined)).toThrow(message);
+      expect(checkWebWasm(web, files.map((file: { path: string }) => file.path))).toEqual(["assets/runtime.wasm"]);
+    } finally { rmSync(root, { recursive: true, force: true }); }
+  });
 
 it("requires both Piik roles in new Vite output, even with other valid WASM", () => {
   const root = mkdtempSync(join(tmpdir(), "piik-web-roles-"));

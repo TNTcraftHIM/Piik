@@ -1,12 +1,45 @@
 import assert from "node:assert/strict";
-import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { cpSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join, resolve } from "node:path";
+import { brotliDecompressSync } from "node:zlib";
 import { fileRecords, compareFileRecords } from "./package-files.mjs";
 import { webSourceAssets } from "./container-web-identity.mjs";
 
 // A build receipt uses the same identity and file records as release packaging.
 // It stays beside the Web tree, so it does not become another served resource.
 const receiptPath = directory => `${resolve(directory)}.build.json`;
+
+/** Rust embeds source locations in WASM data, mixed with arbitrary binary bytes.
+ *  A path may follow a length byte. Leave relative names and remapped /piik roots alone. */
+export function checkWasmBuildPaths(bytes) {
+  const text = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString("latin1").replaceAll("\\", "/");
+  const drive = /[A-Za-z]:\/[^/:\x00-\x1f]+(?:\/|\.rs\b)/;
+  const home = /(?:^|[^\w./:-]|[\x00-\x1f].)\/(?:Users|home)\/[^/\x00-\x1f]+\/|\/root\/\.(?:cargo|rustup)\//;
+  const source = /(?:^|[^\w./:-]|[\x00-\x1f].)\/(?!piik\/(?:src|cargo|home|out)\/)(?:[^\x00-\x1f]{1,1024}\/)?(?:registry\/src|crates\/(?:browser|core)\/src)\//;
+  if (drive.test(text) || home.test(text) || source.test(text))
+    throw new Error("WebAssembly contains a local build path");
+}
+
+// New packages must check reused bytes too. Leave offline checks of older packages unchanged.
+function checkWasmOutput(directory, paths) {
+  const wasm = new Set(paths.filter(file => file.endsWith(".wasm")));
+  for (const file of paths) {
+    if (file.endsWith(".wasm.br") && !wasm.has(file.slice(0, -3)))
+      throw new Error("Orphan WebAssembly Brotli file");
+  }
+  for (const file of wasm) {
+    const path = join(directory, file);
+    const bytes = readFileSync(path);
+    checkWasmBuildPaths(bytes);
+    if (existsSync(path + ".br")) {
+      const compressed = readFileSync(path + ".br");
+      let decoded;
+      try { decoded = brotliDecompressSync(compressed, { info: true, maxOutputLength: bytes.length }); }
+      catch { throw new Error("Invalid WebAssembly Brotli file"); }
+      assert.ok(decoded.engine.bytesWritten === compressed.length && bytes.equals(decoded.buffer), "WebAssembly Brotli content mismatch");
+    }
+  }
+}
 
 // Existing packages can predate the split. Enforce both roles when issuing
 // a new Vite receipt, and always check the roles declared by a shipped build.
@@ -52,7 +85,9 @@ function checkEntry(directory, records, revision, newBuild = false) {
   }
   assert.ok(webSourceAssets(html).some(asset => readFileSync(join(directory, asset.slice(1)), "utf8").includes(revision)),
     "Web and runtime must have the same source identity");
-  checkWebWasm(directory, [...paths], newBuild);
+  const files = [...paths];
+  checkWasmOutput(directory, files);
+  checkWebWasm(directory, files, newBuild);
   assert.ok(records.some(record => record.path === "third-party-licenses.txt" && record.size > 0),
     "Built Web third-party notices are missing");
 }
@@ -88,4 +123,5 @@ export function copyChannelWeb(directory, staged, identity) {
   const receipt = identity && readReceipt(directory, identity);
   cpSync(directory, staged, { recursive: true });
   if (receipt) checkReceipt(staged, receipt);
+  else checkWasmOutput(staged, readdirSync(staged, { recursive: true }));
 }

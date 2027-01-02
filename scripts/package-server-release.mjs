@@ -24,6 +24,7 @@ import { SERVER_PACKAGE_TARGETS, serverReleaseNames } from "./server-package-tar
 import { sha256, fileRecords, compareFileRecords, checkWindowsVersion } from "./package-files.mjs";
 import { copyChannelWeb } from "./channel-web-artifact.mjs";
 import { buildWeb } from "./build-web.mjs";
+import { packageCompiler } from "./packaged-build.mjs";
 import { webSourceAssets } from "./container-web-identity.mjs";
 
 // A Windows build ships the same archive shape with an `.exe` binary, so the
@@ -125,12 +126,13 @@ try {
     buildEnv[`CARGO_TARGET_${key.toUpperCase()}_LINKER`] ??= "musl-gcc";
     buildEnv[`CC_${key}`] ??= "musl-gcc";
   }
+  const compiler = packageCompiler(repositoryRoot, cargoTarget, target.rustTarget, buildEnv);
   run("cargo", ["+1.91.0", "build", "--locked", "--release", "--no-default-features",
     "--manifest-path", join(repositoryRoot, "crates", "server", "Cargo.toml"),
-    "--target", target.rustTarget, "--bin", "piik-server"], repositoryRoot,
-  buildEnv);
+    "--target", target.rustTarget, "--bin", "piik-server", ...compiler.args], repositoryRoot, compiler.env);
   copyFileSync(join(cargoTarget, target.rustTarget, "release",
     target.goos === "windows" ? "piik-server.exe" : "piik-server"), serverPath);
+  compiler.check(readFileSync(serverPath));
   if (target.goos === "linux") {
     const elf = run("readelf", ["--program-headers", "--dynamic", serverPath], repositoryRoot);
     if (/^\s*INTERP\s/m.test(elf) || /\(NEEDED\)/.test(elf)) {
