@@ -71,7 +71,7 @@
 
 浏览器采集需要 HTTPS 或 localhost 地址。想使用 App 提供的来源，可以把这个频道连接到自己的 App。
 
-在[公开在线版](https://demo.piik.tv)中，参与者通过 WebRTC 传送画面和语音，频道不提供 Piik Server 转发。严格的网络限制可能导致连接失败。使用自建频道时，请先询问频道管理员是否为受影响的活动提供[服务器转发](./network.zh-CN.md#校园网或严格-nat)。如果提供，房主可以在**房间设置 → 连接设置**中允许转发。
+在[公开在线版](https://demo.piik.tv)和 Piik App 的本机频道里，画面和语音由参与者通过 WebRTC 传送，频道不提供 Piik Server 转发。能聊天却看不到画面时，先[检查观看端的连接](./troubleshooting.zh-CN.md#如果看不到分享的画面)。自建 Piik Server 的频道可以提供[服务器转发](./network.zh-CN.md#校园网或严格-nat)。
 
 ### 通过已有频道使用 App
 

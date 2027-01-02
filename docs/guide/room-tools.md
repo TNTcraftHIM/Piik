@@ -187,7 +187,7 @@ Do one of the following:
 
 - **Change the room's name, image or access:** Make the changes under **Room**, then select **Save**.
 - **Hide a private room:** Under **Room**, turn on **Hide from people without access**, then select **Save**.
-- **Allow server forwarding** lets the room use the channel’s forwarding service. Open **Connection settings**, change it and select **Save**. If the channel requires forwarding for video, voice or files, turning it off blocks delivery of that content between participants.
+- **Allow server forwarding** gives the room permission to use the channel’s [forwarding service](./network.md#campus-networks-and-strict-nat). New rooms allow it by default. If the channel offers forwarding for the affected activity and permission is off, select it under **Connection settings**, then **Save**. Turning it off blocks delivery of any content the channel requires the server to forward.
 - **Export chat text:** Under **Records**, select **Export chat text (TXT)** to save the messages currently loaded on the page.
 
 Resetting a private room’s invitation leaves existing access in place.

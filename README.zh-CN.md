@@ -84,7 +84,7 @@ Piik 默认跟随系统语言（支持简中、繁中、English、日本語、�
 本机快速试用可按[程序包启动步骤](./crates/server/README.md#packaged-server)操作。
 正式部署可参考[公网源站与 UDP](./crates/server/README.md#public-origin-and-udp)和[服务端部署与恢复](./docs/deployment.zh-CN.md)，
 涵盖 HTTPS、固定媒体 UDP 端口、备份与升级。`piik-server` 直接读取进程环境变量，不会自动加载 `.env`。
-服务端默认关闭转发。服务可用后，房主可在**房间设置 → 连接设置**中勾选**允许服务器转发**。[服务器转发设置](./crates/server/README.md#server-forwarding)
+服务端默认关闭[服务器转发](./crates/server/README.md#server-forwarding)。新房间默认允许使用这项服务，房主可在**房间设置 → 连接设置**中修改许可。
 
 [**服务端部署指南 →**](./docs/deployment.zh-CN.md) · [Server 参考](./crates/server/README.md#run) · [环境变量模板](./deploy/container/.env.example) · [从源码运行](./docs/README.md#run-from-source)
 

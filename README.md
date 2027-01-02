@@ -88,9 +88,9 @@ For a quick local trial, follow the [packaged Server steps](./crates/server/READ
 For production, [Public origin and UDP](./crates/server/README.md#public-origin-and-udp)
 and [Server release and recovery](./docs/deployment.md) cover HTTPS, fixed media
 UDP, backups, and upgrades. `piik-server` reads process environment variables
-directly (it does not auto-load `.env`). Server forwarding is optional and off by
-default; once enabled on the server, room owners can turn on **Allow server
-forwarding** under **Room settings → Connection settings**. [Server forwarding settings](./crates/server/README.md#server-forwarding)
+directly (it does not auto-load `.env`). [Server forwarding](./crates/server/README.md#server-forwarding)
+is off by default on the server. New rooms allow it by default. The room owner
+can change that permission under **Room settings → Connection settings**.
 
 [**Deployment guide →**](./docs/deployment.md) · [Server reference](./crates/server/README.md#run) · [Environment template](./deploy/container/.env.example) · [Run from source](./docs/README.md#run-from-source)
 

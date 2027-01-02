@@ -46,27 +46,37 @@ If you have trouble using Piik, try the suggestions below. Troubleshooting and h
 
 If the room is offline, ask the host to bring it back online. If the [invitation won’t open](#if-a-friends-link-wont-open), check the link first.
 
-If chat works but video or voice won’t connect, try these checks in the room.
+If you can already watch in the browser, you don’t need to install Piik App.
 
-1. **If you use Piik App, check its connection to this channel.** On each device, open **More options → Report a problem → Connection check** and select **Check** to see the **App** status.
-   - Open Piik App and [connect it to this channel](./getting-started.md#use-app-with-an-existing-channel).
-   - [Download Piik App](https://piik.tv/#download) and choose [the same major version as the channel](./getting-started.md#version-compatibility-and-upgrades).
-2. **Keep the current invitation.** Cloudflare Tunnel and Piik Tunnel carry the channel page and signaling. Switching between them won’t turn on media forwarding.
+If chat works but video or voice won’t connect, start with these checks.
 
-If you’re watching:
+1. **Check the message on screen.** If it gives a specific reason, follow the suggested step. For video, ask the sharer to check their preview in the viewer list below the picture. If the preview is black, the sharer can select the window or screen again.
+2. **If you can both use Piik App**, [connect it to the same channel](./getting-started.md#use-app-with-an-existing-channel) on each device. This gives Piik more ways to connect directly. If you need to [download the App](https://piik.tv/#download), choose [the same major version as the channel](./getting-started.md#version-compatibility-and-upgrades).
+   - On 3.1 channel pages, use **Connect App** at the top.
+   - On 3.2 and later, each of you can open **More options → Report a problem → Connection check**, select **Check** and look for **Connected** under **App**.
 
-- While the picture is stuck, open **More options → Report a problem**. Leave **Redact** on and select **Export diagnostic report**.
-- Close the dialog. If **Reconnect video** is available, select it once. Note the messages before and after. If you recently switched networks, note when you switched.
-- Open the link in another supported browser.
-- Try another network, such as a phone hotspot, if the invitation can be reached there. Keep the VPN or virtual LAN connected if your friend’s invitation uses it.
+If either of you can’t install the App or you’ve both tried it, keep the same invitation. Switching between Cloudflare Tunnel and Piik Tunnel won’t turn on media forwarding.
 
-If you’re sharing:
+**If you’re watching**, try the following in order.
 
-- Check the viewer list below the picture and your own preview. If the preview is black, choose the window or screen again.
+- If you see **Reconnect video**, select it once. Check whether the picture returns and note the messages before and after.
+- If the picture is still stuck, [export a diagnostic report](#reporting-a-problem) with **Redact** on.
+- If the same invitation worked on Wi-Fi but video stopped on mobile data, mention that result and the time you switched when reporting the issue. You can skip the network comparison below.
+- If you haven’t compared yet, ask the sharer to stay on their current network. Open the same invitation in another supported browser or on another network that can reach it. Change one thing at a time. Keep the VPN or virtual LAN connected if the invitation uses it.
+
+**If you’re sharing**, check how many friends are affected.
+
 - If only one friend can’t see the picture, ask them to try the steps above.
-- If no one can watch, try a [virtual LAN](./network.md#optional-a-virtual-lan). If the channel operator offers [server forwarding for video](./network.md#campus-networks-and-strict-nat), ask the room manager to select **Room settings → Connection settings → Allow server forwarding**, then **Save**.
+- If no one can watch after the checks above, a [virtual LAN](./network.md#optional-a-virtual-lan) is an option for hosting a local channel. Friends join that channel with a new invitation.
 
-If it still won’t connect, see [Advanced network checks](./network.md) or [report the problem](#reporting-a-problem). If possible, include reports from the viewer and the sharer taken at the same time.
+If it still won’t connect, [report the problem](#reporting-a-problem). If possible, include reports from the viewer and the sharer taken at the same time.
+
+<details>
+<summary>Channel administrators and room owners</summary>
+
+On a self-hosted Piik Server, ask the channel administrator to [check forwarding for video or voice](./network.md#campus-networks-and-strict-nat). The public demo and Piik App’s local channel don’t offer Piik Server forwarding.
+
+</details>
 
 ### If the picture blurs, freezes or stops
 
@@ -565,9 +575,9 @@ started or the window closes without a result, check your downloads before
 trying again.
 
 In a channel, open **More options → Report a problem → Connection check**. The check runs only when you select **Check**.
-If the button is missing, open the channel page instead of the App launcher. On 3.1 pages, use **Export diagnostic report**. On 3.2 pages, the check reuses an existing channel connection without probing the site again.
+If the button is missing, open the channel page instead of the App launcher. On 3.1 pages, use **Export diagnostic report**. On 3.2.x and 3.3.0 pages, an existing channel connection can count as success without a new site check.
 
-- **Channel** checks the current site at `/healthz`. If the page still shows a connection but the check fails, **Channel service** shows the result. An existing call may keep working even when new connections fail.
+- **Channel** can check the current site at `/healthz`. If the page still shows a connection but the check fails, **Channel service** shows the result. An existing call may keep working even when new connections fail.
 - **App** shows the current connection status. The check doesn't search for a local App.
 - **Network addresses** shows what kinds of addresses the browser found during ICE gathering. Finding an address doesn't guarantee that voice or video can reach a friend.
 

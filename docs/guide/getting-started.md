@@ -71,7 +71,7 @@ Open the invitation beside the room title. When the channel does not have a reac
 
 Browser capture requires HTTPS or localhost. For App sources, connect the channel to your App.
 
-On [demo.piik.tv](https://demo.piik.tv), participants share video and voice over WebRTC without Piik Server forwarding. Strict networks can block these connections. On a self-hosted channel, ask the operator whether [server forwarding](./network.md#campus-networks-and-strict-nat) is available for the affected activity. If it is, the room manager can allow it in **Room settings → Connection settings**.
+On [demo.piik.tv](https://demo.piik.tv) and Piik App’s local channel, participants exchange video and voice over WebRTC without Piik Server forwarding. If chat works but you can’t see the picture, [check the viewer’s connection](./troubleshooting.md#if-you-cant-watch-a-shared-picture). A self-hosted Piik Server can offer [server forwarding](./network.md#campus-networks-and-strict-nat).
 
 ### Use App with an existing channel
 
