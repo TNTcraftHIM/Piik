@@ -22,7 +22,12 @@ vi.mock("node:child_process", () => ({
       VITE_PIIK_REVISION: identity.revision,
     });
     build.calls.push(args);
-    if (args.includes("build")) webFixture(join(options.cwd, "build/channel-web"), options.env.VITE_PIIK_REVISION!);
+    if (args.includes("build")) {
+      const entry = "src/client/waiting-game/shell.ts";
+      mkdirSync(join(options.cwd, "src/client/waiting-game"), { recursive: true });
+      writeFileSync(join(options.cwd, entry), 'export const game = "waiting";');
+      webFixture(join(options.cwd, "build/channel-web"), options.env.VITE_PIIK_REVISION!, `<script>window.loadGame = "/${entry}"</script>`);
+    }
     if (args[0] === join(options.cwd, "site", "docs", "build.mjs")) {
       mkdirSync(args[1], { recursive: true });
       writeFileSync(join(args[1], "sharing.html"), "<h1>Sharing</h1>");
@@ -32,9 +37,9 @@ vi.mock("node:child_process", () => ({
 }));
 
 const identity = { version: "v3.0.0-beta.31", revision: "a".repeat(40) };
-function webFixture(directory: string, revision = identity.revision) {
+function webFixture(directory: string, revision = identity.revision, body = "") {
   mkdirSync(join(directory, "assets"), { recursive: true });
-  writeFileSync(join(directory, "index.html"), '<!doctype html><html><head><script src="/assets/index-current.js"></script><link rel="modulepreload" href="/assets/shared.js"><link rel="stylesheet" href="/assets/theme.css"><link rel="icon" href="/favicon.svg"></head><body></body></html>');
+  writeFileSync(join(directory, "index.html"), '<!doctype html><html><head><script src="/assets/index-current.js"></script><link rel="modulepreload" href="/assets/shared.js"><link rel="stylesheet" href="/assets/theme.css"><link rel="icon" href="/favicon.svg"></head><body>' + body + '</body></html>');
   writeFileSync(join(directory, "vite-manifest.json"), JSON.stringify({
     "index.html": { file: "assets/index-current.js", css: ["assets/theme.css"] },
   }));
@@ -91,6 +96,11 @@ it("records final compressed output after the ordinary builder completes", () =>
     expect(paths).toContain("docs/sharing.html");
     expect(paths).toContain("asset-integrity.json");
     const chunks = JSON.parse(readFileSync(join(output, "vite-manifest.json"), "utf8"));
+    const game = paths.find((path: string) => /^assets\/waiting-game-[\w-]+\.js$/.test(path));
+    expect(game).toBeDefined();
+    expect(chunks[game].file).toBe(game);
+    expect(paths).toContain(game + ".br");
+    expect(JSON.parse(readFileSync(join(output, "asset-integrity.json"), "utf8")).integrity["/" + game]).toMatch(/^sha384-/);
     expect(chunks["assets/voice-gate-worklet-12345678.js"].file).toBe("assets/voice-gate-worklet-12345678.js");
     expect(chunks["index.html"].css).toEqual(["assets/theme.css"]);
     expect(chunks["assets/config.js"]).toBeUndefined();
