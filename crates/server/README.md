@@ -414,6 +414,13 @@ control host (visitor subdomains forward `/healthz` to the connected channel),
 and handles no room data or media forwarding. Unless `--web-dir` /
 `PIIK_TUNNEL_WEB_DIR` is set, it also ignores `PIIK_ASSET_BASE`.
 
+The current App and tunnel node keep long-lived channel sockets separate
+from the transfer budget for HTTP bodies. An older endpoint can still
+limit the whole tunnel to 100 concurrent streams, including WebSockets.
+Upgrade both ends to remove that constraint. An HTTP 503 from a visitor
+origin carries `Piik-Tunnel-Status: busy` only when the node could not
+obtain a stream under the publishing endpoint’s advertised limit.
+
 Configure `piik-server tunnel` with environment variables (and optional CLI flags):
 
 - `PIIK_TUNNEL_DOMAIN` (required): base DNS domain for visitor channel

@@ -229,6 +229,71 @@ async fn visitor_http_get(
 }
 
 #[test]
+fn only_the_publisher_can_limit_the_number_of_channel_sockets() {
+    let old = VisitorBudget::new(2);
+    let ws = old.try_acquire(true).unwrap();
+    let http = old.try_acquire(false).unwrap();
+    for channel in [true, false] {
+        let limit = old.try_acquire(channel).err().unwrap();
+        assert_eq!(limit, VisitorLimit::Publisher);
+        let response = limit.response();
+        assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(response.headers()["piik-tunnel-status"], "busy");
+        assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+        assert!(response.headers().contains_key(header::RETRY_AFTER));
+    }
+    drop(ws);
+    let replacement = old.try_acquire(true).unwrap();
+    drop((http, replacement));
+    assert_eq!(old.peer.as_ref().unwrap().available_permits(), 2);
+    assert_eq!(old.bodies.available_permits(), H2_BODY_STREAMS as usize);
+
+    let modern = VisitorBudget::new(usize::MAX);
+    let open: Vec<_> = (0..=H2_BODY_STREAMS * 2).map(|_| modern.try_acquire(true).unwrap()).collect();
+    assert!(modern.peer.is_none());
+    assert_eq!(modern.bodies.available_permits(), H2_BODY_STREAMS as usize);
+    drop(open);
+}
+
+#[test]
+fn control_unavailability_does_not_signal_visitor_capacity() {
+    let response = unavailable_response();
+    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
+    assert!(!response.headers().contains_key("piik-tunnel-status"));
+    let mut headers = HeaderMap::new();
+    headers.insert("piik-tunnel-status", HeaderValue::from_static("busy"));
+    let reply = filter_response_headers(&headers, Response::builder()).body(Body::empty()).unwrap();
+    assert!(!reply.headers().contains_key("piik-tunnel-status"));
+}
+
+#[tokio::test(start_paused = true)]
+async fn only_a_stalled_visitor_write_releases_the_upgraded_stream() {
+    use tokio::io::{duplex, AsyncReadExt, AsyncWriteExt};
+
+    let (mut reader, visitor) = duplex(1);
+    let (upstream, mut writer) = duplex(32);
+    let bridge = crate::web::copy_to_visitor(visitor, upstream, VISITOR_WRITE_TIMEOUT);
+    tokio::pin!(bridge);
+    assert!(futures_util::poll!(&mut bridge).is_pending());
+    time::advance(VISITOR_WRITE_TIMEOUT * 2).await;
+    writer.write_all(b"abc").await.unwrap();
+    assert!(futures_util::poll!(&mut bridge).is_pending());
+    time::advance(VISITOR_WRITE_TIMEOUT - Duration::from_millis(1)).await;
+    assert_eq!(reader.read_u8().await.unwrap(), b'a');
+    assert!(futures_util::poll!(&mut bridge).is_pending());
+    time::advance(Duration::from_millis(2)).await;
+    assert!(futures_util::poll!(&mut bridge).is_pending());
+    // A still-open visitor can send without draining its received bytes.
+    reader.write_u8(b'x').await.unwrap();
+    assert!(futures_util::poll!(&mut bridge).is_pending());
+    assert_eq!(writer.read_u8().await.unwrap(), b'x');
+    time::advance(VISITOR_WRITE_TIMEOUT).await;
+    assert_eq!(bridge.await.unwrap_err().kind(), std::io::ErrorKind::TimedOut);
+    assert_eq!(reader.read_u8().await.unwrap(), b'b');
+    assert_eq!(reader.read(&mut [0]).await.unwrap(), 0);
+}
+
+#[test]
 fn validates_origins_ids_keys_ports_retry_after_and_redacts_secrets() {
     assert_eq!(
         validate_control_origin("https://piik.cc").unwrap(),
@@ -2311,7 +2376,7 @@ async fn a_stopped_response_window_preserves_channel_progress_and_returns_its_pe
     // determines whether a response stalled.
     time::timeout(Duration::from_secs(15), async {
         ready_rx.await.unwrap();
-        let permits = permits.get().unwrap();
+        let permits = &permits.get().unwrap().bodies;
         let mut req = format!("ws://{addr}/channel").into_client_request().unwrap();
         req.headers_mut().insert(header::HOST, HeaderValue::from_str(&host).unwrap());
         req.headers_mut().insert(header::ORIGIN, HeaderValue::from_str(&reg.origin).unwrap());
@@ -2327,7 +2392,7 @@ async fn a_stopped_response_window_preserves_channel_progress_and_returns_its_pe
             paused.await.unwrap();
             assert_eq!(observed.recv().await, Some(0));
             assert_eq!(observed.recv().await, Some(1));
-            assert_eq!(permits.available_permits(), MAX_CONCURRENT_STREAMS as usize - 2);
+            assert_eq!(permits.available_permits(), H2_BODY_STREAMS as usize - 1);
             let (status, _, body) = visitor_http_get(addr, &host, "/healthz", &[]).await;
             assert_eq!(status, StatusCode::OK);
             assert_eq!(body, crate::domain::HEALTH_MARKER);
@@ -2354,10 +2419,9 @@ async fn a_stopped_response_window_preserves_channel_progress_and_returns_its_pe
         let ((status, _, body), ()) = tokio::join!(slow, check);
         assert_eq!(status, StatusCode::OK);
         assert_eq!(body.as_bytes(), vec![b'x'; H2_INITIAL_STREAM_WINDOW as usize + 2]);
-        drop(permits.acquire_many(MAX_CONCURRENT_STREAMS - 1).await.unwrap());
+        drop(permits.acquire_many(H2_BODY_STREAMS).await.unwrap());
         socket.close(None).await.unwrap();
         drop(socket);
-        drop(permits.acquire_many(MAX_CONCURRENT_STREAMS).await.unwrap());
     }).await.expect("held HTTP body must not block signaling, healthy HTTP, or permit recovery");
 
     let _ = stop.send(true);
@@ -2719,14 +2783,29 @@ async fn tunnel_shutdown_drains_upgrade_and_blocking_tasks_for_immediate_reopen(
         .unwrap();
 }
 
+#[test]
+fn only_backup_writes_wait_for_the_writer() {
+    for path in ["/channel/backup", "/channel/rooms/backup", "/channel/rooms/a%20b/backup"] {
+        assert!(backup_submission(&Method::PUT, path));
+        assert!(!backup_submission(&Method::GET, path));
+        assert!(!backup_submission(&Method::POST, path));
+    }
+    assert!(backup_submission(&Method::POST, "/channel/rooms/copy"));
+    for path in ["/channel/rooms/copy", "/channel/rooms/a/b/backup", "/channel/rooms/a%2Fb/backup", "/other/backup"] {
+        assert!(!backup_submission(&Method::PUT, path));
+    }
+}
+
 #[tokio::test]
 async fn tunnel_slow_streaming_upload_exceeds_header_timeout_and_stalled_upload_times_out() {
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     let dir = tempfile::tempdir().unwrap();
+    let slot = Arc::new(std::sync::OnceLock::new());
     let (server_addr, control_origin, stop_server, server_task) = start_tunnel_server_with_hooks(
         dir.path(),
         TestHooks {
+            visitor_permits: Some(slot.clone()),
             upstream_header_timeout: Some(Duration::from_millis(250)),
             upload_idle_timeout: Some(Duration::from_millis(350)),
             ..Default::default()
@@ -2739,7 +2818,14 @@ async fn tunnel_slow_streaming_upload_exceeds_header_timeout_and_stalled_upload_
     let (ready_tx, ready_rx) = oneshot::channel::<()>();
     let ready_slot = Arc::new(StdMutex::new(Some(ready_tx)));
     let (tunnel_stop_tx, tunnel_stop_rx) = watch::channel(false);
+    async fn delayed_reply(body: Body) -> StatusCode {
+        axum::body::to_bytes(body, 1024).await.unwrap();
+        time::sleep(Duration::from_millis(500)).await;
+        StatusCode::CONFLICT
+    }
     let upload_router = Router::new()
+        .route("/channel/backup", get(delayed_reply).put(delayed_reply))
+        .route("/channel/rooms/copy", post(delayed_reply))
         .route("/healthz", get(|| async { crate::domain::HEALTH_MARKER }))
         .route("/whoami", get(|| async { "ok" }))
         .route(
@@ -2829,6 +2915,30 @@ async fn tunnel_slow_streaming_upload_exceeds_header_timeout_and_stalled_upload_
         "expected 408 Request Timeout for stalled visitor upload, got: {stalled_reply:?}"
     );
 
+    // After upload, the writer's delayed error must reach the visitor. Downloads still time out.
+    for (method, path, expected) in [
+        (Method::PUT, "/channel/backup", StatusCode::CONFLICT),
+        (Method::POST, "/channel/rooms/copy", StatusCode::CONFLICT),
+        (Method::GET, "/channel/backup", StatusCode::GATEWAY_TIMEOUT),
+    ] {
+        let body = if method == Method::GET { Vec::new() } else { vec![1] };
+        let (status, _, _) = time::timeout(
+            Duration::from_secs(3),
+            visitor_http_request(server_addr, &host_header, method, path, &[], body),
+        ).await.unwrap();
+        assert_eq!(status, expected);
+    }
+
+    // A slow writer cannot exempt every other submission from its deadline.
+    let budget = slot.get().unwrap();
+    let writing = budget.backup_reply.try_lock().unwrap();
+    let (status, _, _) = time::timeout(
+        Duration::from_secs(3),
+        visitor_http_request(server_addr, &host_header, Method::PUT, "/channel/backup", &[], vec![1]),
+    ).await.unwrap();
+    assert_eq!(status, StatusCode::GATEWAY_TIMEOUT);
+    drop(writing);
+
     // 3. Subsequent visitor requests remain healthy.
     let (st, _, body) = visitor_http_get(server_addr, &host_header, "/whoami", &[]).await;
     assert_eq!(st, StatusCode::OK);
@@ -2889,12 +2999,11 @@ async fn real_domain_router_serves_healthz_and_channel_ws_over_rfc8441_tunnel() 
     assert_eq!(body, crate::domain::HEALTH_MARKER);
 
     // 2. Real Domain /channel WebSocket over RFC 8441 Extended CONNECT receives typed Welcome!
-    // Reserve all but one real visitor permit. Keep production HTTP/2 settings unchanged.
+    // Saturating HTTP body windows must not reject a new signaling socket.
     let permits = slot.get().unwrap();
-    let reserved = time::timeout(Duration::from_secs(5), permits.acquire_many(MAX_CONCURRENT_STREAMS - 1))
+    assert!(permits.peer.is_none(), "the current App should omit SETTINGS_MAX_CONCURRENT_STREAMS");
+    let reserved = time::timeout(Duration::from_secs(5), permits.bodies.acquire_many(H2_BODY_STREAMS))
         .await.unwrap().unwrap();
-    // Let the preceding health response release its own permit, too.
-    drop(time::timeout(Duration::from_secs(5), permits.acquire()).await.unwrap().unwrap());
     let visitor = || {
         let mut req = format!("ws://{server_addr}/channel").into_client_request().unwrap();
         req.headers_mut().insert(header::HOST, HeaderValue::from_str(&host).unwrap());
@@ -2923,25 +3032,24 @@ async fn real_domain_router_serves_healthz_and_channel_ws_over_rfc8441_tunnel() 
     let text = first.into_text().unwrap();
     let parsed: serde_json::Value = serde_json::from_str(&text).unwrap();
     assert_eq!(parsed["type"], "welcome");
-    assert_eq!(permits.available_permits(), 0);
-    let full = time::timeout(Duration::from_secs(5), visitor()).await.unwrap().unwrap_err();
-    let tokio_tungstenite::tungstenite::Error::Http(response) = full else {
-        panic!("the full tunnel should return an HTTP response");
-    };
-    assert_eq!(response.status(), StatusCode::SERVICE_UNAVAILABLE);
-    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-store");
+    assert_eq!(permits.bodies.available_permits(), 0);
 
+    let (status, headers, body) = visitor_http_get(server_addr, &host, "/healthz", &[]).await;
+    assert_eq!(status, StatusCode::SERVICE_UNAVAILABLE);
+    assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+    assert!(!headers.contains_key("piik-tunnel-status"));
+    assert!(headers.contains_key(header::RETRY_AFTER));
+    assert!(body.is_empty());
+
+    drop(reserved);
     ws.close(None).await.unwrap();
     drop(ws);
-    // Wait for the bridge to finish, without guessing when its task will run.
-    let returned = time::timeout(Duration::from_secs(5), permits.acquire()).await.unwrap().unwrap();
-    drop(returned);
-    let (st, _, body) = time::timeout(
+    let (st, headers, body) = time::timeout(
         Duration::from_secs(5), visitor_http_get(server_addr, &host, "/healthz", &[]),
     ).await.unwrap();
     assert_eq!(st, StatusCode::OK);
     assert_eq!(body, crate::domain::HEALTH_MARKER);
-    drop(reserved);
+    assert!(!headers.contains_key("piik-tunnel-status"));
 
     // 3. Spoofing local Origin (http://127.0.0.1:8787) over tunnel is rejected with 403.
     let mut spoof_req = format!("ws://{server_addr}/channel")

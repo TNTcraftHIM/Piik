@@ -63,14 +63,12 @@ pub const WS_CLOSE_UNSUPPORTED_DATA: u16 = 1003;
 pub const WS_CLOSE_MESSAGE_TOO_BIG: u16 = 1009;
 pub const WS_CLOSE_SUPERSEDED: u16 = 4409;
 
-// RFC 9113 §6.5.2 recommends at least 100 concurrent streams.
-pub const MAX_CONCURRENT_STREAMS: u32 = 100;
-// 256 KiB per-stream window sustains high-throughput uploads/downloads across 50 ms+ WAN RTTs,
-// while keeping `H2_INITIAL_CONN_WINDOW >= MAX_CONCURRENT_STREAMS * H2_INITIAL_STREAM_WINDOW`
-// so slow visitors stalling on response bodies cannot exhaust the tunnel-wide send window and
-// head-of-line block healthy visitors or signaling WebSockets on the same channel.
+// Preserve the existing budget for HTTP bodies that stall with a full stream window.
+// Leave at least one window for signaling even when every body stops reading.
 pub const H2_INITIAL_STREAM_WINDOW: u32 = 256 * 1024;
-pub const H2_INITIAL_CONN_WINDOW: u32 = MAX_CONCURRENT_STREAMS * H2_INITIAL_STREAM_WINDOW;
+const HTTP_BODY_WINDOW_BUDGET: u32 = 25 * 1024 * 1024;
+pub const H2_BODY_STREAMS: u32 = HTTP_BODY_WINDOW_BUDGET / H2_INITIAL_STREAM_WINDOW;
+pub const H2_INITIAL_CONN_WINDOW: u32 = HTTP_BODY_WINDOW_BUDGET + H2_INITIAL_STREAM_WINDOW;
 pub const H2_MAX_FRAME_SIZE: u32 = 32 * 1024;
 // v1 contract: binary tunnel messages are capped at 64 KiB; oversized messages close with 1009.
 pub const WS_MAX_FRAME_BYTES: usize = 64 * 1024;
@@ -952,7 +950,9 @@ async fn run_attempt(
         .enable_connect_protocol()
         .initial_stream_window_size(H2_INITIAL_STREAM_WINDOW)
         .initial_connection_window_size(H2_INITIAL_CONN_WINDOW)
-        .max_concurrent_streams(MAX_CONCURRENT_STREAMS)
+        // An idle channel WebSocket occupies a stream for its whole lifetime.
+        // Omit the setting explicitly. Hyper otherwise supplies its own fixed limit.
+        .max_concurrent_streams(None)
         .max_frame_size(H2_MAX_FRAME_SIZE)
         .keep_alive_interval(ping_interval)
         .keep_alive_timeout(pong_timeout)

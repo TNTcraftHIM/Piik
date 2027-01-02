@@ -24,7 +24,7 @@ use crate::{
         is_websocket_upgrade, parse_host_header, tunnel_socket_config, ws_accept_value, ProblemDetails,
         RegisterRequest, RegisteredChannel, WsCloseState, WsIo,
         CONTROL_HTTP_TIMEOUT, H2_INITIAL_CONN_WINDOW, H2_INITIAL_STREAM_WINDOW, H2_MAX_FRAME_SIZE,
-        HEALTH_MARKER, MAX_CONCURRENT_STREAMS, MAX_CONTROL_BODY_BYTES, MAX_RETRY_AFTER,
+        H2_BODY_STREAMS, HEALTH_MARKER, MAX_CONTROL_BODY_BYTES, MAX_RETRY_AFTER,
         PING_INTERVAL, PONG_TIMEOUT, PROBLEM_ABOUT_BLANK, PROBLEM_CREDENTIAL, PROBLEM_JOIN_KEY,
         PROBLEM_JSON_MEDIA_TYPE, PROBLEM_RETIRED, UPSTREAM_HEADER_TIMEOUT, WS_CLOSE_GOING_AWAY,
         WS_CLOSE_MESSAGE_TOO_BIG, WS_CLOSE_NORMAL, WS_CLOSE_SUPERSEDED, WS_CLOSE_UNSUPPORTED_DATA,
@@ -80,6 +80,10 @@ const RATE_LIMIT_MAP_PRUNE_THRESHOLD: usize = 4_096;
 const IPV6_PREFIX48_LIMIT_MULTIPLIER: u32 = 4;
 // Match backup upload idle time in both directions. A progressing transfer has no total deadline.
 const STREAM_IDLE_TIMEOUT: Duration = Duration::from_secs(30);
+// Free stalled visitor windows with one ping interval left for other
+// streams to finish their pending channel writes on the same carrier.
+const VISITOR_WRITE_TIMEOUT: Duration =
+    piik_core::wire::WS_WRITE_TIMEOUT.saturating_sub(piik_core::wire::WS_PING_INTERVAL);
 const CAPACITY_RETRY_AFTER_BASE: Duration = Duration::from_secs(10);
 const GRACEFUL_CLOSE_TIMEOUT: Duration = Duration::from_secs(2);
 const ADMIN_IPC_ENDPOINT: &str = "tunnel";
@@ -987,8 +991,62 @@ async fn wait_cancel(rx: &mut watch::Receiver<CancelReason>) -> CancelReason {
 struct ActiveTunnel {
     session_id: u64,
     sender: hyper::client::conn::http2::SendRequest<ObservedUploadBody>,
-    permits: Arc<Semaphore>,
+    permits: Arc<VisitorBudget>,
     cancel: watch::Sender<CancelReason>,
+}
+
+/// Respect the publisher's SETTINGS and separately bound stalled HTTP bodies.
+/// An upgraded channel never reserves a body window for its entire lifetime.
+struct VisitorBudget {
+    peer: Option<Arc<Semaphore>>,
+    bodies: Arc<Semaphore>,
+    // The Domain commits one restore or copy at a time. Only that many
+    // replies may outlive the ordinary upstream header deadline.
+    backup_reply: Mutex<()>,
+}
+
+struct VisitorPermit {
+    _peer: Option<OwnedSemaphorePermit>,
+    _body: Option<OwnedSemaphorePermit>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum VisitorLimit {
+    Publisher,
+    HttpBodies,
+}
+
+impl VisitorBudget {
+    fn new(peer_limit: usize) -> Self {
+        Self {
+            // h2 uses usize::MAX when the peer omits MAX_CONCURRENT_STREAMS.
+            peer: (peer_limit != usize::MAX)
+                .then(|| Arc::new(Semaphore::new(peer_limit.min(Semaphore::MAX_PERMITS)))),
+            bodies: Arc::new(Semaphore::new(H2_BODY_STREAMS as usize)),
+            backup_reply: Mutex::new(()),
+        }
+    }
+
+    fn try_acquire(&self, channel: bool) -> Result<VisitorPermit, VisitorLimit> {
+        let peer = self.peer.clone().map(Semaphore::try_acquire_owned).transpose()
+            .map_err(|_| VisitorLimit::Publisher)?;
+        let body = if channel { None } else {
+            Some(self.bodies.clone().try_acquire_owned().map_err(|_| VisitorLimit::HttpBodies)?)
+        };
+        Ok(VisitorPermit { _peer: peer, _body: body })
+    }
+}
+
+impl VisitorLimit {
+    fn response(self) -> Response {
+        let mut response = hardened_empty_response(StatusCode::SERVICE_UNAVAILABLE);
+        response.headers_mut().insert(header::RETRY_AFTER, jittered_retry_after_secs(CAPACITY_RETRY_AFTER_BASE).into());
+        // A busy HTTP transfer budget alone does not prevent a channel WebSocket.
+        if self == Self::Publisher {
+            response.headers_mut().insert("piik-tunnel-status", HeaderValue::from_static("busy"));
+        }
+        response
+    }
 }
 
 #[derive(Clone)]
@@ -1013,6 +1071,7 @@ struct Shared {
     web_frontend: Option<TowerToHyperService<Router>>,
     pages: Arc<OperatorPages>,
     next_session_id: Arc<AtomicU64>,
+    capacity_refusals: Arc<AtomicU64>,
     stopping: watch::Receiver<bool>,
     tasks: TaskTracker,
     #[cfg(test)]
@@ -1048,7 +1107,7 @@ impl Shared {
 #[cfg(test)]
 #[derive(Clone, Default)]
 struct TestHooks {
-    visitor_permits: Option<Arc<std::sync::OnceLock<Arc<Semaphore>>>>,
+    visitor_permits: Option<Arc<std::sync::OnceLock<Arc<VisitorBudget>>>>,
     before_visitor_body: Option<Arc<AsyncTestBarrier>>,
     before_publish: Option<Arc<AsyncTestBarrier>>,
     in_blocking: Option<Arc<SyncTestBarrier>>,
@@ -1660,7 +1719,8 @@ async fn run_server_session(
     let entry = ActiveTunnel {
         session_id,
         sender: sender.clone(),
-        permits: Arc::new(Semaphore::new(MAX_CONCURRENT_STREAMS as usize)),
+        // The health exchange above has received the publisher's initial SETTINGS.
+        permits: Arc::new(VisitorBudget::new(conn.current_max_send_streams())),
         cancel: cancel_tx.clone(),
     };
 
@@ -1950,7 +2010,7 @@ enum ResponseWaitTimeout {
 /// Holds a channel's concurrency permit until the visitor response body finishes or drops.
 struct PermitBody {
     inner: hyper::body::Incoming,
-    _permit: OwnedSemaphorePermit,
+    _permit: VisitorPermit,
 }
 
 impl hyper::body::Body for PermitBody {
@@ -1978,6 +2038,7 @@ fn filter_response_headers(upstream: &HeaderMap, mut reply: axum::http::response
     for (name, value) in upstream {
         if is_hop_by_hop(name)
             || *name == header::SET_COOKIE
+            || name == "piik-tunnel-status"
             || nominated.iter().any(|n| n == name)
         {
             continue;
@@ -2049,10 +2110,21 @@ fn backup_download_disposition(method: &Method, path: &str) -> Option<&'static s
     if path == "/channel/backup" {
         return Some(CHANNEL_BACKUP_DISPOSITION);
     }
-    let room = path
-        .strip_prefix("/channel/rooms/")?
-        .strip_suffix("/backup")?;
-    valid_room_path_segment(room).then_some(ROOM_BACKUP_DISPOSITION)
+    room_backup_path(path).then_some(ROOM_BACKUP_DISPOSITION)
+}
+
+fn room_backup_path(path: &str) -> bool {
+    path.strip_prefix("/channel/rooms/")
+        .and_then(|rest| rest.strip_suffix("/backup"))
+        .is_some_and(valid_room_path_segment)
+}
+
+fn backup_submission(method: &Method, path: &str) -> bool {
+    match *method {
+        Method::PUT => matches!(path, "/channel/backup" | "/channel/rooms/backup") || room_backup_path(path),
+        Method::POST => path == "/channel/rooms/copy",
+        _ => false,
+    }
 }
 
 fn hardened_empty_response(status: StatusCode) -> Response {
@@ -2238,7 +2310,7 @@ fn single_media_essence(headers: &HeaderMap) -> Result<Option<String>, ()> {
 fn build_hardened_tunnel_response(
     kind: TunnelKind,
     upstream_resp: hyper::Response<hyper::body::Incoming>,
-    permit: OwnedSemaphorePermit,
+    permit: VisitorPermit,
 ) -> Response {
     let status = upstream_resp.status();
     let backup_disposition = match kind {
@@ -2370,12 +2442,23 @@ async fn handle_visitor(state: Shared, id: String, mut req: Request) -> Response
     } else {
         None
     };
-    let Ok(permit) = active.permits.clone().try_acquire_owned() else {
-        return (
-            StatusCode::SERVICE_UNAVAILABLE,
-            [(header::CACHE_CONTROL, "no-store")],
-        )
-            .into_response();
+    let ws_upgrade = match tunnel_kind {
+        Some(TunnelKind::WebSocket) => true,
+        Some(TunnelKind::Data { .. }) => false,
+        None => is_websocket_upgrade(req.method(), req.headers()),
+    };
+    let channel = ws_upgrade && req.uri().path() == "/channel";
+    let permit = match active.permits.try_acquire(channel) {
+        Ok(permit) => permit,
+        Err(limit) => {
+            let count = state.capacity_refusals.fetch_add(1, Ordering::Relaxed).wrapping_add(1);
+            if count.is_power_of_two() {
+                log::warn!(target: "piik.tunnel", "{}", serde_json::json!({
+                    "event": "visitor_capacity", "refusalsSinceStart": count,
+                }));
+            }
+            return limit.response();
+        }
     };
 
     let upstream_header_timeout = state.upstream_header_timeout();
@@ -2394,11 +2477,6 @@ async fn handle_visitor(state: Shared, id: String, mut req: Request) -> Response
         return state.pages.offline_response(req.method(), req.headers());
     }
 
-    let ws_upgrade = match tunnel_kind {
-        Some(TunnelKind::WebSocket) => true,
-        Some(TunnelKind::Data { .. }) => false,
-        None => is_websocket_upgrade(req.method(), req.headers()),
-    };
     let visitor_ws_key = if ws_upgrade {
         req.headers()
             .get(header::SEC_WEBSOCKET_KEY)
@@ -2447,6 +2525,7 @@ async fn handle_visitor(state: Shared, id: String, mut req: Request) -> Response
         out_builder = out_builder.header(name, value);
     }
 
+    let submitting_backup = !ws_upgrade && backup_submission(req.method(), req.uri().path());
     let (observed_body, mut upload_progress, waiting_on_visitor, body_done) = if ws_upgrade {
         ObservedUploadBody::new(Body::empty())
     } else {
@@ -2475,6 +2554,13 @@ async fn handle_visitor(state: Shared, id: String, mut req: Request) -> Response
             }
         }
         time::sleep(upstream_header_timeout).await;
+        // An uploaded restore can still commit. Wait for its result or tunnel
+        // cancellation without allowing unanswered uploads to pin every stream.
+        if submitting_backup {
+            if let Ok(_writing) = active.permits.backup_reply.try_lock() {
+                return std::future::pending().await;
+            }
+        }
         ResponseWaitTimeout::UpstreamHeader
     };
     let upstream_result = tokio::select! {
@@ -2536,9 +2622,9 @@ async fn handle_visitor(state: Shared, id: String, mut req: Request) -> Response
                     .await
                     .ok()?
                     .ok()?;
-                    let mut v_io = TokioIo::new(v_io);
-                    let mut u_io = TokioIo::new(u_io);
-                    let _ = tokio::io::copy_bidirectional(&mut v_io, &mut u_io).await;
+                    let _ = crate::web::copy_to_visitor(
+                        TokioIo::new(v_io), TokioIo::new(u_io), VISITOR_WRITE_TIMEOUT,
+                    ).await;
                     Some(())
                 };
                 tokio::select! {
@@ -2561,7 +2647,9 @@ async fn handle_visitor(state: Shared, id: String, mut req: Request) -> Response
         }
     }
 
-    if let Some(kind) = tunnel_kind {
+    // Even a passthrough channel upgrade bypassed the body budget. A rejected
+    // upgrade must never leave a streaming HTTP response behind.
+    if let Some(kind) = tunnel_kind.or_else(|| channel.then_some(TunnelKind::WebSocket)) {
         return build_hardened_tunnel_response(kind, upstream_resp, permit);
     }
 
@@ -2845,6 +2933,7 @@ async fn serve_with_hooks(
         web_frontend,
         pages: pages.clone(),
         next_session_id: Arc::new(AtomicU64::new(0)),
+        capacity_refusals: Arc::new(AtomicU64::new(0)),
         stopping: stop_rx.clone(),
         tasks: TaskTracker::new(),
         #[cfg(test)]
